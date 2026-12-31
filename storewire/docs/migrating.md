@@ -2,6 +2,14 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A lost store is told by the store itself
+
+`sqlitestore.Create` answers `ErrLost` when there is no store and a backup or a key says that there was one. It takes the place of `calls.Found` at the start ([Backups over the API](backups.md)).
+
+1. Take the question for `calls.Found` out of your start, and end it with `ErrLost`, as the page shows it.
+2. If your app has a setup that offers "from a backup", call `sqlitestore.CreateAnew` on `ErrLost` and show the setup.
+3. `calls.Found` stays for your setup: it also looks into the mounted folders that nobody has chosen yet.
+
 ## What is there stays for a day after a save that shortens it
 
 A person who types 3 days in place of 30 loses what is older within the hour. `settingsapi.SparedBefore` gives the job that deletes the moment before which everything stays for now ([Who may do what](settings.md#who-may-do-what)).
