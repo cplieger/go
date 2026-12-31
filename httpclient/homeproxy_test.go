@@ -11,7 +11,7 @@ import (
 // The names are those of RFC 6761, 6762 and 8375 and of ICANN's .internal, the addresses those
 // of RFC 1918, 3927, 4193, 4291 and 6598.
 func TestHomeProxyFunc(t *testing.T) {
-	const proxy = "http://proxy.example:3128"
+	const plain, tls = "http://plain.example:3128", "http://tls.example:3128"
 	for name, c := range map[string]struct {
 		direct bool
 		hosts  []string
@@ -20,14 +20,16 @@ func TestHomeProxyFunc(t *testing.T) {
 			"192.168.1.20:8989", "10.0.0.4", "172.16.0.1", "172.31.255.254", "169.254.3.4", "127.0.0.1", "100.64.0.1", "100.127.255.254",
 			"[fd00::4]:8989", "[fe80::1%25eth0]", "[::1]", "[::ffff:192.168.1.20]", "[::ffff:100.64.0.1]",
 			"sonarr:8989", "SONARR", "localhost", "nas.local", "Nas.LAN:80", "nas.lan.", "a.b.home.arpa", "host.docker.internal", "app.localhost",
+			"nas.home", "nas.localdomain", "fritz.box", "NAS.fritz.box:8989", "0.0.0.0:8989", "[::]:8989", "media.rack\u3002lan",
 		}},
 		"by NO_PROXY": {true, []string{"media.example.com", "a.media.example.com"}},
 		"the internet": {false, []string{
 			"api.example.com", "nas.example.com:8443", "8.8.8.8", "172.32.0.1", "172.15.0.1", "100.128.0.1", "100.63.255.255", "[2001:4860:4860::8888]", "[::ffff:8.8.8.8]",
 			"local.example.com", "home.arpa.example.com", "nas.vlan", "mylocal.com",
+			"notfritz.box", "home.example.com", "example\u3002com", "example%E3%80%82com", "b\u00fccher.example.com",
 		}},
 	} {
-		fn, err := httpclient.HomeProxyFunc(proxy, proxy, "media.example.com")
+		fn, err := httpclient.HomeProxyFunc(plain, tls, "media.example.com")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -37,7 +39,7 @@ func TestHomeProxyFunc(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				want := proxy
+				want := map[string]string{"http": plain, "https": tls}[scheme]
 				if c.direct {
 					want = ""
 				}

@@ -11,8 +11,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cplieger/go/core/urlform"
 	"github.com/cplieger/go/proxyrule"
 	"golang.org/x/net/http/httpproxy"
+	"golang.org/x/net/idna"
 )
 
 // TransportOption configures the transport [New], [Transport] and
@@ -96,8 +98,8 @@ func ProxyFunc(httpProxy, httpsProxy, noProxy string) (func(*http.Request) (*url
 // internet, such as one that asks a media server at home. An address at home is dialed
 // direct in every case, since a proxy that leads to the internet mostly cannot reach it: a
 // private, shared, link-local or loopback address, a name without a dot, and one that ends
-// in .local, .lan, .home.arpa, .internal or .localhost. A name is not looked up. noProxy
-// adds to these.
+// as the names of home networks do, such as nas.lan or nas.fritz.box (the README has the
+// list). A name is not looked up. noProxy adds to these.
 func HomeProxyFunc(httpProxy, httpsProxy, noProxy string) (func(*http.Request) (*url.URL, error), error) {
 	proxy, err := ProxyFunc(httpProxy, httpsProxy, noProxy)
 	if err != nil {
@@ -115,17 +117,23 @@ func HomeProxyFunc(httpProxy, httpsProxy, noProxy string) (func(*http.Request) (
 // nobody on the internet has (RFC 6598).
 var sharedAddrs = netip.MustParsePrefix("100.64.0.0/10")
 
-// homeNames end the names that no name server of the internet answers for: RFC 6762, RFC
-// 8375, RFC 6761, ICANN's .internal, and .lan, which many routers use.
-var homeNames = []string{".local", ".lan", ".home.arpa", ".internal", ".localhost"}
+// homeNames end the names of machines at home. Nobody can register one of the first six on
+// the internet (RFC 6762, RFC 8375, RFC 6761, and what ICANN has set aside), routers give
+// out .lan, .home and .localdomain, and AVM's give out .fritz.box, its own name.
+var homeNames = []string{".local", ".home.arpa", ".localhost", ".internal", ".home", ".localdomain", ".lan", ".fritz.box"}
 
 func atHome(host string) bool {
+	if !urlform.IsASCIIHost(host) { // net/http dials what this makes of it, with other dots
+		if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+			host = ascii
+		}
+	}
 	if ip, err := netip.ParseAddr(host); err == nil {
 		ip = ip.Unmap()
-		return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || sharedAddrs.Contains(ip)
+		return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || sharedAddrs.Contains(ip)
 	}
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	return !strings.Contains(host, ".") || slices.ContainsFunc(homeNames, func(end string) bool { return strings.HasSuffix(host, end) })
+	host = "." + strings.ToLower(strings.TrimSuffix(host, "."))
+	return strings.LastIndexByte(host, '.') == 0 || slices.ContainsFunc(homeNames, func(end string) bool { return strings.HasSuffix(host, end) })
 }
 
 func checkProxySetting(in ProxyInput, v string) error {
