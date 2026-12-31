@@ -655,6 +655,11 @@ func TestSection_aChangeThatThePortsCannotTakeOver(t *testing.T) {
 	h.unnamed = errors.New("the accounts are not open")
 	if _, err := h.section.AddProxy(t.Context(), "172.20.0.5"); !errors.Is(err, reachapi.ErrNotInForce) || !errors.Is(err, h.unnamed) {
 		t.Errorf("AddProxy = %v, want ErrNotInForce with the cause", err)
+	} else if s, is := errors.AsType[interface {
+		error
+		Saved() bool
+	}](err); !is || !s.Saved() {
+		t.Error("a command cannot tell that it is saved")
 	}
 	if got := trusted(h); len(got) != 0 {
 		t.Errorf("trusted: %v", got)

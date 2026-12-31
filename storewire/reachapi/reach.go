@@ -96,8 +96,17 @@ type Section struct {
 }
 
 // ErrNotInForce is a change by [Section.AddProxy] or [Section.Reset] that is saved, and that
-// the ports could not take over. They take it at the next start.
-var ErrNotInForce = errors.New("reachapi: it is saved, but the ports go on with what was before")
+// the ports could not take over. They take it at the next start. Its method Saved() bool says
+// true, for a command that does not import this package.
+var ErrNotInForce error = notInForceError{}
+
+type notInForceError struct{}
+
+func (notInForceError) Error() string {
+	return "reachapi: it is saved, but the ports go on with what was before"
+}
+
+func (notInForceError) Saved() bool { return true }
 
 var errNotOpen = errors.New("reachapi: the ports are not open")
 
