@@ -394,9 +394,10 @@ func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who string,
 // Repair is [Section.Change] for a command on the server. Where nobody can read any of the
 // section, do begins with the defaults, and all of them are saved: whoever has shut themselves
 // out needs it then most, and there is no page on which they could see the rest.
-// [Stored.Changed] has "body" then, for all of the section.
-func (s *Section[T]) Repair(ctx context.Context, tx *sqlitestore.Tx, who string, do func(*T) error) (Stored[T], error) {
-	st, err := s.Change(ctx, tx, who, do)
+// [Stored.Changed] has "body" then, for all of the section. seen are the paths that the command
+// is about: one that nobody can read counts as changed also when do gives it its default.
+func (s *Section[T]) Repair(ctx context.Context, tx *sqlitestore.Tx, who string, do func(*T) error, seen ...string) (Stored[T], error) {
+	st, err := s.Change(ctx, tx, who, do, seen...)
 	if !st.whole || !errors.Is(err, ErrInvalid) {
 		return st, err
 	}
