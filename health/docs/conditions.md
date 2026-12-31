@@ -117,7 +117,7 @@ c.Facts.SetText("path_kind", "folder")
 c.Facts.SetText("grant", "other")
 ```
 
-## The shared key_file_missing code
+## The shared codes of the key file
 
 `health.KeyFileMissing()` is the one code for a key file that is gone while something sealed with its key is still stored, such as the password of another service. It is a `problem` without a subject. Its text fact `path` says where the file has to be, so a person can put it back.
 
@@ -139,9 +139,11 @@ if err == nil && keys.Sealer().KeyIDs().Current == "" && sealedValues > 0 {
 }
 ```
 
-Two ways lead out of it:
+`health.KeyFileForeign()` is the code `key_file_foreign`, for a key file that is there and holds another key, such as that of another installation. It has the same level and the same fact. Nothing stored opens then, and without this condition the app looks healthy. A sealed value does not name its key, so keep the id of the key you seal with beside the values: `KeyIDs().Current`, which is no secret. When it is neither the `Current` nor the `Previous` id at the start, the key file is a foreign one. Write the new id after each rotation.
 
-- **The file is put back,** with the app stopped. The condition stays until the next start, since the app holds no key before.
+Two ways lead out of both:
+
+- **The right file is put back,** with the app stopped. The condition stays until the next start, since the app holds no key before.
 - **It is lost for good,** and a person says so. Delete the sealed values from the store first, and then call `Create`. The person enters the passwords again. Do both under one lock, and look first whether the key is still missing: a second click would otherwise delete what was entered since the first.
 
 ## Testing derived conditions
