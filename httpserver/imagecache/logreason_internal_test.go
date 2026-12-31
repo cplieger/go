@@ -70,14 +70,14 @@ func TestFetchFailedNamesClass(t *testing.T) {
 			err := tc.err(t)
 			c, _, buf := canaryCache(t, func(context.Context, Key) (Image, bool, error) { return Image{}, false, err })
 			c.fetchChecked(t.Context(), Key{Space: "s", ID: "1", File: "f"})
-			assertLogFree(t, buf.String(), `msg="imagecache: fetch failed" space=s file=f reason=`+tc.want+"\n",
+			assertLogFree(t, buf.String(), `msg=imagecache.fetch.failed space=s file=f reason=`+tc.want+"\n",
 				"pa55", "s3cr3t", "upstream.example")
 		})
 	}
 	t.Run("panic", func(t *testing.T) {
 		c, _, buf := canaryCache(t, func(context.Context, Key) (Image, bool, error) { panic(upstreamURL) })
 		c.fetchChecked(t.Context(), Key{Space: "s", ID: "1", File: "f"})
-		assertLogFree(t, buf.String(), `msg="imagecache: fetch failed" space=s file=f reason=panic`+"\n",
+		assertLogFree(t, buf.String(), `msg=imagecache.fetch.failed space=s file=f reason=panic`+"\n",
 			"pa55", "s3cr3t", "upstream.example")
 	})
 }
@@ -94,18 +94,18 @@ func TestFlightLinesSanitiseKeyParts(t *testing.T) {
 		name  string
 		msg   string
 	}{
-		{name: "not started", msg: "fetch not started", ctx: func(t *testing.T) context.Context {
+		{name: "not started", msg: "imagecache.fetch.unstarted", ctx: func(t *testing.T) context.Context {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			return ctx
 		}},
-		{name: "failed", msg: "fetch failed", fetch: func(context.Context, Key) (Image, bool, error) {
+		{name: "failed", msg: "imagecache.fetch.failed", fetch: func(context.Context, Key) (Image, bool, error) {
 			return Image{}, false, errors.New("upstream down")
 		}},
-		{name: "dropped", msg: "image dropped", fetch: func(context.Context, Key) (Image, bool, error) {
+		{name: "dropped", msg: "imagecache.image.dropped", fetch: func(context.Context, Key) (Image, bool, error) {
 			return Image{Type: "image/png\nforged=1", Data: []byte(png)}, true, nil
 		}},
-		{name: "panicked", msg: "Fetch panicked", fetch: func(context.Context, Key) (Image, bool, error) { panic("boom") }},
+		{name: "panicked", msg: "imagecache.fetch.panicked", fetch: func(context.Context, Key) (Image, bool, error) { panic("boom") }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,7 +117,7 @@ func TestFlightLinesSanitiseKeyParts(t *testing.T) {
 			c.fetchChecked(ctx, k)
 			var line string
 			for l := range strings.Lines(buf.String()) {
-				if strings.Contains(l, `msg="imagecache: `+tc.msg+`"`) {
+				if strings.Contains(l, "msg="+tc.msg+" ") {
 					line = l
 				}
 			}

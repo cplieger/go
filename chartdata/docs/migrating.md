@@ -2,6 +2,15 @@
 
 This page lists, newest first, what each breaking release of chartdata asks you to change. Do the edits of every release between your version and the new one, oldest first. To see the sections added between your tag and a newer one, run `git diff chartdata/<your tag>..chartdata/<new tag> -- chartdata/docs/migrating.md` in a clone of `cplieger/go`.
 
+## The message of a log line is a name
+
+Each message was a sentence, or began with one. It is a name now, and what the sentence said beyond the name stands in the field `detail`. If a test, an alert or a log query of yours looks for an old message, look for the name. A test that wants an old message to be absent passes without proving anything, so change it too.
+
+| Old message | Name |
+| --- | --- |
+| `chartdata: a sampled frame was refused, so its set event was not sent` | `chartdata.frame.refused` |
+| `chartdata: a sampled track has more label sets or series than the sampler holds; new ones are dropped, or old baselines forgotten` | `chartdata.track.full` |
+
 ## chartdata builds on `measure/v3`
 
 chartdata now builds on `measure/v3`. Its constructors, its `Sampler` and its reading functions take `measure/v3` declarations and a `measure/v3` registry, so your service moves both modules in one change. Frames, events and the wire do not change.

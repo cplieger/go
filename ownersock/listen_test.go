@@ -76,18 +76,18 @@ func onDefaultLogger(t *testing.T) *syncBuffer {
 }
 
 // warnedWriter requires Listen to serve in a directory others can change, with one warning
-// that names no path.
+// that names the socket.
 func warnedWriter(t *testing.T, path string) {
 	t.Helper()
 	logs := &syncBuffer{}
 	listens(t, path, slog.New(slog.NewTextHandler(logs, nil)))
 	dials(t, path)
 	out := logs.String()
-	if n := strings.Count(out, "level=WARN"); n != 1 || !strings.Contains(out, "others can change the socket's directory") {
+	if n := strings.Count(out, "level=WARN"); n != 1 || !strings.Contains(out, "msg=ownersock.folder.writable ") {
 		t.Errorf("logs %q, want one warning that others can change the directory", out)
 	}
-	if strings.Contains(out, secretDir) {
-		t.Errorf("the warning %q names the directory", out)
+	if !strings.Contains(out, "path="+path) {
+		t.Errorf("the warning %q does not name the socket", out)
 	}
 }
 
@@ -186,11 +186,11 @@ func TestListen_custody(t *testing.T) {
 		listens(t, path, slog.New(slog.NewTextHandler(logs, nil)))
 		dials(t, path)
 		out := logs.String()
-		if n := strings.Count(out, "level=WARN"); n != 1 || !strings.Contains(out, "others can reach the socket's directory") {
+		if n := strings.Count(out, "level=WARN"); n != 1 || !strings.Contains(out, "msg=ownersock.folder.reachable ") {
 			t.Errorf("logs %q, want one warning about the reach", out)
 		}
-		if strings.Contains(out, secretDir) {
-			t.Errorf("the warning %q names the directory", out)
+		if !strings.Contains(out, "path="+path) {
+			t.Errorf("the warning %q does not name the socket", out)
 		}
 		if got := defaults.String(); got != "" {
 			t.Errorf("slog.Default got %q, want nothing beside Config.Logger", got)

@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	msgStaged    = "httpserver: TLS root staged"
-	msgActivated = "httpserver: TLS root activated"
+	msgStaged    = "httpserver.root.staged"
+	msgActivated = "httpserver.root.activated"
 )
 
 // peerChain is the chain a fresh TLS handshake against c is sent, verified
@@ -296,7 +296,7 @@ func TestStageRootCommitWriteReadBack(t *testing.T) {
 			if got := f.bundleFPs(t); !slices.Equal(got, [][sha256.Size]byte{c.RootFingerprint(), cand}) {
 				t.Errorf("bundle %x, want R then C", got)
 			}
-			if n := f.logs.count("httpserver: a key file write reported an error after it took effect"); n != 1 {
+			if n := f.logs.count("httpserver.key_file.write_unclear"); n != 1 {
 				t.Errorf("%d Warn lines, want 1", n)
 			}
 		})
@@ -589,7 +589,7 @@ func TestActivateRootCommitWriteReadBack(t *testing.T) {
 			if got := f.bundleFPs(t); !slices.Equal(got, [][sha256.Size]byte{cand}) {
 				t.Errorf("bundle %x, want C alone", got)
 			}
-			if n := f.logs.count("httpserver: a key file write reported an error after it took effect"); n != 1 {
+			if n := f.logs.count("httpserver.key_file.write_unclear"); n != 1 {
 				t.Errorf("%d Warn lines, want 1", n)
 			}
 		})

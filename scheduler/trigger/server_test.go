@@ -223,7 +223,7 @@ func TestServer_RejectionWarningNamesNoQueueError(t *testing.T) {
 
 	warned := 0
 	for _, r := range h.snapshot() {
-		if r.Level != slog.LevelWarn || !strings.Contains(r.Message, "trigger request rejected") {
+		if r.Level != slog.LevelWarn || !strings.Contains(r.Message, "trigger.request.rejected") {
 			continue
 		}
 		warned++
@@ -312,7 +312,7 @@ func TestServerHandlesADecoderPanic(t *testing.T) {
 			warns = append(warns, r)
 		}
 	}
-	const want = "trigger request rejected: undecodable"
+	const want = "trigger.request.rejected"
 	if len(warns) != 1 || warns[0].Message != want {
 		t.Fatalf("WARN lines = %v, want exactly one %q", warns, want)
 	}
@@ -335,7 +335,7 @@ func TestServerHandlesADecoderPanic(t *testing.T) {
 }
 
 // TestServer_HooksReceiveAcceptedPayload pins the acceptance hook: the app's
-// own "triggered run queued" line gets the decoded payload.
+// own "trigger.run.queued" line gets the decoded payload.
 func TestServer_HooksReceiveAcceptedPayload(t *testing.T) {
 	accepted := make(chan testPayload, 1)
 	ln, sock := listenTestSocket(t)
@@ -538,7 +538,7 @@ func TestServe_ContinuesAfterTransientAcceptError(t *testing.T) {
 	}
 	warns := 0
 	for _, r := range rec.snapshot() {
-		if r.Level == slog.LevelWarn && strings.Contains(r.Message, "trigger socket accept failed") {
+		if r.Level == slog.LevelWarn && strings.Contains(r.Message, "trigger.socket.accept_failed") {
 			warns++
 		}
 	}
@@ -608,7 +608,7 @@ func TestRelayEvents_DepartedClientLogsEachFailedWrite(t *testing.T) {
 
 	failed := 0
 	for _, r := range rec.snapshot() {
-		if r.Level == slog.LevelDebug && strings.Contains(r.Message, "trigger event write failed") {
+		if r.Level == slog.LevelDebug && r.Message == "trigger.event.write_failed" {
 			failed++
 		}
 	}
@@ -666,7 +666,7 @@ func TestServer_ConnectionThatSendsNoRequestIsNotWarnedAbout(t *testing.T) {
 		t.Fatalf("dial: %v", err)
 	}
 	_ = probe.Close()
-	waitForDebug(t, rec, "closed without sending a request")
+	waitForDebug(t, rec, "trigger.connection.unused")
 
 	for _, r := range rec.snapshot() {
 		if r.Level >= slog.LevelWarn {
@@ -716,7 +716,7 @@ func TestServer_LostRequestBytesStayWarned(t *testing.T) {
 			}
 			warned := false
 			for _, r := range rec.snapshot() {
-				if r.Level == slog.LevelWarn && strings.Contains(r.Message, "trigger request rejected") {
+				if r.Level == slog.LevelWarn && strings.Contains(r.Message, "trigger.request.rejected") {
 					warned = true
 				}
 			}
@@ -763,7 +763,7 @@ func TestServe_ReturnsAfterContextAndRoutesLogs(t *testing.T) {
 		mu.Lock()
 		got := buf.String()
 		mu.Unlock()
-		if strings.Contains(got, "trigger request rejected: undecodable") {
+		if strings.Contains(got, "trigger.request.rejected") {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -941,7 +941,7 @@ func TestSocketFailures_LogTheReasonAndNoPath(t *testing.T) {
 		mu.Lock()
 		got := buf.String()
 		mu.Unlock()
-		if !strings.Contains(got, "trigger socket accept failed") {
+		if !strings.Contains(got, "trigger.socket.accept_failed") {
 			t.Fatalf("log = %q, want the accept-failure line", got)
 		}
 		if want := syscall.EMFILE.Error(); !strings.Contains(got, want) {
@@ -977,7 +977,7 @@ func TestSocketFailures_LogTheReasonAndNoPath(t *testing.T) {
 		mu.Lock()
 		got := buf.String()
 		mu.Unlock()
-		if !strings.Contains(got, "trigger event write failed") {
+		if !strings.Contains(got, "msg=trigger.event.write_failed ") {
 			t.Fatalf("log = %q, want the event-write-failure line", got)
 		}
 		if want := syscall.EPIPE.Error(); !strings.Contains(got, want) {
@@ -1010,7 +1010,7 @@ func TestAcceptFailureLogsAnUnknownErrnoAsGosText(t *testing.T) {
 
 	var warns []slog.Record
 	for _, r := range rec.snapshot() {
-		if r.Level == slog.LevelWarn && strings.Contains(r.Message, "trigger socket accept failed") {
+		if r.Level == slog.LevelWarn && strings.Contains(r.Message, "trigger.socket.accept_failed") {
 			warns = append(warns, r)
 		}
 	}

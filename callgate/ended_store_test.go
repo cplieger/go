@@ -97,7 +97,7 @@ func TestWriteCap_noStoreCallStartsOnceTheAttemptEnded(t *testing.T) {
 			if n := len(ws.writes()); n != tc.counted {
 				t.Errorf("writes counted = %d, want %d", n, tc.counted)
 			}
-			if strings.Contains(buf.String(), "could not be pruned") {
+			if strings.Contains(buf.String(), "callgate.write.prune_failed") {
 				t.Errorf("an ended attempt's prune was logged as a failure: %s", buf)
 			}
 		})

@@ -61,20 +61,20 @@ Two rules are deliberate. A request a rule defers stays in the counter file.
 
 ## Log lines
 
-Set the logger with `WithLogger`. The message text is stable, so alert rules can match it, and a change to any message is a breaking change.
+Set the logger with `WithLogger`. The message is a name that never changes with the case, so an alert rule can match it. A new name for a line is listed in [Upgrading](migrating.md). The field `detail` says what the line means for you, where the name does not say it.
 
 Every attribute added by `Exclusive` is an integer. `pending` is the new count when `Run` records a request, and the count read from the counter file otherwise. `capacity` is the queue capacity in effect, `cap` is the rerun cap, and `attempt` numbers the reruns from 1. When your log handler panics on either line logged just before the job is called, that job is not called.
 
-| Message | Level | When |
+| Line | Level | When |
 | --- | --- | --- |
-| `cycle lock busy; queued rerun request` | INFO | A `Run` call decided `OutcomeQueued` |
-| `cycle lock busy; rerun already queued; discarding request` | INFO | A `Run` call decided `OutcomeDiscarded` |
-| `cycle lock busy; skipping tick` | WARN | A `RunOrSkip` call decided `OutcomeSkipped` |
-| `running queued cycle request` | INFO | The holder took a queued request and is about to call the job |
-| `stale queued-run marker cleared at startup` | WARN | A call that just took the lock cleared a positive count and is about to call the job |
-| `rerun cap reached; deferring queued demand` | WARN | The holder reached the rerun cap with requests still queued |
-| `cycle gate closed; skipping run` | INFO | A call decided `OutcomeGated` |
-| `cycle gate closed; deferring queued demand` | INFO | The holder had rerun budget left and found requests queued at a closed gate |
+| `scheduler.run.queued` | INFO | A `Run` call decided `OutcomeQueued` |
+| `scheduler.run.discarded` | INFO | A `Run` call decided `OutcomeDiscarded` |
+| `scheduler.run.skipped` | WARN | A `RunOrSkip` call decided `OutcomeSkipped` |
+| `scheduler.queue.started` | INFO | The holder took a queued request and is about to call the job |
+| `scheduler.queue.cleared` | WARN | A call that just took the lock cleared a positive count and is about to call the job |
+| `scheduler.queue.capped` | WARN | The holder reached the rerun cap with requests still queued |
+| `scheduler.run.gated` | INFO | A call decided `OutcomeGated` |
+| `scheduler.queue.gated` | INFO | The holder had rerun budget left and found requests queued at a closed gate |
 
 ## Custom coalescing state
 

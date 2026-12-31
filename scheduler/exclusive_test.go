@@ -29,11 +29,10 @@ func captureLogger() (*slog.Logger, *bytes.Buffer) {
 }
 
 // assertLogged fails the test unless the buffer contains a log record with
-// exactly the pinned message text (slog's text handler quotes multi-word
-// messages, so the assertion pins the full msg attribute).
+// the pinned name.
 func assertLogged(t *testing.T, buf *bytes.Buffer, msg string) {
 	t.Helper()
-	want := "msg=" + quoteMsg(msg)
+	want := "msg=" + msg
 	if !strings.Contains(buf.String(), want) {
 		t.Errorf("log = %q, want it to contain %s", buf.String(), want)
 	}
@@ -42,7 +41,7 @@ func assertLogged(t *testing.T, buf *bytes.Buffer, msg string) {
 // assertNotLogged fails the test if the buffer contains the pinned message.
 func assertNotLogged(t *testing.T, buf *bytes.Buffer, msg string) {
 	t.Helper()
-	if strings.Contains(buf.String(), "msg="+quoteMsg(msg)) {
+	if strings.Contains(buf.String(), "msg="+msg) {
 		t.Errorf("log = %q, must not contain message %q", buf.String(), msg)
 	}
 }
@@ -58,12 +57,6 @@ func assertAttr(t *testing.T, buf *bytes.Buffer, key, value string) {
 	if !strings.Contains(out, pair+" ") && !strings.Contains(out, pair+"\n") {
 		t.Errorf("log = %q, want the attribute %s", out, pair)
 	}
-}
-
-// quoteMsg quotes a message the way slog's text handler renders multi-word
-// values, so assertions pin the exact contract text.
-func quoteMsg(msg string) string {
-	return fmt.Sprintf("%q", msg)
 }
 
 func TestExclusiveRunFree(t *testing.T) {
@@ -166,7 +159,7 @@ func TestExclusiveRunQueuesWhileBusy(t *testing.T) {
 	if runs != 0 {
 		t.Errorf("job ran %d times while queued, want 0", runs)
 	}
-	assertLogged(t, buf, "cycle lock busy; queued rerun request")
+	assertLogged(t, buf, "scheduler.run.queued")
 	// The line reports the queue depth INCLUDING this request, so a requester
 	// reading the log knows a run is owed to it.
 	assertAttr(t, buf, "pending", "1")
@@ -191,7 +184,7 @@ func TestExclusiveRunQueuesWhileBusy(t *testing.T) {
 	if runs != 1 {
 		t.Errorf("job ran %d times, want exactly 1 (cleared marker must not rerun)", runs)
 	}
-	assertLogged(t, buf, "stale queued-run marker cleared at startup")
+	assertLogged(t, buf, "scheduler.queue.cleared")
 	if pending, perr := e.Pending(); perr != nil || pending != 0 {
 		t.Errorf("Pending after clear = (%d, %v), want (0, nil)", pending, perr)
 	}
@@ -216,7 +209,7 @@ func TestExclusiveDiscardAtCapacity(t *testing.T) {
 	if rerr != nil || out != OutcomeDiscarded {
 		t.Fatalf("second busy Run = (%s, %v), want (discarded, nil)", out, rerr)
 	}
-	assertLogged(t, buf, "cycle lock busy; rerun already queued; discarding request")
+	assertLogged(t, buf, "scheduler.run.discarded")
 
 	if pending, perr := e.Pending(); perr != nil || pending != 1 {
 		t.Errorf("Pending = (%d, %v), want (1, nil) (discard must not grow the queue)", pending, perr)
@@ -261,7 +254,7 @@ func TestExclusiveConsumeLoop(t *testing.T) {
 	if runs != 2 {
 		t.Errorf("job ran %d times, want 2 (initial + one queued rerun)", runs)
 	}
-	assertLogged(t, buf, "running queued cycle request")
+	assertLogged(t, buf, "scheduler.queue.started")
 	assertAttr(t, buf, "attempt", "1")
 	if pending, perr := e.Pending(); perr != nil || pending != 0 {
 		t.Errorf("Pending after drain = (%d, %v), want (0, nil)", pending, perr)
@@ -418,7 +411,7 @@ func TestExclusiveRunOrSkipBusy(t *testing.T) {
 	if out != OutcomeSkipped {
 		t.Errorf("busy RunOrSkip outcome = %s, want skipped", out)
 	}
-	assertLogged(t, buf, "cycle lock busy; skipping tick")
+	assertLogged(t, buf, "scheduler.run.skipped")
 
 	// Skip mode never queues: the tick is dropped, not recorded.
 	if pending, perr := e.Pending(); perr != nil || pending != 0 {
@@ -474,7 +467,7 @@ func TestExclusiveRunOrSkipDrainsQueue(t *testing.T) {
 	if runs != 2 {
 		t.Errorf("job ran %d times, want 2", runs)
 	}
-	assertLogged(t, buf, "running queued cycle request")
+	assertLogged(t, buf, "scheduler.queue.started")
 }
 
 // closedGate returns a gate channel that is already closed.
@@ -502,8 +495,8 @@ func TestExclusiveGateClosedSkipsRun(t *testing.T) {
 	if out != OutcomeGated {
 		t.Errorf("gated Run outcome = %s, want gated", out)
 	}
-	assertLogged(t, buf, "cycle gate closed; skipping run")
-	assertNotLogged(t, buf, "stale queued-run marker cleared at startup")
+	assertLogged(t, buf, "scheduler.run.gated")
+	assertNotLogged(t, buf, "scheduler.queue.cleared")
 	if pending, perr := e.Pending(); perr != nil || pending != 1 {
 		t.Errorf("Pending after gated run = (%d, %v), want (1, nil)", pending, perr)
 	}
@@ -546,7 +539,7 @@ func TestExclusiveGateClosureDefersQueuedDemand(t *testing.T) {
 	if runs != 1 {
 		t.Errorf("job ran %d times, want 1 (gate closed before the rerun)", runs)
 	}
-	assertLogged(t, buf, "cycle gate closed; deferring queued demand")
+	assertLogged(t, buf, "scheduler.queue.gated")
 	if pending, perr := e.Pending(); perr != nil || pending != 1 {
 		t.Errorf("Pending = (%d, %v), want (1, nil) (deferred demand must survive)", pending, perr)
 	}
@@ -582,7 +575,7 @@ func TestExclusiveRerunCapDefersDemand(t *testing.T) {
 	if want := 1 + maxCoalescedReruns; runs != want {
 		t.Errorf("job ran %d times, want %d (initial + capped reruns)", runs, want)
 	}
-	assertLogged(t, buf, "rerun cap reached; deferring queued demand")
+	assertLogged(t, buf, "scheduler.queue.capped")
 	if pending, perr := e.Pending(); perr != nil || pending != 1 {
 		t.Errorf("Pending after cap = (%d, %v), want (1, nil) (deferred demand must survive)", pending, perr)
 	}
@@ -598,7 +591,7 @@ func TestExclusiveRerunCapDefersDemand(t *testing.T) {
 	if out != OutcomeRan || postRuns != 1 {
 		t.Errorf("post-cap Run = (%s, %d runs), want (ran, 1)", out, postRuns)
 	}
-	assertLogged(t, buf, "stale queued-run marker cleared at startup")
+	assertLogged(t, buf, "scheduler.queue.cleared")
 	if pending, perr := e.Pending(); perr != nil || pending != 0 {
 		t.Errorf("Pending after post-cap run = (%d, %v), want (0, nil)", pending, perr)
 	}
@@ -623,7 +616,7 @@ func TestExclusiveGarbageCounterParsesAsZero(t *testing.T) {
 				t.Errorf("Run over garbage counter = (%s, %v) with %d runs, want (ran, nil) with 1", out, err, runs)
 			}
 			// Garbage parses as zero pending, so no stale-marker warning fires.
-			assertNotLogged(t, buf, "stale queued-run marker cleared at startup")
+			assertNotLogged(t, buf, "scheduler.queue.cleared")
 		})
 	}
 }
@@ -773,7 +766,7 @@ func TestExclusiveNilLoggerUsesDefault(t *testing.T) {
 	if out, serr := e.RunOrSkip(failIfRun(t)); serr != nil || out != OutcomeSkipped {
 		t.Fatalf("RunOrSkip = (%s, %v), want (skipped, nil)", out, serr)
 	}
-	assertLogged(t, &buf, "cycle lock busy; skipping tick")
+	assertLogged(t, &buf, "scheduler.run.skipped")
 }
 
 func TestExclusiveNoOverlapHammer(t *testing.T) {
@@ -1008,7 +1001,7 @@ func TestExclusivePanicReleasesLock(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		panicOnRerun := onLog{silentLogger().Handler(), func(r slog.Record) {
-			if r.Message == "running queued cycle request" {
+			if r.Message == "scheduler.queue.started" {
 				panic("log")
 			}
 		}}
@@ -1110,7 +1103,7 @@ func TestExclusiveReleasesBeforeItsDeferralLine(t *testing.T) {
 	requester := NewExclusive(dir, WithLogger(silentLogger()))
 	sent := false
 	logger := slog.New(onLog{silentLogger().Handler(), func(r slog.Record) {
-		if sent || r.Message != "cycle gate closed; deferring queued demand" {
+		if sent || r.Message != "scheduler.queue.gated" {
 			return
 		}
 		sent = true

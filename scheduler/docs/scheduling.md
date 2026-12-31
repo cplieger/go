@@ -12,8 +12,8 @@ This page covers how scheduler reads an interval setting, runs the job loop, kee
 | `""` (unset) | `ModeBuiltin` at the default cadence |
 | `"off"`, `"disabled"` (case-insensitive across ASCII letters only) | `ModeExternal` |
 | `"0"`, `"0s"` (zero) | `ModeExternal`, or `ModeOnce` with `WithZeroAsOnce(true)` |
-| `"-1h"` (negative) | `ModeBuiltin` at the default, with a warning for a likely typo |
-| `"banana"` (unparseable) | `ModeBuiltin` at the default, with a warning |
+| `"-1h"` (negative) | `ModeBuiltin` at the default, with an ERROR line for a likely typo |
+| `"banana"` (unparseable) | `ModeBuiltin` at the default, with an ERROR line |
 
 The default must be positive, and `ParseInterval` panics otherwise. A `ModeBuiltin` result therefore always carries a positive interval that is safe to pass to `time.NewTicker`.
 
@@ -27,6 +27,12 @@ The default must be positive, and `ParseInterval` panics otherwise. A `ModeBuilt
 When a bool option is passed more than once, the last one wins.
 
 No `ParseInterval` warning renders the value it was given. The interval field can be fed by config expansion that holds secrets, and a typo there places an expanded secret in the field. A warning names the field and the default it applied instead, and the clamp warning names the field and the bound it applied.
+
+| Line | Level | When | Fields |
+| --- | --- | --- | --- |
+| `scheduler.interval.unreadable` | ERROR | The value is no duration, and the default applies | `name`, `default` |
+| `scheduler.interval.negative` | ERROR | The value is negative, and the default applies | `name`, `default` |
+| `scheduler.interval.clamped` | WARN | `WithBounds` changed the value | `name`, `clamped_to` |
 
 ## The run loop
 

@@ -160,7 +160,7 @@ func TestListenOpsHostPolicyRefusalPath(t *testing.T) {
 func hostRefusalLines(h *captureHandler, host string) int {
 	var n int
 	for _, r := range h.snapshot() {
-		if r.Message == "httpserver: host not allowed" && r.Level == slog.LevelWarn && attrsOf(r)["host"] == host {
+		if r.Message == "httpserver.host.refused" && r.Level == slog.LevelWarn && attrsOf(r)["host"] == host {
 			n++
 		}
 	}

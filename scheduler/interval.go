@@ -120,7 +120,7 @@ func WithIntervalLogger(l *slog.Logger) IntervalOption {
 // def is the fallback for every non-positive outcome and must be positive;
 // ParseInterval panics otherwise, because def becomes the Interval of every
 // ModeBuiltin result and a consumer passes that straight to time.NewTicker.
-// Warnings go to slog.Default() unless WithIntervalLogger is set.
+// Its lines go to slog.Default() unless WithIntervalLogger is set.
 func ParseInterval(raw string, def time.Duration, opts ...IntervalOption) Schedule {
 	if def <= 0 {
 		panic("scheduler: ParseInterval def must be positive")
@@ -143,7 +143,7 @@ func ParseInterval(raw string, def time.Duration, opts ...IntervalOption) Schedu
 
 	d, err := time.ParseDuration(trimmed)
 	if err != nil {
-		c.warnFallback("cannot parse interval, using default", def)
+		c.fellBack("scheduler.interval.unreadable", def)
 		return Schedule{Interval: def, Mode: ModeBuiltin}
 	}
 	switch {
@@ -155,19 +155,19 @@ func ParseInterval(raw string, def time.Duration, opts ...IntervalOption) Schedu
 		}
 		return Schedule{Interval: def, Mode: ModeExternal}
 	default:
-		c.warnFallback("interval is negative, using default", def)
+		c.fellBack("scheduler.interval.negative", def)
 		return Schedule{Interval: def, Mode: ModeBuiltin}
 	}
 }
 
-// warnFallback logs a fallback-to-default warning naming the field and the
+// fellBack logs an error line for a fallback to the default, naming the field and the
 // default it applied. default is a published measurement: it is this call's
 // own time.Duration argument, so it cannot carry the supplied value, which is
 // never echoed because the interval field can be fed by secret-capable config
 // expansion (a YAML ${VAR}), where a typo places an expanded secret in it and
-// this warning would ship it to the startup log.
-func (c *intervalConfig) warnFallback(msg string, def time.Duration) {
-	c.logger.Warn(msg, "name", c.name, "default", def.String())
+// this line would ship it to the startup log.
+func (c *intervalConfig) fellBack(msg string, def time.Duration) {
+	c.logger.Error(msg, "name", c.name, "default", def.String())
 }
 
 // clamp bounds a positive interval to the configured [low, high], logging when
@@ -183,7 +183,7 @@ func (c *intervalConfig) clamp(d time.Duration) time.Duration {
 		clamped = c.high
 	}
 	if clamped != d {
-		c.logger.Warn("interval clamped", "name", c.name, "clamped_to", clamped.String())
+		c.logger.Warn("scheduler.interval.clamped", "name", c.name, "clamped_to", clamped.String())
 	}
 	return clamped
 }
@@ -194,7 +194,7 @@ func (c *intervalConfig) clamp(d time.Duration) time.Duration {
 // U+212A (KELVIN SIGN) onto 'k', so "dİsabled" would fold onto the "disabled"
 // sentinel and silently select ModeExternal — disabling the schedule with no log
 // line, where the documented answer for a non-sentinel non-duration value is the
-// default interval plus a warning. The sentinels are ASCII, so restricting the
+// default interval plus an error line. The sentinels are ASCII, so restricting the
 // fold cannot lose a real match.
 func lowerASCII(s string) string {
 	var b []byte

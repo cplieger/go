@@ -145,7 +145,7 @@ func TestOwnerOnlyKeyFileWriteIsSilent(t *testing.T) {
 	if got := def.snapshot(); len(got) != 0 {
 		t.Errorf("slog.Default received %d lines, first %q; want none", len(got), got[0].Message)
 	}
-	if all := strings.Count(logs.String(), "filesafe: private file"); all != 0 {
+	if all := strings.Count(logs.String(), "filesafe.file.reachable"); all != 0 {
 		t.Errorf("%d file lines for an owner-only write, want none:\n%s", all, logs)
 	}
 }

@@ -97,6 +97,14 @@ Closing the listener removes the socket file and leaves the lock file in place. 
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/ownersock).
 
+## Log lines
+
+| Line | Level | When | Fields |
+| --- | --- | --- | --- |
+| `ownersock.folder.writable` | Warn | Others can change the socket's folder | `path`, `error`, `detail` |
+| `ownersock.folder.reachable` | Warn | Others can read the socket's folder | `path`, `reach` |
+| `ownersock.peer.refused` | Warn | Somebody else than the app's user called, once a minute for each user | `uid`, `server_uid`, `reason` where the user could not be read, `suppressed` |
+
 ## Documentation
 
 - [Upgrading](docs/migrating.md) lists what each release asks you to change.

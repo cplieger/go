@@ -100,8 +100,8 @@ func TestParseIntervalWarns(t *testing.T) {
 		raw         string
 		wantMessage string
 	}{
-		{name: "unparseable warns", raw: "banana", wantMessage: "cannot parse interval"},
-		{name: "negative warns", raw: "-5m", wantMessage: "interval is negative"},
+		{name: "unparseable warns", raw: "banana", wantMessage: "scheduler.interval.unreadable"},
+		{name: "negative warns", raw: "-5m", wantMessage: "scheduler.interval.negative"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -125,8 +125,8 @@ func TestParseIntervalClampWarns(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))
 	ParseInterval("1s", testDefault, WithBounds(time.Minute, time.Hour), WithIntervalLogger(logger))
-	if !strings.Contains(buf.String(), "interval clamped") {
-		t.Errorf("clamped ParseInterval log = %q, want it to contain %q", buf.String(), "interval clamped")
+	if !strings.Contains(buf.String(), "scheduler.interval.clamped") {
+		t.Errorf("clamped ParseInterval log = %q, want it to contain %q", buf.String(), "scheduler.interval.clamped")
 	}
 }
 
@@ -148,15 +148,15 @@ func TestParseIntervalNeverEchoesValue(t *testing.T) {
 	}{
 		{
 			name: "unparseable secret stays out of the log", raw: misplaced,
-			wantMessage: "cannot parse interval", wantAbsent: misplaced, wantMode: ModeBuiltin,
+			wantMessage: "scheduler.interval.unreadable", wantAbsent: misplaced, wantMode: ModeBuiltin,
 		},
 		{
 			name: "credential-shaped value stays out of the log", raw: credential,
-			wantMessage: "cannot parse interval", wantAbsent: credential, wantMode: ModeBuiltin,
+			wantMessage: "scheduler.interval.unreadable", wantAbsent: credential, wantMode: ModeBuiltin,
 		},
 		{
 			name: "negative value is omitted", raw: "-5m",
-			wantMessage: "interval is negative", wantAbsent: "-5m", wantMode: ModeBuiltin,
+			wantMessage: "scheduler.interval.negative", wantAbsent: "-5m", wantMode: ModeBuiltin,
 		},
 	}
 	for _, tc := range cases {

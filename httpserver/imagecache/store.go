@@ -222,7 +222,7 @@ func (c *Cache) load() error {
 		return fmt.Errorf("imagecache: sweep temps: %w", err)
 	}
 	if res.Failed > 0 {
-		c.log().Warn("imagecache: stale temps not removed", "failed", res.Failed)
+		c.log().Warn("imagecache.temps.remove_failed", "failed", res.Failed)
 	}
 	dir, err := c.root.Open(".")
 	if err != nil {
@@ -261,7 +261,7 @@ func (c *Cache) scan(ents []fs.DirEntry) []*entry {
 		case errors.Is(err, errNotKept):
 			bad = append(bad, de.Name())
 		case err != nil:
-			c.log().Warn("imagecache: cache file not read", "file", de.Name(), "reason", logReason(err))
+			c.log().Warn("imagecache.file.load_failed", "file", de.Name(), "reason", logReason(err))
 			c.mu.Lock()
 			c.orphans[de.Name()] = struct{}{}
 			c.mu.Unlock()
@@ -271,7 +271,7 @@ func (c *Cache) scan(ents []fs.DirEntry) []*entry {
 	}
 	if len(bad) > 0 {
 		c.dropFiles(bad)
-		c.log().Warn("imagecache: cache files it cannot keep", "count", len(bad))
+		c.log().Warn("imagecache.files.dropped", "count", len(bad))
 	}
 	return found
 }
@@ -321,7 +321,7 @@ func (c *Cache) store(fl *flight, img Image, at time.Time) {
 	file := append(appendHeader(make([]byte, 0, headerCap+len(img.Data)), &h), img.Data...)
 	size := int64(len(file))
 	if size > c.maxBytes {
-		c.log().Warn("imagecache: image larger than MaxBytes not kept",
+		c.log().Warn("imagecache.image.too_large",
 			"space", forLog(fl.key.Space), "file", forLog(fl.key.File), "size", len(img.Data))
 		return
 	}
@@ -334,7 +334,7 @@ func (c *Cache) store(fl *flight, img Image, at time.Time) {
 		return
 	}
 	if _, err := filesafe.WriteFileInRoot(context.Background(), c.root, fl.name, file, filesafe.WithLogger(c.log())); err != nil {
-		c.log().Warn("imagecache: write failed",
+		c.log().Warn("imagecache.file.write_failed",
 			"space", forLog(fl.key.Space), "file", forLog(fl.key.File), "reason", logReason(err))
 		return
 	}
@@ -407,7 +407,7 @@ func (c *Cache) removeFiles(names []string) error {
 // failures only a log line reports.
 func (c *Cache) dropFiles(names []string) {
 	if err := c.removeFiles(names); err != nil {
-		c.log().Warn("imagecache: remove failed", "count", len(names), "reason", logReason(err))
+		c.log().Warn("imagecache.files.remove_failed", "count", len(names), "reason", logReason(err))
 	}
 }
 

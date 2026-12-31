@@ -281,8 +281,8 @@ func TestCheckerUnseenPanicLogged(t *testing.T) {
 	if err := json.Unmarshal(logs.Bytes(), &rec); err != nil {
 		t.Fatalf("log %q is not one JSON record: %v", got, err)
 	}
-	if rec.Level != "ERROR" || !strings.Contains(rec.Msg, "after every caller left") || rec.Key != "entry-1" || rec.PanicType != "string" {
-		t.Errorf("log record %+v; want level ERROR, the after-every-caller-left message, key entry-1, panic_type string", rec)
+	if rec.Level != "ERROR" || rec.Msg != "callgate.check.panicked" || rec.Key != "entry-1" || rec.PanicType != "string" {
+		t.Errorf("log record %+v; want level ERROR, callgate.check.panicked, key entry-1, panic_type string", rec)
 	}
 	if !strings.Contains(rec.Stack, "TestCheckerUnseenPanicLogged") {
 		t.Errorf("stack %q does not name the panicking check", rec.Stack)

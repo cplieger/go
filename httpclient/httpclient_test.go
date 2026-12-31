@@ -992,7 +992,7 @@ func TestDo_first_try_success_omits_succeeded_log(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Do = %v, want nil", err)
 	}
-	if strings.Contains(buf.String(), "succeeded after retry") {
+	if strings.Contains(buf.String(), "httpclient.request.recovered") {
 		t.Errorf("first-try success logged a retry-success line:\n%s", buf.String())
 	}
 }
@@ -1018,7 +1018,7 @@ func TestDo_success_after_one_retry_logs_attempt_counts(t *testing.T) {
 	if !strings.Contains(logged, "attempt=1") {
 		t.Errorf("retry debug log = %q, want attribute attempt=1", logged)
 	}
-	if !strings.Contains(logged, "succeeded after retry") {
+	if !strings.Contains(logged, "httpclient.request.recovered") {
 		t.Errorf("success-after-retry not logged:\n%s", logged)
 	}
 	if !strings.Contains(logged, "attempts=2") {
@@ -1043,9 +1043,9 @@ func TestDo_no_retry_log_after_final_attempt(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("fn calls = %d, want 2", calls)
 	}
-	// Exactly one "failed, retrying" line: the break before the final attempt
+	// Exactly one httpclient.request.retrying line: the break before the final attempt
 	// suppresses the second.
-	if got := strings.Count(buf.String(), "failed, retrying"); got != 1 {
+	if got := strings.Count(buf.String(), "httpclient.request.retrying"); got != 1 {
 		t.Errorf("retry-log count = %d, want 1\n%s", got, buf.String())
 	}
 }
@@ -1085,7 +1085,7 @@ func TestDo_permanent_error_on_final_attempt_is_not_exhaustion(t *testing.T) {
 	if calls != 2 {
 		t.Errorf("fn calls = %d, want 2", calls)
 	}
-	if strings.Contains(buf.String(), "retries exhausted") {
+	if strings.Contains(buf.String(), "httpclient.request.exhausted") {
 		t.Errorf("log = %q, want no exhaustion line", buf.String())
 	}
 }
@@ -1105,7 +1105,7 @@ func TestDo_WithLogger_routes_all_lines(t *testing.T) {
 	if err == nil {
 		t.Fatal("Do = nil, want exhaustion error")
 	}
-	if !strings.Contains(callBuf.String(), "failed, retrying") || !strings.Contains(callBuf.String(), "retries exhausted") {
+	if !strings.Contains(callBuf.String(), "httpclient.request.retrying") || !strings.Contains(callBuf.String(), "httpclient.request.exhausted") {
 		t.Errorf("per-call logger missing loop lines:\n%s", callBuf.String())
 	}
 	if defBuf.Len() != 0 {
@@ -1133,7 +1133,7 @@ func TestDoRateLimitOnly_retry_debug_log_reports_one_indexed_attempt(t *testing.
 		t.Fatalf("Do(rate-limit-only) = %v, want nil", err)
 	}
 	logged := buf.String()
-	if !strings.Contains(logged, "failed, retrying") {
+	if !strings.Contains(logged, "httpclient.request.retrying") {
 		t.Fatalf("expected per-attempt debug log, got:\n%s", logged)
 	}
 	// The first retry logs the human (1-indexed) attempt number, attempt+1 == 1.
@@ -1169,7 +1169,7 @@ func TestDoRateLimitOnly_zero_max_wait_still_honors_hint(t *testing.T) {
 }
 
 // TestDoRateLimitOnly_exhaustion_warn_message pins the terminal Warn text the
-// v2 helper emitted ("rate limit retries exhausted"), preserved by the mode.
+// v2 helper emitted ("httpclient.request.exhausted"), preserved by the mode.
 func TestDoRateLimitOnly_exhaustion_warn_message(t *testing.T) {
 	var buf bytes.Buffer
 	swapDefaultLogger(t, bufLogger(&buf))
@@ -1180,8 +1180,8 @@ func TestDoRateLimitOnly_exhaustion_warn_message(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected exhaustion error")
 	}
-	if !strings.Contains(buf.String(), "rate limit retries exhausted") {
-		t.Errorf("terminal warn = %q, want 'rate limit retries exhausted'", buf.String())
+	if !strings.Contains(buf.String(), "httpclient.request.exhausted") {
+		t.Errorf("terminal warn = %q, want httpclient.request.exhausted", buf.String())
 	}
 }
 
@@ -1193,7 +1193,7 @@ func TestLogSlowUpstream_warns_and_redacts_on_slow_response(t *testing.T) {
 	cfg := loopConfig{logger: bufLogger(&buf)}
 	cfg.logSlowUpstream("https://h.example/api/tok3n?apikey=supersecret", time.Now().Add(-11*time.Second))
 	logged := buf.String()
-	if !strings.Contains(logged, "slow upstream response") {
+	if !strings.Contains(logged, "httpclient.response.slow") {
 		t.Errorf("logSlowUpstream(11s ago) logged %q, want the slow-upstream Warn", logged)
 	}
 	for _, leak := range []string{"supersecret", "apikey", "tok3n", "/api"} {
@@ -1223,10 +1223,10 @@ func TestDo_WithExhaustedLevel_demotes_the_terminal_line(t *testing.T) {
 		t.Fatal("Do = nil, want exhaustion error")
 	}
 	out := buf.String()
-	if !strings.Contains(out, "failed, retrying") {
+	if !strings.Contains(out, "httpclient.request.retrying") {
 		t.Errorf("per-attempt retry diagnostics lost:\n%s", out)
 	}
-	if !strings.Contains(out, `msg="httpclient: retries exhausted" operation=lbl`) {
+	if !strings.Contains(out, `msg=httpclient.request.exhausted operation=lbl`) {
 		t.Errorf("terminal line missing entirely; it should be demoted, not suppressed:\n%s", out)
 	}
 	if strings.Contains(out, "level=WARN") {

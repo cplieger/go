@@ -72,7 +72,7 @@ func (d *keyDir) readBack(ctx context.Context, name string, intended [sha256.Siz
 	}
 	switch {
 	case loaded && found == intended:
-		orDefault(d.logger).Warn("httpserver: a key file write reported an error after it took effect",
+		orDefault(d.logger).Warn("httpserver.key_file.write_unclear", "detail", "the write took effect and reported an error after it",
 			"file", name, "phase", filesafe.PhaseRename.String(), "error", werr)
 		return nil
 	case loaded && prev != nil && found == *prev:
@@ -120,13 +120,13 @@ func (d *keyDir) moveAside(name string, b []byte, readable bool, intended, found
 	if moved {
 		_, serr := filesafe.SyncDirInRoot(d.root, ".", filesafe.WithLogger(d.logger))
 		rr.cause = holdCause(errors.Join(werr, mverr, serr))
-		log.Warn("httpserver: a key file found after a commit write was moved aside",
+		log.Warn("httpserver.key_file.moved_aside", "detail", "another key stood in its place after the write",
 			"file", name, "sibling", rr.Sibling(), "intended", hex.EncodeToString(intended[:]), "found", foundValue(rr), "error", rr.Unwrap())
 		return rr
 	}
 	rr.reason, rr.sibling = RootKeyFileNotMoved, nil
 	rr.cause = holdCause(errors.Join(werr, mverr))
-	log.Warn("httpserver: a key file found after a commit write was not confirmed moved aside",
+	log.Warn("httpserver.key_file.move_unconfirmed", "detail", "another key stood in its place after the write",
 		"file", name, "intended", hex.EncodeToString(intended[:]), "found", foundValue(rr), "error", rr.Unwrap())
 	return rr
 }
