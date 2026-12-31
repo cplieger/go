@@ -123,7 +123,7 @@ type counted struct{ n *int }
 
 func (c counted) LogValue() slog.Value { *c.n++; return slog.IntValue(*c.n) }
 
-// A value of a logger is asked for once, also inside a group, and reads the same in each form.
+// With asks a LogValuer once, also inside a group, so it reads the same in each form.
 func TestFormatVar_asksAValueOnce(t *testing.T) {
 	var buf bytes.Buffer
 	h, _, form := NewHandler(Options{Output: &buf})

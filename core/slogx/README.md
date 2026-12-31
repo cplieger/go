@@ -4,7 +4,7 @@
 
 slogx gives every Go service the same `log/slog` setup in one call, with JSON or text output, UTC timestamps, a level you can change at run time and `LOG_LEVEL` parsing. It supports Linux only.
 
-It replaces the handler, level and timestamp code each Go service otherwise writes at startup, and it installs the standard library's `TextHandler` or `JSONHandler`. Its `capture` subpackage records log output for tests. It uses only the standard library and is licensed under Apache-2.0.
+It replaces the handler, level and timestamp code each Go service otherwise writes at startup, and it installs the standard library's `TextHandler` and `JSONHandler`. Its `capture` subpackage records log output for tests. It uses only the standard library and is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -42,7 +42,7 @@ if !ok {
 
 A title from a stranger can hold characters that move your terminal's cursor or turn the direction of the text. Neither form shows them: every character that does not print stands as a code such as `\u202e`, the joiners inside some emoji and every space but the plain one too. A program that reads a JSON line gets the same characters back. A duration that is an attribute of its own reads `1m0s` in both forms, where `log/slog` alone writes a number of nanoseconds into JSON. Inside a list or a struct it is that number, so give each one an attribute.
 
-A value whose type has a `String` method, and none for JSON, stands as that text in both forms. `log/slog` alone would write its fields into JSON, also of a type that hides a secret in `String`. Inside a list or a struct this still holds: give a type that hides something a `MarshalText` too, or use [`masked.Secret`](../masked/README.md).
+A value whose type has a `String` method, and none for JSON, stands as that text in both forms. `log/slog` alone would write its fields into JSON, also of a type that hides a secret in `String`. Inside a list or a struct this still holds: give a type that hides something a `MarshalText` too, or use [`masked.Secret`](../masked/README.md). Text shows every field of a struct, also one that JSON leaves out for its `json:"-"` or because it is not exported, and does not ask `MarshalJSON`. So a type that hides something has both `String` and `MarshalText`, whichever form your app begins with: somebody can change it.
 
 Install a handler before config is read, so warnings from loading config still print, then set the level once it is known. What `Setup` returns also changes the level and the form at run time, from the app's settings:
 
@@ -64,6 +64,8 @@ func setDebug(on bool) {
 
 func setForm(f slogx.Format) { form.Set(f) } // every logger follows, from its next line on
 ```
+
+`With` writes its values in both forms at once, so that a logger can follow. Hand it values that do not change afterwards.
 
 When you build your own handler options, add `UTCTime` to get UTC timestamps:
 

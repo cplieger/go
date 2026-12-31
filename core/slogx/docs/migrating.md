@@ -8,6 +8,8 @@ This page lists, newest first, each change of slogx that asks you to make an edi
 
 1. Write `level, _ := slogx.Setup(...)` where you took the level, and `h, _, _ := slogx.NewHandler(...)` where you took the handler. A call whose result you do not use stays as it is.
 2. If your app has settings of its own, make the form one of them and call `form.Set` where you call `level.Set`. The variable `LOG_FORMAT` can go then.
+3. If a value that you log hides something by `json:"-"`, by a field that is not exported or by `MarshalJSON` alone, give its type a `String` and a `MarshalText`, or use `masked.Secret`. Text shows every field, and a person can choose text now.
+4. The handler of `NewHandler` is none of `log/slog`'s own types any more. A type assertion such as `h.(*slog.JSONHandler)` fails.
 
 ## JSON is the form of a log unless somebody asks for text
 
