@@ -3,6 +3,7 @@ package settings_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"testing"
@@ -78,6 +79,9 @@ func TestSection_aNullThatIsAValue(t *testing.T) {
 			t.Fatalf("Set(%+v) error = %v", v, err)
 		}
 		return st
+	}
+	if _, err := settings.New("notes", nil, nil, &settings.Section[maybe[rest]]{Name: "rest"}); !errors.Is(err, settings.ErrConfig) {
+		t.Errorf("New() with a section that can be null itself error = %v, want %v", err, settings.ErrConfig)
 	}
 	save(agent{Limit: just(31)})
 	for body, want := range map[string]agent{

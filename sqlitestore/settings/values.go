@@ -267,7 +267,7 @@ func structFields(t reflect.Type) map[string]reflect.StructField {
 // the app runs. It refuses a type that would keep a secret in the open.
 func fieldsOf(v any) ([]string, error) {
 	t := reflect.TypeOf(v)
-	if t == nil {
+	if t == nil || t.Implements(reflect.TypeFor[orNull]()) {
 		return nil, errors.New("its type is no struct and no map")
 	}
 	fields := fieldTypes(t)

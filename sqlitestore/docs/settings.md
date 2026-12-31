@@ -56,7 +56,7 @@ A switch that saves by itself uses `Change`, which reads the section inside the 
 
 Make a field a pointer when "never chosen" has to stay apart from "off": it follows your default until a person chooses. Setting it to `nil` in `Change` goes back to never chosen.
 
-Where `null` is something that a person can choose, such as "for ever", make the field an `httpwire.Null`, or a type of your own with a method `NullOf() reflect.Type`. Its `null` is stored, exported and brought in like any other value, and your default does not come in its place.
+Where `null` is something that a person can choose, such as "for ever", make the field an `httpwire.Null`, or a type of your own that is written as `null` or as its value and has the method `NullOf() reflect.Type`. Its `null` is stored, exported and brought in like any other value, and your default does not come in its place.
 
 A path names a field as the page has it: a field of a struct after a dot, the key of a map in brackets. So `Changed` says `retry.times`, `headers[X-App]` or, in a section that is a map, `[medium].memory`. Let `Check` answer in the same form. A key that cannot stand in the path of an error, such as `/config`, is told at its map.
 
