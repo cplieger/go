@@ -115,11 +115,20 @@ func newApp(t *testing.T, edit ...func(*needsapi.Config)) *app {
 	for i := range adapter.Endpoints {
 		mount = append(mount, adapter.Endpoints[i].Name)
 	}
+	var own []httpwire.Endpoint // the list of an app that has entries
+	var bindings []httpwire.Binding
+	if c.Entries != nil && c.Changes != "" {
+		own = []httpwire.Endpoint{{
+			Name: "needs.get", Method: http.MethodGet, Path: "/needs", Access: c.Read, Personal: true, Changes: []string{c.Changes},
+			Summary: "List what waits", Description: "Lists what waits.", Response: reflect.TypeFor[needsapi.Muted](),
+		}}
+		bindings = []httpwire.Binding{httpwire.Bind("needs.get", func(context.Context, httpwire.NoParts) (needsapi.Muted, error) { return needsapi.Muted{}, nil })}
+	}
 	a.api, err = httpwire.New(&httpwire.Table{
-		Prefix: "/api", Catalog: catalog, Lists: lists,
+		Prefix: "/api", Catalog: catalog, Lists: lists, Endpoints: own,
 		Schemes:  []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}, {Name: "key", Kind: httpwire.SchemeBearer}},
 		Adapters: []httpwire.AdapterUse{{Adapter: adapter, Mount: mount}},
-	}, nil, httpwire.WithKeyRate(keys), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)), httpwire.WithGuard(a), httpwire.WithSealer(sealed.New([32]byte{1})),
+	}, bindings, httpwire.WithKeyRate(keys), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)), httpwire.WithGuard(a), httpwire.WithSealer(sealed.New([32]byte{1})),
 		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return func() {}, nil }), httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:" + a.person }))
 	if err != nil {
 		t.Fatal(err)
@@ -481,9 +490,9 @@ func TestJudge_aListOfItsOwn(t *testing.T) {
 // Ada is asked for a review. Bob knows its number and its newest commit.
 func TestMute_ofOnePersonAlone(t *testing.T) {
 	hers := needsapi.Entry{Code: "review", ID: "7", Mark: "c1", Level: needsapi.Decide, Up: monday, Person: "ada"}
-	entries := []needsapi.Entry{hers}
+	everybodys := needsapi.Entry{Code: "issue", ID: "1", Mark: "c1", Level: needsapi.Decide, Up: monday}
+	entries := []needsapi.Entry{hers, everybodys}
 	a := newApp(t, func(c *needsapi.Config) {
-		c.Changes = ""
 		c.Entries = func(context.Context, *sqlitestore.Tx) ([]needsapi.Entry, error) { return entries, nil }
 	})
 	row := needsapi.Row{Code: "review", ID: "7", Mark: "c1"}
@@ -505,11 +514,34 @@ func TestMute_ofOnePersonAlone(t *testing.T) {
 	if n := a.mute(t, nil, row); len(n) != 1 || mutedBy(hers) != "" {
 		t.Errorf("Bob mutes Ada's entry: %v refused, want it, and muted by %q", n, mutedBy(hers))
 	}
+	if said := a.heard(); len(said) != 0 {
+		t.Errorf("a mute that is refused tells %q", said)
+	}
 	a.person = "ada"
 	if n := a.mute(t, nil, row); len(n) != 0 || mutedBy(hers) != "ADA" {
 		t.Errorf("Ada mutes her entry: %v refused, and muted by %q", n, mutedBy(hers))
 	}
+	if said := a.heard(); !slices.Equal(said, []string{"needs ada"}) {
+		t.Errorf("a mute of what is hers alone tells %q, want her pages alone", said)
+	}
+	if n := a.mute(t, nil, row, needsapi.Row{Code: "issue", ID: "1", Mark: "c1"}); len(n) != 0 {
+		t.Errorf("%v refused", n)
+	}
+	if said := a.heard(); !slices.Equal(said, []string{"needs"}) {
+		t.Errorf("a mute with one of everybody's tells %q, want all pages", said)
+	}
 	unmute("bob")
+	if said := a.heard(); !slices.Equal(said, []string{"needs bob"}) {
+		t.Errorf("Bob's end of Ada's mute tells %q", said)
+	}
+	a.call(t, http.StatusNoContent, http.MethodPost, "needs/unmute", map[string]any{"needs": []needsapi.Which{{Code: "issue", ID: "1"}}})
+	if said := a.heard(); !slices.Equal(said, []string{"needs"}) {
+		t.Errorf("the end of a mute of everybody's tells %q, want all pages", said)
+	}
+	a.needs.Changed("ada")
+	if said := a.heard(); !slices.Equal(said, []string{"needs ada"}) {
+		t.Errorf("an entry of hers alone has come up, and that tells %q", said)
+	}
 	if by := mutedBy(hers); by != "ADA" {
 		t.Errorf("after Bob ends the mute it is muted by %q, want ADA", by)
 	}

@@ -41,8 +41,9 @@ func (*PanicError) Error() string { return "settingsapi: a function of the app h
 
 var errNoSet = errors.New("settingsapi: the row with this Importer is in no set")
 
-// May refuses a caller who could not save by hand what a file changes, as the call for a
-// file does.
+// May refuses a caller who has not all the rights that a file asks for. What a file deletes
+// without its RemoveRight is refused by Import. Whether the sign-in of a person is recent
+// enough for that, neither of them knows: give your call an access that asks for it.
 func (i *Importer) May(ctx context.Context) error {
 	s := i.set
 	if s == nil {

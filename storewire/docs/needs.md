@@ -73,7 +73,7 @@ needs, err := needsapi.New(needsapi.Config{
 
 `Entries` runs in the save of a mute, so read your file through `tx`. It also answers what your settings leave out of the list. Otherwise the mutes of those end some time.
 
-When your app has several people, an entry can wait for one of them alone, such as a review that somebody is asked for. Name that person in `Person`, as `Caller` does. Nobody else can mute it then, nor end its mute, and the call answers them as if the entry was not there. `Entries` has the entries of everybody. What you give to `Judge` is only what the caller may see.
+When your app has several people, an entry can wait for one of them alone, such as a review that somebody is asked for. Name that person in `Person`, as `Caller` does. Nobody else can mute it then, nor end its mute, and the call answers them as if the entry was not there. A review that two people are asked for is an entry for each, with an `ID` of its own such as `7@ada`. `Entries` has the entries of everybody. What you give to `Judge` is only what the caller may see.
 
 Your row embeds `needsapi.Need`, so a page reads every app in the same way:
 

@@ -141,7 +141,7 @@ Somebody has changed many settings and wants those of last night back, but not l
 | The attempt has | What it means |
 | --- | --- |
 | `settings` and no `failed` | It is done. `settings` says what `settings.import` says: what changed, what belongs to this installation and is only offered, and in `secrets_missing` what a person has to type, since no backup has a secret |
-| `failed` with `refused` | Nothing has changed. `fields` names what this version does not take, such as `mail.port`. It is left out when the reason is none of a field, and the log has it |
+| `failed` with `refused` | Nothing has changed. `fields` names what this version does not take, such as `mail.port`, and what deletes something without the right for it. It is left out when the reason is none of a field, and the log has it |
 | `failed` with `damaged` | Nothing has changed. The backup cannot be read, or somebody has changed it, so choose another one |
 | `failed` with `unknown` | The disk has failed in the moment of the save, so nobody knows whether they are saved. Read the settings once the app has opened its store again |
 | `failed` with another word, and no `settings` | Nothing has changed. The log says why |

@@ -42,7 +42,7 @@ func codeSpecs() map[errcode.Code]httpwire.Spec {
 		},
 		CodeRuleFile: {
 			Status: http.StatusUnprocessableEntity, NoEffect: true,
-			Remediation: "Change what the message names in the app that has written the file, and take a new file from there.",
+			Remediation: "Change what breaks the rule in the app that has written the file, and take a new file from there.",
 		},
 		CodeRightMissing: {
 			Status: http.StatusForbidden, NoEffect: true,

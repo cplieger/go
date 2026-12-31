@@ -53,7 +53,8 @@ type Section[T, S any] struct {
 	// person, as [httpwire.RequirePerson] does. At least one of the two is set. The refusal
 	// names the fields, and nothing is saved. A file of settings that deletes something asks
 	// for the same. was has the defaults while nobody has saved the section. A check asks for
-	// none of it. Where the saves are PersonOnly, each of them asks for the action.
+	// none of it. Where the saves are PersonOnly, each of them asks for the action, and each
+	// file for the actions of all sections.
 	Removes      func(was, now T) []string
 	RemoveRight  string
 	RemoveAction string
@@ -257,18 +258,28 @@ func (s *Section[T, S]) mayRemove(ctx context.Context, set *Set, now T, tag stri
 	if err != nil || was.Tag != tag {
 		return err
 	}
-	if fields := s.Removes(was.Value, now); len(fields) > 0 {
-		return httpwire.AtFields(ctx, s.lacks(ctx, set, httpwire.RequirePerson), below("value", fields)...)
+	if fields := s.deleting(was.Value, now); len(fields) > 0 {
+		return httpwire.AtFields(ctx, s.lacks(ctx, set, httpwire.RequirePerson), fields...)
 	}
 	return nil
 }
 
-func below(at string, fields []string) []string {
-	all := make([]string, len(fields))
+// deleting are the fields by which a save deletes something, in the body of a call.
+func (s *Section[T, S]) deleting(was, now T) []string {
+	fields := slices.Clone(s.Removes(was, now))
 	for i, f := range fields {
-		all[i] = at + "." + f
+		fields[i] = inValue(isForm(reflect.TypeFor[T]()), sayable(f))
 	}
-	return all
+	return fields
+}
+
+// sayable is a path as a refusal can have it. An entry of a map whose key cannot stand in one,
+// such as "/config", is told at its map.
+func sayable(path string) string {
+	for path != "" && !(errcode.Field{Path: settings.Join(valueMember, path), Code: errcode.FieldMalformed}).Valid() {
+		path = path[:max(strings.LastIndex(path, "["), 0)]
+	}
+	return path
 }
 
 // lacks is why the caller may delete nothing by this section, nil when they may.
@@ -367,8 +378,11 @@ func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before
 		return err
 	}
 	if lacks != nil {
-		if fields := s.Removes(old.Value, st.Value); len(fields) > 0 {
-			return httpwire.AtFields(ctx, lacks, below(s.Section.Name, fields)...)
+		if fields := s.deleting(old.Value, st.Value); len(fields) > 0 {
+			for i, f := range fields {
+				fields[i] = fileAt(s.Section.Name, f)
+			}
+			return httpwire.AtFields(ctx, lacks, fields...)
 		}
 	}
 	refused, err := httpwire.FieldsRefused(st.Value)
@@ -524,13 +538,16 @@ func inFile(section string, err error) error {
 	}
 	fields := slices.Clone(e.Fields)
 	for i, f := range fields {
-		if at, in := strings.CutPrefix(f.Path, valueMember); in {
-			fields[i].Path = settings.Join(section, strings.TrimPrefix(at, "."))
-		} else {
-			fields[i].Path = section + "." + f.Path
-		}
+		fields[i].Path = fileAt(section, f.Path)
 	}
 	out := *e
 	out.Fields = fields
 	return &out
+}
+
+func fileAt(section, path string) string {
+	if at, in := strings.CutPrefix(path, valueMember); in {
+		return settings.Join(section, strings.TrimPrefix(at, "."))
+	}
+	return section + "." + path
 }

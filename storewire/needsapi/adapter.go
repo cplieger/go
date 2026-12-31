@@ -155,18 +155,26 @@ func (n *Needs) callMute(ctx context.Context, c httpwire.Call[none, none, muteRe
 		}
 	}
 	person, by := n.c.Caller(ctx)
-	refused, err := n.mute(ctx, c.Body.Needs, until, person, by)
-	if err == nil && len(refused) < len(c.Body.Needs) {
+	refused, others, err := n.mute(ctx, c.Body.Needs, until, person, by)
+	switch {
+	case err != nil || len(refused) == len(c.Body.Needs):
+	case others:
 		n.moved()
+	default:
+		n.moved(person)
 	}
 	return Muted{Refused: refused}, err
 }
 
 func (n *Needs) callUnmute(ctx context.Context, c httpwire.Call[none, none, unmuteRequest, none]) (none, error) {
 	person, _ := n.c.Caller(ctx)
-	err := n.unmute(ctx, c.Body.Needs, person)
-	if err == nil {
+	others, err := n.unmute(ctx, c.Body.Needs, person)
+	switch {
+	case err != nil:
+	case others:
 		n.moved()
+	default:
+		n.moved(person)
 	}
 	return none{}, err
 }

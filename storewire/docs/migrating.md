@@ -20,7 +20,9 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 
 `Set.Name` is `settings`, also when you leave it out, or `signin` for the set of the sign-in. `Adapter` refuses any other.
 
-1. If your set has another name, take it out. The calls are at `/settings/` then, so change your page and your programs.
+1. Leave the name of your app's own set out, or write `settings`. Its calls are at `/settings/`.
+2. If the settings of the sign-in are a set of their own, name it `signin`. Its calls are at `/signin/`.
+3. Where an address has changed, change your page and your programs.
 
 ## The time zone comes with the library
 
@@ -30,8 +32,10 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 
 `needsapi.Entry` has the new field `Person`. An app with one person has nothing to do.
 
-1. If an entry is for one person alone, name them there. Nobody else can mute it then.
-2. `needsapi.Rename`, which was in v1.0.0-dev.19 alone, is gone. A mute belongs to the `ID`, so give an entry one that does not change.
+1. If an entry is for one person alone, name them there. Nobody else can mute it then. Where several people are asked for the same, give each an entry with an `ID` of its own.
+2. Give `Judge` only the entries that the caller may see, those with another `Person` left out, and count only these.
+3. When an entry of one person begins or ends, call `Changed` with that person, so nobody else's page hears of it.
+4. `needsapi.Rename`, which was in v1.0.0-dev.19 alone, is gone. A mute belongs to the `ID`, so give an entry one that does not change.
 
 ## A table says what its rows look like in a settings file
 

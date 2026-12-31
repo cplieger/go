@@ -48,7 +48,8 @@ type Entry struct {
 	// as it is the same, so no mark comes back.
 	Mark string
 	// Person is whose it is alone, as [Config.Caller] names them, and empty for one that is
-	// everybody's. Nobody else can mute it or end its mute, and to them it is not there.
+	// everybody's. Nobody else can mute it or end its mute, and to them it is not there. What
+	// waits for several persons is an entry for each, with an ID of its own, such as "7@ada".
 	Person string
 	Level  Level
 }
@@ -208,11 +209,12 @@ func (n *Needs) db() (*sqlitestore.DB, error) {
 // muteLife is how long a mute outlives its entry at least.
 const muteLife = 30 * 24 * time.Hour
 
-// mute mutes what is still as the person saw it, and answers what is not.
-func (n *Needs) mute(ctx context.Context, want []Marked, until time.Time, person, by string) (refused []Which, _ error) {
+// mute mutes what is still as the person saw it, and answers what is not, and whether any of
+// it is not theirs alone.
+func (n *Needs) mute(ctx context.Context, want []Marked, until time.Time, person, by string) (refused []Which, others bool, _ error) {
 	found, err := n.c.Conditions(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	err = n.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		there, now := map[key]Entry{}, time.Now()
@@ -222,25 +224,21 @@ func (n *Needs) mute(ctx context.Context, want []Marked, until time.Time, person
 		if e := settle(ctx, tx, there, now); e != nil {
 			return e
 		}
-		refused = []Which{}
+		refused, others = []Which{}, false
 		for _, w := range want {
 			x, is := there[key{string(w.Code), string(w.ID)}]
-			if !is || x.Mark != string(w.Mark) || x.Person != "" && x.Person != person {
+			if !is || !x.waitsFor(person, string(w.Mark)) {
 				refused = append(refused, Which{Code: w.Code, ID: w.ID})
 				continue
 			}
-			// The same mute sent once more changes nothing.
-			_, e := tx.ExecContext(ctx, `insert into needs_mutes(code, id, mark, muted_at, muted_by, until_at, person) values(?, ?, ?, ?, ?, ?, ?)
-				on conflict do update set mark = excluded.mark, muted_at = excluded.muted_at, muted_by = excluded.muted_by, until_at = excluded.until_at, person = excluded.person
-				where mark <> excluded.mark or until_at is not excluded.until_at`,
-				w.Code, w.ID, w.Mark, now.UnixMilli(), by, sql.NullInt64{Int64: until.UnixMilli(), Valid: !until.IsZero()}, x.Person)
-			if e != nil {
+			others = others || x.Person == ""
+			if e := put(ctx, tx, &w, x.Person, until, now, by); e != nil {
 				return e
 			}
 		}
 		return nil
 	})
-	return refused, err
+	return refused, others, err
 }
 
 // waits puts into there all that waits. It runs in the save of a mute: an entry that ended a
@@ -284,15 +282,37 @@ func settle(ctx context.Context, tx *sqlitestore.Tx, there map[key]Entry, now ti
 	return nil
 }
 
-func (n *Needs) unmute(ctx context.Context, which []Which, person string) error {
-	return n.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+// unmute ends mutes, and answers whether any of them was not of an entry of person alone.
+func (n *Needs) unmute(ctx context.Context, which []Which, person string) (others bool, _ error) {
+	err := n.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		for _, w := range which {
-			if _, err := tx.ExecContext(ctx, "delete from needs_mutes where code = ? and id = ? and person in ('', ?)", w.Code, w.ID, person); err != nil {
+			done, err := tx.ExecContext(ctx, "delete from needs_mutes where code = ? and id = ? and person = ''", w.Code, w.ID)
+			if err == nil {
+				n, _ := done.RowsAffected()
+				others = others || n > 0
+				_, err = tx.ExecContext(ctx, "delete from needs_mutes where code = ? and id = ? and person = ?", w.Code, w.ID, person)
+			}
+			if err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+	return others, err
+}
+
+// waitsFor says that the entry is still as person saw it, and not somebody else's alone.
+func (e *Entry) waitsFor(person, mark string) bool {
+	return e.Mark == mark && (e.Person == "" || e.Person == person)
+}
+
+// put saves one mute. The same sent once more changes nothing.
+func put(ctx context.Context, tx *sqlitestore.Tx, w *Marked, person string, until, now time.Time, by string) error {
+	_, err := tx.ExecContext(ctx, `insert into needs_mutes(code, id, mark, muted_at, muted_by, until_at, person) values(?, ?, ?, ?, ?, ?, ?)
+		on conflict do update set mark = excluded.mark, muted_at = excluded.muted_at, muted_by = excluded.muted_by, until_at = excluded.until_at, person = excluded.person
+		where mark <> excluded.mark or until_at is not excluded.until_at`,
+		w.Code, w.ID, w.Mark, now.UnixMilli(), by, sql.NullInt64{Int64: until.UnixMilli(), Valid: !until.IsZero()}, person)
+	return err
 }
 
 // areBack writes down that entries which were gone are there again, or a short absence weeks
@@ -336,8 +356,9 @@ func (n *Needs) save(ctx context.Context, do func(ctx context.Context, tx *sqlit
 }
 
 // Changed tells the open pages that something else waits than before. The app calls it when
-// its conditions or its entries have changed. A mute tells them by itself.
-func (n *Needs) Changed() { n.moved() }
+// its conditions or its entries have changed, with the persons where the entries are theirs
+// alone. A mute tells them by itself.
+func (n *Needs) Changed(persons ...string) { n.moved(persons...) }
 
 // moved tells the open pages, those of persons alone where there are any.
 func (n *Needs) moved(persons ...string) {

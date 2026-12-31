@@ -134,7 +134,7 @@ RemoveAction: "shorten_history",
 
 With a `RemoveAction` your guard's `Person` says whether the sign-in is recent enough. All other saves need the section's own right alone. The refusal has the code `right_missing`, `person_required` or the one of your guard, and it stands at each field that would delete something, such as `value.days`. Nothing of the save is taken, so whoever sends it leaves these fields as they were and sends it again.
 
-A file of settings is asked in the same way, at `history.days`: only when a value in it really deletes something.
+A file of settings is asked in the same way, at `history.days`: only when a value in it really deletes something. In a set whose `Save` is `PersonOnly` every save asks for its action and every file for those of all sections, since a row that only a person may call asks first.
 
 The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. A section that belongs to the installation (`Local`) is the exception, because a file never changes it: whoever may not read it gets a file without it, and from somebody who may not save it nothing is offered, nor from an API key where a person has to save it or a part of it. The answer names it in `kept`, and the list of the sections says whether something is offered. The list of the sections and the history leave out what the caller may not read.
 
@@ -158,7 +158,7 @@ The file has every section that somebody has saved, less those of the installati
 | --- | --- | --- |
 | `settings_file_newer` | is of a newer version | updates the app first |
 | `settings_file_too_old` | has gone through a step that reads differently now | brings it into a version that still reads it, and takes a new one from there |
-| `settings_file_breaks_rule` | has something that breaks a rule of a table, which the message names | changes it in the app that has written the file, and takes a new one |
+| `settings_file_breaks_rule` | has something that breaks a rule of a table. The message names the rule where the store knows it | changes it in the app that has written the file, and takes a new one |
 | `settings_file_foreign` | is of another app, or no file of settings | chooses another one |
 
 A file counts as newer when it has gone through more steps than your app has. So never take a step out and never put two together.
@@ -171,7 +171,7 @@ The time zone stands in every app at `general.time_zone`, so one page and one pr
 
 ```go
 general := settingsapi.General()
-settingsapi.Section[settingsapi.GeneralSettings, settingsapi.NoSecrets]{Section: general, Title: "General"}
+&settingsapi.Section[settingsapi.GeneralSettings, settingsapi.NoSecrets]{Section: general, Title: "General"}
 ```
 
 One with more fields writes a section `general` of its own with a `settingsapi.TimeZone` in the field `time_zone`, and calls its `Check` in that of the section. A name that is no time zone is refused with `malformed`. An empty one is the clock of the container.
@@ -182,7 +182,7 @@ One with more fields writes a section `general` of its own with a `settingsapi.T
 
 - `ViewOf` makes the answer of a section, and `Save.Input` what the store takes, with the mark by which it knows a repeat.
 - **"Test the connection"** is a call of your own with the same `Save` as its request and the right of the save. `Section.Try` of the store gives it the values and secrets as they would be after the save, and saves nothing. Its error can be an `errcode.FieldErrors`, whose paths stand inside the section: answer `invalid_body` with `value.` in front of each.
-- **A file from elsewhere,** such as out of a backup, comes in by an `Importer`: put one into the `Importer` of a row and call its `Import`. `May` says whether the caller has the rights for it. [`backupapi`](backups.md) does this for the settings of a backup.
+- **A file from elsewhere,** such as out of a backup, comes in by an `Importer`: put one into the `Importer` of a row and call its `Import`. `May` says whether the caller has the rights for it. When a section has a `RemoveAction`, let only a person call it whose sign-in is recent enough: `Import` cannot ask for that any more. [`backupapi`](backups.md) does this for the settings of a backup.
 - `settingsapi.Owner` answers the errors of the store for the `Owners` of such a call, beside `storewire.Owner`.
 
 **A table that points into another one** says itself what its rows look like in a file. The number of a row means nothing on another machine, so give the thing itself in `Give`, and take it in the same form in `Take`:

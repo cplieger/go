@@ -292,6 +292,56 @@ func TestAKeyWithTheRightDeletesByASaveToo(t *testing.T) {
 	view[scan](t, save("10"))
 }
 
+// A section that is a map names an entry by its key. One whose key no refusal can hold is told
+// at the map.
+func TestADeletionInAMapIsToldAtItsEntry(t *testing.T) {
+	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, section); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{
+			Section: section, RemoveAction: "shorten_history",
+			Removes: func(was, now map[string]scan) (fields []string) {
+				for name, m := range was {
+					if now[name].Hours < m.Hours {
+						fields = append(fields, "["+name+"].hours")
+					}
+				}
+				return fields
+			},
+		}}
+	})
+	save := func(value string) answer {
+		t.Helper()
+		return a.call(t, http.MethodPut, "machines", view[map[string]scan](t, a.call(t, http.MethodGet, "machines", "", "")).Tag, `{"value":`+value+`}`)
+	}
+	view[map[string]scan](t, save(`{"nas":{"hours":9,"report":false},"/config":{"hours":9,"report":false}}`))
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	a.old = true
+	for _, tc := range []struct{ nas, config, save, file string }{{"8", "9", "value[nas].hours", "machines[nas].hours"}, {"9", "8", "value", "machines"}} {
+		got := save(`{"nas":{"hours":` + tc.nas + `,"report":false},"/config":{"hours":` + tc.config + `,"report":false}}`)
+		if want := (map[string]errcode.Code{tc.save: "auth_forbidden"}); got.code != "auth_forbidden" || !reflect.DeepEqual(got.fields, want) {
+			t.Errorf("%d %s, want it at %s", got.status, got.body, tc.save)
+		}
+		var whole map[string]any
+		if err := json.Unmarshal([]byte(file), &whole); err != nil {
+			t.Fatal(err)
+		}
+		machines := whole["sections"].(map[string]any)["machines"].(map[string]any)                                                            //nolint:forcetypeassert // a file of our own
+		machines["nas"].(map[string]any)["hours"], machines["/config"].(map[string]any)["hours"] = json.Number(tc.nas), json.Number(tc.config) //nolint:forcetypeassert // the same
+		shorter, err := json.Marshal(whole)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = a.call(t, http.MethodPost, "import", "", string(shorter))
+		if want := (map[string]errcode.Code{tc.file: "auth_forbidden"}); got.code != "auth_forbidden" || !reflect.DeepEqual(got.fields, want) {
+			t.Errorf("by a file: %d %s, want it at %s", got.status, got.body, tc.file)
+		}
+	}
+}
+
 // What comes in by an Importer asks for every right that a file asks for.
 func TestAnImporterAsksForTheRightsOfAFile(t *testing.T) {
 	var importer settingsapi.Importer
