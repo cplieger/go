@@ -1454,6 +1454,109 @@ func TestASaveLooksAtTheServerBeforeItsTurn(t *testing.T) {
 	}
 }
 
+// A program reads the section, changes one field and sends it back. A null that somebody chose,
+// such as "for ever", stays one, also out of a file.
+func TestWhatASectionAnswersCanBeSentBack(t *testing.T) {
+	type hours struct {
+		Hours port `json:"hours"`
+	}
+	type agent struct {
+		Memory httpwire.Null[port]  `json:"memory"` // null is "by itself"
+		Days   httpwire.Null[port]  `json:"days"`   // null is "for ever"
+		Left   *httpwire.Null[port] `json:"left"`
+		Jobs   []*hours             `json:"jobs"`
+		ByName map[string]*hours    `json:"by_name"`
+	}
+	section := &settings.Section[agent]{Name: "agent", Default: func() agent { return agent{Days: httpwire.Null[port]{V: 30, Valid: true}} }}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[agent, settingsapi.NoSecrets]{Section: section}}
+	})
+	holds := func(value string) (tag string) {
+		t.Helper()
+		got := a.call(t, http.MethodGet, "agent", "", "")
+		if !strings.Contains(got.body, `"value":`+value) {
+			t.Fatalf("the section answers %s, want %s", got.body, value)
+		}
+		return view[agent](t, got).Tag
+	}
+	save := func(tag, value string) {
+		t.Helper()
+		if got := a.call(t, http.MethodPut, "agent", tag, `{"value":`+value+`}`); got.status != http.StatusOK {
+			t.Fatalf("%s is refused: %s", value, got.body)
+		}
+	}
+	first := `{"memory":null,"days":30,"left":null,"jobs":null,"by_name":null}`
+	forEver := `{"memory":512,"days":null,"left":7,"jobs":[null,{"hours":2}],"by_name":{"nas":null}}`
+	week := `{"memory":null,"days":7,"left":null,"jobs":[],"by_name":{}}`
+	save(holds(first), first)
+	save(holds(first), forEver)
+	save(holds(forEver), forEver)
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	save(holds(forEver), strings.Replace(week, `"left":null,`, "", 1))
+	holds(week)
+	got := a.call(t, http.MethodPost, "import", "", file)
+	if want := `"changed":{"agent":["by_name[nas]","days","jobs","left","memory"]}`; got.status != http.StatusOK || !strings.Contains(got.body, want) {
+		t.Errorf("the file: %d %s, want %s", got.status, got.body, want)
+	}
+	holds(forEver)
+}
+
+func TestAdapterRefusesAPointerInASection(t *testing.T) {
+	type hours struct {
+		Hours port `json:"hours"`
+	}
+	type limit struct {
+		Limit *port `json:"limit"`
+	}
+	type embedded struct {
+		*hours
+		Report bool `json:"report"`
+	}
+	type deep struct {
+		Jobs map[string][]*limit `json:"jobs"`
+	}
+	type inNull struct {
+		Rest *httpwire.Null[limit] `json:"rest"`
+	}
+	type unsent struct {
+		Kept *port `json:"-"`
+		Hour port  `json:"hour"`
+	}
+	refused(t, limit{}, "limit")
+	refused(t, embedded{}, "*settingsapi_test.hours")
+	refused(t, deep{}, "jobs.limit")
+	refused(t, inNull{}, "rest.limit")
+	refused(t, unsent{}, "")
+}
+
+// refused holds a section of v's type to being refused for the pointer at, "" for none. One that
+// the app reads and saves by calls of its own is never refused for it.
+func refused[T any](t *testing.T, _ T, at string) {
+	t.Helper()
+	section := &settings.Section[T]{Name: "jobs"}
+	all, err := settings.New("test", nil, func(any) (errcode.FieldErrors, error) { return nil, nil }, section)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, own := range []bool{false, true} {
+		var set settingsapi.Set
+		newApp(t, func(s *settingsapi.Set) { set = *s })
+		set.Settings, set.Tables, set.Rows = all, nil, []settingsapi.Row{&settingsapi.Section[T, settingsapi.NoSecrets]{Section: section, OwnCalls: own}}
+		_, err = settingsapi.Adapter(set)
+		if says := `the pointer "` + at + `" is answered as null`; at == "" || own {
+			if err != nil {
+				t.Errorf("calls of its own: %t; Adapter = %v, want no error", own, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("Adapter = %v, want the pointer %q", err, at)
+		}
+	}
+}
+
 func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
 	section := func(name string) *settings.Section[scan] {
 		return &settings.Section[scan]{Name: name, Default: func() scan { return scan{Hours: 24} }}

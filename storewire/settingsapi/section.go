@@ -166,7 +166,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 	if slices.Contains(reserved, name) {
 		return part{}, fmt.Errorf("a section cannot be named %q, which is a call over all sections", name)
 	}
-	if err := secretsFit[S](s.Section.Secrets); err != nil {
+	if err := cmp.Or(secretsFit[S](s.Section.Secrets), s.goesBack()); err != nil {
 		return part{}, fmt.Errorf("section %q: %w", name, err)
 	}
 	read, err1 := set.asks(set.Read, s.ReadRight)
@@ -716,6 +716,54 @@ func memberName(f reflect.StructField) string {
 		return f.Name
 	}
 	return name
+}
+
+// goesBack refuses a section that cannot be sent back as it is answered.
+func (s *Section[T, S]) goesBack() error {
+	if s.OwnCalls {
+		return nil
+	}
+	if at := pointerIn(reflect.TypeFor[T](), ""); at != "" {
+		return fmt.Errorf("the pointer %q is answered as null, and a save that sends that null back is refused: make it a httpwire.Null", at)
+	}
+	return nil
+}
+
+// pointerIn is the first member in t that is a pointer, and "" where there is none. The null of
+// an entry in a list or a map is taken.
+func pointerIn(t reflect.Type, at string, within ...reflect.Type) string {
+	t = opened(t)
+	switch t.Kind() {
+	case reflect.Slice, reflect.Array, reflect.Map:
+		return pointerIn(t.Elem(), at, within...)
+	case reflect.Struct:
+	default:
+		return ""
+	}
+	if slices.Contains(within, t) {
+		return ""
+	}
+	for f := range t.Fields() {
+		if in := pointerAt(f, at, append(within, t)...); in != "" {
+			return in
+		}
+	}
+	return ""
+}
+
+func pointerAt(f reflect.StructField, at string, within ...reflect.Type) string {
+	if f.Tag.Get("json") == "-" || !f.IsExported() && !isPart(f) {
+		return ""
+	}
+	if !isPart(f) {
+		at = strings.TrimPrefix(at+"."+memberName(f), ".")
+	}
+	if f.Type.Kind() == reflect.Pointer {
+		if _, is := nullOf(f.Type.Elem()); !is { // the null of a *Null is taken
+			return cmp.Or(at, f.Type.String())
+		}
+	}
+	return pointerIn(f.Type, at, within...)
 }
 
 // touched reports whether path stands in one of changed, or one of them in it.
