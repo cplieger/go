@@ -117,6 +117,26 @@ c.Facts.SetText("path_kind", "folder")
 c.Facts.SetText("grant", "other")
 ```
 
+## The shared key_file_missing code
+
+`health.KeyFileMissing()` is the one code for a key file that is gone while something sealed with its key is still stored, such as the password of another service. It is a `problem` without a subject. Its text fact `path` says where the file has to be, so a person can put it back.
+
+A key file that is not there says two different things, so ask your store first:
+
+| Sealed values in the store | What it is | What your app does |
+| --- | --- | --- |
+| none | a first start | makes the key |
+| some | a lost key file | makes no key, raises this condition and goes on without these values |
+
+With [`sealed`](../../core/sealed/docs/key-file.md), `OpenKeyFile` returns a `KeyFile` that holds no key in both cases. Call its `Create` only in the first one: with a new key, the values under the old one can never be read again.
+
+```go
+if keyIsMissing && sealedValues > 0 {
+	c := health.Condition{Code: "key_file_missing", Level: health.LevelProblem, Since: since}
+	c.Facts.SetText("path", health.Text(keyPath))
+}
+```
+
 ## Testing derived conditions
 
 Call `Validate` once in a test. It checks the list itself and returns every problem joined. It wants:
