@@ -31,7 +31,13 @@ create table needs_mutes(
 create table needs_seen(
   person text not null primary key,
   seen_at integer not null
-) strict, without rowid;`}, {SQL: "alter table needs_mutes add column person text not null default ''"}}}
+) strict, without rowid;`}, {SQL: "alter table needs_mutes add column person text not null default ''"}, {SQL: `
+create table needs_first(
+  code text not null,
+  id text not null,
+  since integer not null,
+  primary key(code, id)
+) strict, without rowid;`}}}
 }
 
 // Entry is something that waits.
@@ -72,10 +78,11 @@ type Config struct {
 	// Open returns the store as it is open now, or nil, and File is the file of it that has
 	// [Part].
 	Open func() *sqlitestore.Set
-	// Conditions is the one function behind the app's status: what is wrong now. A mute of
-	// one holds as long as its Since is the same, so also after a restart where the app keeps
-	// that.
-	Conditions func(ctx context.Context) ([]health.Condition, error)
+	// Conditions is the one function behind the app's status: what is wrong now. Its Since is
+	// when this start of the app found it: [Needs.Conditions] has the first time of all.
+	// unasked are the codes of which nobody can tell now, such as those of a disk that does
+	// not answer: they are not taken for over.
+	Conditions func(ctx context.Context) (active []health.Condition, unasked []string, err error)
 	// Entries is what waits besides, for an app that has a list of its own: it then serves
 	// needs.list itself, over [Needs.Judge], and the call here is left out. It runs in the
 	// save of a mute, so read File through tx. It answers the entries of all persons, and
@@ -101,7 +108,8 @@ type Needs struct {
 	ends    time.Time // when timer tells the open pages that a mute is over
 	c       Config
 	telling int
-	mu      sync.Mutex // but for c
+	mu      sync.Mutex // but for c and first
+	first   firstSight
 }
 
 // New refuses a Config that cannot work.
@@ -112,7 +120,7 @@ func New(c Config) (*Needs, error) { //nolint:gocritic // once, at the start
 	if c.See.Class != httpwire.Session || !c.See.PersonOnly {
 		return nil, errors.New("needsapi: See is a Session with PersonOnly, or a key could say what its person has seen")
 	}
-	return &Needs{c: c, tell: map[int]func(string, ...string){}}, nil
+	return &Needs{c: c, tell: map[int]func(string, ...string){}, first: firstSight{start: time.Now()}}, nil
 }
 
 type key struct{ code, id string }
@@ -198,6 +206,36 @@ func Forget(ctx context.Context, tx *sqlitestore.Tx, code string, ids ...string)
 	return nil
 }
 
+// MutedEntries are the muted entries, each with its Code, ID, Mark and Person alone. An app
+// that no longer reads something, because its settings leave it out, hands those back in
+// [Config.Entries] after what waits now, or their mutes end some time.
+func MutedEntries(ctx context.Context, tx *sqlitestore.Tx) ([]Entry, error) {
+	all, err := mutes(ctx, tx)
+	entries := make([]Entry, len(all))
+	for i := range all {
+		m := &all[i]
+		entries[i] = Entry{Code: m.key.code, ID: m.key.id, Mark: m.mark, Person: m.person}
+	}
+	return entries, err
+}
+
+// ForgetPersons deletes when these persons have last seen the list and the mutes of what
+// waited for them alone, for an app that has deleted their accounts. What they have muted for
+// everybody stays muted, with their name.
+func ForgetPersons(ctx context.Context, tx *sqlitestore.Tx, persons ...string) error {
+	for _, p := range persons {
+		if p == "" { // everybody's
+			continue
+		}
+		for _, q := range []string{"delete from needs_mutes where person = ?", "delete from needs_seen where person = ?"} {
+			if _, err := tx.ExecContext(ctx, q, p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (n *Needs) db() (*sqlitestore.DB, error) {
 	set := n.c.Open()
 	if set == nil {
@@ -212,7 +250,7 @@ const muteLife = 30 * 24 * time.Hour
 // mute mutes what is still as the person saw it, and answers what is not, and whether any of
 // it is not theirs alone.
 func (n *Needs) mute(ctx context.Context, want []Marked, until time.Time, person, by string) (refused []Which, others bool, _ error) {
-	found, err := n.c.Conditions(ctx)
+	found, _, err := n.Conditions(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -250,7 +288,10 @@ func (n *Needs) waits(ctx context.Context, tx *sqlitestore.Tx, found []health.Co
 			return err
 		}
 		for i := range all {
-			there[key{all[i].Code, all[i].ID}] = all[i]
+			k := key{all[i].Code, all[i].ID}
+			if _, is := there[k]; !is { // a mute that is handed back is no news of its entry
+				there[k] = all[i]
+			}
 		}
 	}
 	for i := range found {
