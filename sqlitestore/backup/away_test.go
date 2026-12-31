@@ -19,11 +19,20 @@ func TestRun_theDataFolderIsAway(t *testing.T) {
 	data := filepath.Dir(a.c.Dir) // the live folder and the backups lie in it
 	a.start(t)
 	a.run(t, backup.ByHand)
+	good := a.b.State(time.Now()).Files
 	if err := os.Rename(data, data+".old"); err != nil {
 		t.Fatal(err)
 	}
 
 	a.b.Next(t.Context(), time.Now(), 3)
+	for name, f := range a.b.State(time.Now()).Files {
+		if f.LastGood.IsZero() || !f.LastGood.Equal(good[name].LastGood) {
+			t.Errorf("the last good backup of %s was at %v while nobody can look, want %v still", name, f.LastGood, good[name].LastGood)
+		}
+	}
+	if f, err := a.b.List(t.Context()); !errors.Is(err, backup.ErrFolderGone) {
+		t.Errorf("List() = %v, %v, want %v", f, err, backup.ErrFolderGone)
+	}
 	if _, err := a.b.Run(t.Context(), backup.Nightly, ""); !errors.Is(err, backup.ErrFolderGone) {
 		t.Errorf("Run() error = %v, want %v", err, backup.ErrFolderGone)
 	}
