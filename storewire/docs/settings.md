@@ -269,7 +269,7 @@ The file has every section that somebody has saved, less those of the installati
 
 A file counts as newer when it has gone through more steps than your app has. So never take a step out and never put two together.
 
-An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. A field that the file lacks gets its default, and what was wrong here before and is the same in the file passes. `Saved` runs for each section that was taken. An import is never refused at a secret, because a file has none. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type. Show the ones that the file does not hold: whoever wrote it may have lacked the right to read them.
+An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. A field that the file lacks stays as it is here, or has its default in a section that nobody has saved. What was wrong here before and is the same in the file passes. `Saved` runs for each section that was taken. An import is never refused at a secret, because a file has none. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type. Show the ones that the file does not hold: whoever wrote it may have lacked the right to read them.
 
 ## The time zone of your app
 

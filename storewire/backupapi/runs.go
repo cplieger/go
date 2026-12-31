@@ -4,9 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
 )
 
@@ -38,9 +42,14 @@ func (c *Calls) parts(ctx context.Context) (all []*part, sameDisk bool, err erro
 		}
 		c.add(p, b)
 	}
-	ours := c.identities()
+	ours, closed := c.identities()
 	for _, p := range all {
 		c.compare(p, ours)
+		for _, f := range closed {
+			if slices.ContainsFunc(p.all, func(b backup.Backup) bool { return b.File == f }) {
+				p.Asks = append(p.Asks, Agreement(todayUnreadable+f))
+			}
+		}
 	}
 	return all, folder.SameDisk, nil
 }
@@ -64,17 +73,24 @@ func (c *Calls) compare(p *part, ours map[string]string) {
 func named(b backup.Backup) bool { return b.File != "" }
 
 // identities are the names of the files that are open now, by which their backups
-// are told from those of another store.
-func (c *Calls) identities() map[string]string {
-	all := map[string]string{}
-	if set := c.c.Open(); set != nil {
-		for _, f := range c.c.Store.Files {
-			if db, err := set.DB(f.Name); err == nil {
-				all[f.Name] = db.Identity()
-			}
+// are told from those of another store. closed are those that are there and do not open, such
+// as a damaged one: what only they have is lost when a backup takes their place.
+func (c *Calls) identities() (open map[string]string, closed []string) {
+	open = map[string]string{}
+	set := c.c.Open()
+	if set == nil {
+		return open, nil
+	}
+	for _, f := range c.c.Store.Files {
+		switch db, err := set.DB(f.Name); {
+		case err == nil:
+			open[f.Name] = db.Identity()
+		case errors.Is(err, sqlitestore.ErrClosed), errors.Is(err, sqlitestore.ErrMissing) && !errors.Is(err, sqlitestore.ErrLogAlone):
+		default:
+			closed = append(closed, f.Name)
 		}
 	}
-	return all
+	return open, closed
 }
 
 // idOf names a run by its time and its word, the same in each list.
@@ -132,6 +148,18 @@ func refusedOf(f backup.Fit) Refused {
 func (p *part) agreed(to []Agreement) error {
 	if slices.Contains(p.Asks, otherStore) && !slices.Contains(to, otherStore) {
 		return &httpwire.Error{Code: CodeNotAgreed, Reason: string(otherStore), Message: "this backup is of another server, or of a store that is gone"}
+	}
+	return nil
+}
+
+// overUnreadable refuses while a person has not agreed that a file of today that nobody can
+// read goes, for those of files that a restore takes.
+func (p *part) overUnreadable(files []Name, to []Agreement) error {
+	for _, a := range p.Asks {
+		file, is := strings.CutPrefix(string(a), todayUnreadable)
+		if is && (len(files) == 0 || slices.Contains(files, Name(file))) && !slices.Contains(to, a) {
+			return &httpwire.Error{Code: CodeNotAgreed, Reason: "today_unreadable", Message: "today's file " + strconv.Quote(file) + " cannot be read, so what only it has is lost"}
+		}
 	}
 	return nil
 }

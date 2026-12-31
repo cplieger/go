@@ -139,7 +139,8 @@ type File struct {
 
 // Agreement is something a person has agreed to: other_store, that the backup is of
 // another server with the same folder, or of a store that is gone; or
-// today_unreadable:<file>, that what only the file of today has is lost.
+// today_unreadable:<file>, that what only the file of today has is lost, since it cannot be
+// read. The asks of a run name each that a restore of it needs.
 type Agreement string
 
 // Bytes bounds one.
@@ -161,7 +162,8 @@ type State struct {
 	Running *time.Time `json:"running,omitempty"`
 	// Change is what a person wanted back last, and how it went.
 	Change *Change `json:"change,omitempty"`
-	// Counts are how many of each thing there are now, by the words of a run's.
+	// Counts are how many of each thing there are now, by the words of a run's. One whose
+	// file cannot be read is left out.
 	Counts map[string]Number `json:"counts"`
 	// Conditions are what is wrong, the one that says most first.
 	Conditions []Condition `json:"conditions"`

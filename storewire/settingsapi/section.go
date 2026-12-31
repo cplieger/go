@@ -319,7 +319,13 @@ func (s *Section[T, S]) deleting(was *settings.Stored[T], now T) []string {
 func (s *Section[T, S]) removed(was *settings.Stored[T], now T) (fields []string, named int) {
 	fields = both(s.Removes(was.Value, now))
 	named = len(fields)
-	for _, at := range was.Unread {
+	unread := slices.Clone(was.Unread)
+	for _, f := range was.Invalid { // the app's own Check can say it too, of a value from before
+		if f.Code == errcode.FieldMalformed {
+			unread = append(unread, f.Path)
+		}
+	}
+	for _, at := range unread {
 		if at == "body" { // the store's word for all of it
 			at = ""
 		}

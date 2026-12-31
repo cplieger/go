@@ -1164,12 +1164,46 @@ func TestADamagedFileKeepsItsBackups(t *testing.T) {
 	if _, err := a.set.DB("people"); !errors.Is(err, sqlitestore.ErrDamaged) {
 		t.Fatalf("the file is %v, want it damaged", err)
 	}
-	if r := a.runs(t); len(r) != 1 || len(r[0].Asks) != 0 {
-		t.Fatalf("the backups are %+v, want one that asks nothing", r)
+	if r := a.runs(t); len(r) != 1 || !slices.Equal(r[0].Asks, []backupapi.Agreement{"today_unreadable:people"}) {
+		t.Fatalf("the backups are %+v, want one that asks about the file of today alone", r)
+	}
+	// The other server has the same folder. One file that is open tells its backups apart.
+	other := newApp(t)
+	other.note1(t, "people", "people", "bob")
+	time.Sleep(time.Second) // the names of the files have whole ones
+	other.made(t)
+	hers := other.runs(t)[0]
+	for _, f := range hers.Files {
+		b, err := os.ReadFile(filepath.Join(other.root, "backups", f.Name))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(a.root, "backups", f.Name), b, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs := a.runs(t)
+	i := slices.IndexFunc(runs, func(r backupapi.Run) bool { return r.Run == hers.Run })
+	if i < 0 || !slices.Contains(runs[i].Asks, "other_store") {
+		t.Fatalf("the list is %+v, want the other server's to ask", runs)
+	}
+	if got := a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(hers.Run)+`","agreed":["today_unreadable:people"]}`); got.code != backupapi.CodeNotAgreed || got.reason != "other_store" {
+		t.Errorf("the other server's: %d %s", got.status, got.body)
+	}
+	for _, files := range []string{"", `,"files":["app","people"]`} {
+		if got := a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`"`+files+`}`); got.code != backupapi.CodeNotAgreed || got.reason != "today_unreadable" || a.restart.Load() != 0 {
+			t.Errorf("without a yes: %d %s, want it asked before the app ends", got.status, got.body)
+		}
+	}
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`","files":["app"]}`))
+	a.again(t)
+	s := a.state(t)
+	if _, is := s.Counts["people"]; is || s.Change == nil || s.Change.Refused != "" {
+		t.Errorf("the other file alone: %+v, with %v now, want no number for what nobody can read", s.Change, s.Counts)
 	}
 	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`","agreed":["today_unreadable:people"]}`))
 	a.again(t)
-	if s := a.state(t); s.Change == nil || s.Change.Refused != "" || s.Counts["people"] != 1 {
+	if s = a.state(t); s.Change == nil || s.Change.Refused != "" || s.Counts["people"] != 1 {
 		t.Errorf("after it: %+v, %v", s.Change, s.Counts)
 	}
 }

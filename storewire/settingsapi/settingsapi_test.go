@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1311,6 +1312,54 @@ func TestAStricterVersionLetsTheRestBeSaved(t *testing.T) {
 	tag = view[mail](t, a.call(t, http.MethodPut, "mail", tag, body("old", "27"))).Tag
 	if got := a.call(t, http.MethodPut, "mail", tag, body("", "27")); got.fields["value.host"] != "mail_no_root" {
 		t.Errorf("a rule that compares with before: %d %s", got.status, got.body)
+	}
+}
+
+// An update has moved the limit of a field that each machine has. One machine has more stored
+// than it takes now: no job goes by that, and all others go on.
+func TestAnEntryBeyondItsLimitIsNotValid(t *testing.T) {
+	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{Section: section}}
+	})
+	save := func(tag, value string) answer {
+		t.Helper()
+		return a.call(t, http.MethodPut, "machines", tag, `{"value":`+value+`}`)
+	}
+	read := func() settingsapi.View[map[string]scan] {
+		t.Helper()
+		return view[map[string]scan](t, a.call(t, http.MethodGet, "machines", "", ""))
+	}
+	view[map[string]scan](t, save(read().Tag, `{"nas":{"hours":9,"report":false},"attic":{"hours":4,"report":false}}`))
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "update settings_sections set body = json_set(body, '$.nas.hours', 0) where name = 'machines'")
+		return err
+	})
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		if _, err := section.Get(ctx, tx, "[nas].hours"); !errors.Is(err, settings.ErrInvalid) {
+			t.Errorf("a job gets the hours of nas: %v, want ErrInvalid", err)
+		}
+		v, err := section.Get(ctx, tx, "[attic].hours")
+		if err != nil || v["attic"].Hours != 4 {
+			t.Errorf("the hours of the attic are %v, %v, want 4", v["attic"].Hours, err)
+		}
+		return nil
+	})
+	v := read()
+	if len(v.Invalid) != 1 || v.Invalid[0].Path != "value[nas].hours" || v.Invalid[0].Code != errcode.FieldRange {
+		t.Errorf("the page hears of %+v, want the range of value[nas].hours", v.Invalid)
+	}
+	v = view[map[string]scan](t, save(v.Tag, `{"nas":{"hours":3,"report":false},"attic":{"hours":5,"report":false}}`))
+	if len(v.Invalid) != 0 {
+		t.Errorf("a save that sets it right leaves %+v", v.Invalid)
+	}
+	file := regexp.MustCompile(`("hours":\s*)5`).ReplaceAllString(a.call(t, http.MethodGet, "export", "", "").body, "${1}0")
+	if got := a.call(t, http.MethodPost, "import", "", file); got.fields["machines[attic].hours"] != errcode.FieldRange || len(got.fields) != 1 {
+		t.Errorf("a file with another wrong one: %d %s, want the range of machines[attic].hours", got.status, got.body)
 	}
 }
 

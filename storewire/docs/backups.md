@@ -117,7 +117,7 @@ Write it as something that was asked for: a damaged backup, for example, is refu
 | `backups.folders` | `GET /backups/folders` | The folders to choose from, and the chosen one |
 | `backups.move` | `POST /backups/move` | Sends the backups to another folder from now on |
 
-A backup is one line, also when your app has several files. `counts` says how many notes are in it, and `counts` of the state how many there are now, so your page can say "1,204 notes now, 1,180 then". `without` names what no backup holds, and `missing` a file of your app that this one does not have.
+A backup is one line, also when your app has several files. `counts` says how many notes are in it, and `counts` of the state how many there are now, so your page can say "1,204 notes now, 1,180 then". Of a file of today that cannot be read the state has no number. `without` names what no backup holds, and `missing` a file of your app that this one does not have.
 
 The hour of the nightly backup is one in your app's own time zone, which `Zone` gives. Without it the hour follows the clock of the container, which is UTC in most images. Take a new zone over before you call `calls.Apply`, which tells the open pages, and call it too where the zone is saved by another set or by a call of your own. A change of the zone or the hour holds within an hour, and on the days when the clocks change one backup is made as on every other day. The state names the zone in `time_zone`, such as `Europe/Paris`, so show it beside the hour. Embed `time/tzdata` in your app when its image has no time zones.
 
@@ -139,7 +139,7 @@ The hour of the nightly backup is one in your app's own time zone, which `Zone` 
 
 After a refusal the next try needs a new name.
 
-The refusal `today_unreadable` is a question: today's file cannot be read, so what only it has would be lost. `file` names it. Ask the person, and send the call again with `today_unreadable:<file>` in `agreed` and a new `wish`.
+`today_unreadable:<file>` in `asks` is a question: today's file cannot be read, so what only it has would be lost. Ask the person, and send it back in `agreed`. Without it the call is refused with `backup_not_agreed` and the reason `today_unreadable`, before your app ends. When a file turns out to be damaged only at the next start, the state says `today_unreadable` in `refused` and names the `file`. Ask then, and send the call again with a new `wish`.
 
 While a backup is made or a wish waits, a second one, a backup and a deletion are refused with `backup_running`. A wish waits for an hour at most. `backups.withdraw` takes it back before that, for an app that did not start again. It names the wish by its time, `asked`, as the page got it, with all its digits. If that one does not wait any more, it is refused with `backup_unknown`, so an old page never takes back what somebody else has asked for since.
 

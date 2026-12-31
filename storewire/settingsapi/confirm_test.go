@@ -659,7 +659,7 @@ func TestTheEffectsOfASection(t *testing.T) {
 		Pointer *Keep           `json:"pointer"`
 	}
 	for field, want := range map[string]bool{"folder": true, "retention.days": true, "pointer.days": true, "by_host": true, "by_host.nas": false, "days": false, "Plain.folder": false} {
-		section := &settings.Section[nested]{Name: "history", Default: func() nested { return nested{Pointer: &Keep{}} }}
+		section := &settings.Section[nested]{Name: "history"} // nobody has chosen its pointer
 		sections, err := settings.New("test", nil, httpwire.FieldsRefused, section)
 		if err != nil {
 			t.Fatal(err)

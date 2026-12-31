@@ -210,7 +210,7 @@ func (c *Calls) Found(ctx context.Context) bool {
 }
 
 func (c *Calls) found(ctx context.Context) bool {
-	ours := c.identities()
+	ours, _ := c.identities()
 	other := func(f backup.Folder) bool {
 		return slices.ContainsFunc(f.Backups, func(b backup.Backup) bool {
 			return b.Store == "" || b.Store != ours[b.File] // one that cannot be read has no Store
@@ -459,6 +459,8 @@ func (c *Calls) change(ctx context.Context) (*Change, error) {
 	return out, err
 }
 
+// today counts what is in the files of now. What cannot be read has no number: whoever has a
+// damaged file opens this page to bring a backup back.
 func (c *Calls) today(ctx context.Context, counts map[string]Number) error {
 	set := c.c.Open()
 	if set == nil {
@@ -466,17 +468,21 @@ func (c *Calls) today(ctx context.Context, counts map[string]Number) error {
 	}
 	for word, t := range c.c.Counts {
 		db, err := set.DB(t.File)
-		if err != nil {
-			return err
+		if err != nil && !errors.Is(err, sqlitestore.ErrClosed) {
+			continue // it does not open
 		}
 		var n int64
-		err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-			return tx.QueryRowContext(ctx, `select count(*) from "`+strings.ReplaceAll(t.Table, `"`, `""`)+`"`).Scan(&n)
-		})
-		if err != nil {
+		if err == nil {
+			err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+				return tx.QueryRowContext(ctx, `select count(*) from "`+strings.ReplaceAll(t.Table, `"`, `""`)+`"`).Scan(&n)
+			})
+		}
+		switch {
+		case err == nil:
+			counts[word] = Number(n)
+		case !errors.Is(err, sqlitestore.ErrDamaged):
 			return err
 		}
-		counts[word] = Number(n)
 	}
 	return nil
 }
@@ -685,7 +691,7 @@ func (c *Calls) restore(ctx context.Context, call httpwire.Call[httpwire.None, h
 			}
 		}
 	}
-	if e := p.agreed(call.Body.Agreed); e != nil {
+	if e := cmp.Or(p.agreed(call.Body.Agreed), p.overUnreadable(call.Body.Files, call.Body.Agreed)); e != nil {
 		return Asked{}, e
 	}
 	choice.Wish = string(call.Body.Wish)
