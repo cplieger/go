@@ -6,13 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/settings"
 )
 
 // Effect is what an app does by its settings that nobody can take back.
@@ -66,44 +69,81 @@ func (e *SectionEffect) fits(section reflect.Type) error {
 	switch {
 	case !slices.Contains(e.Effect.Values(), string(e.Effect)):
 		return fmt.Errorf("there is no effect %q", e.Effect)
-	case section.Kind() == reflect.Map:
-		section = section.Elem()
-	case len(e.Fields) == 0:
+	case section.Kind() == reflect.Struct && len(e.Fields) == 0:
 		return fmt.Errorf("its effect %q names no field", e.Effect)
 	}
 	for _, f := range e.Fields {
-		if !hasField(section, strings.Split(f, ".")) {
+		if typeAt(section, f) == nil {
 			return fmt.Errorf("its effect %q names %q, which is no field of the section", e.Effect, f)
 		}
 	}
 	return nil
 }
 
-// hasField follows a path such as retention.days.
-func hasField(t reflect.Type, path []string) bool {
+// typeAt is the type of the field at a path such as retention.days, and nil where t has none.
+func typeAt(t reflect.Type, path string) reflect.Type {
+	if t.Kind() == reflect.Map { // each entry has the fields
+		t = t.Elem()
+	}
+	if path == "" {
+		return t
+	}
+	for name := range strings.SplitSeq(path, ".") {
+		if t = memberType(t, name); t == nil {
+			return nil
+		}
+	}
+	return t
+}
+
+func memberType(t reflect.Type, name string) reflect.Type {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if len(path) == 0 {
-		return true
-	}
 	if t.Kind() != reflect.Struct {
-		return false
+		return nil
 	}
 	for f := range t.Fields() {
-		switch {
-		case f.Anonymous && f.Tag.Get("json") == "": // its members are those of t
-			if hasField(f.Type, path) {
-				return true
+		if isPart(f) { // its members are those of t
+			if in := memberType(f.Type, name); in != nil {
+				return in
 			}
-		case f.IsExported() && memberName(f) == path[0]:
-			return hasField(f.Type, path[1:])
+		} else if f.IsExported() && memberName(f) == name {
+			return f.Type
 		}
 	}
-	return false
+	return nil
 }
 
-// basis is what an effect rests on: its fields, and the values that the app goes by there.
+func isPart(f reflect.StructField) bool { return f.Anonymous && f.Tag.Get("json") == "" }
+
+// leaves are the names of all that decides at and below a field of type t. A version that adds
+// a member to it has another one, also where nobody has named that.
+func leaves(t reflect.Type, at string, within ...reflect.Type) (all []string) {
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
+		return leaves(t.Elem(), at, within...)
+	case reflect.Struct:
+		if slices.Contains(within, t) {
+			break
+		}
+		for f := range t.Fields() {
+			switch {
+			case isPart(f):
+				all = append(all, leaves(f.Type, at, append(within, t)...)...)
+			case f.IsExported():
+				all = append(all, leaves(f.Type, at+"."+memberName(f), append(within, t)...)...)
+			}
+		}
+	}
+	if len(all) == 0 {
+		all = []string{at}
+	}
+	return all
+}
+
+// basis is what an effect rests on: its fields with all below them, and the values that the app
+// goes by there.
 type basis struct {
 	Values map[string]string `json:"values"`
 	Fields []string          `json:"fields"`
@@ -141,24 +181,42 @@ func (s *Section[T, S]) rests(ctx context.Context, q sqlitestore.Queryer, all ma
 	if err != nil {
 		return err
 	}
-	saved := int64(0)
-	if !st.At.IsZero() && len(st.Invalid) == 0 { // what cannot be read is no choice of anybody's
-		saved = st.At.UnixMilli()
-	}
 	for _, e := range s.Effects {
-		of, fields := all[e.Effect], e.Fields
+		fields := e.Fields
 		if len(fields) == 0 {
 			fields = []string{""} // all of it
 		}
 		for _, f := range fields {
-			of.Fields = append(of.Fields, placeOf(s.Section.Name, f))
+			for _, leaf := range leaves(typeAt(reflect.TypeFor[T](), f), f) {
+				all[e.Effect].Fields = append(all[e.Effect].Fields, placeOf(s.Section.Name, leaf))
+			}
 			for name, entry := range entries {
-				at := placeOf(s.Section.Name, name, f)
-				of.Values[at], of.saved[at] = string(memberAt(entry, f)), saved
+				all[e.Effect].add(placeOf(s.Section.Name, name, f), string(memberAt(entry, f)), st.At, unread(&st, name, f))
 			}
 		}
 	}
 	return nil
+}
+
+func (b *basis) add(at, value string, saved time.Time, unread bool) {
+	switch {
+	case unread: // it is nobody's choice, and asked about even where it is the same
+		value = "unread " + value
+	case !saved.IsZero():
+		b.saved[at] = saved.UnixMilli()
+	}
+	b.Values[at] = value
+}
+
+// unread says that this version cannot read what is stored at field, or in the entry of a map.
+func unread[T any](st *settings.Stored[T], entry, field string) bool {
+	path := field
+	if entry != "" {
+		path = strings.TrimSuffix("["+entry+"]."+field, ".")
+	}
+	return slices.ContainsFunc(st.Invalid, func(f errcode.Field) bool {
+		return path == "" || f.Path == "body" || touched(f.Path, []string{path})
+	})
 }
 
 func (All[A]) rests(context.Context, sqlitestore.Queryer, map[Effect]*basis) error { return nil }
@@ -170,8 +228,9 @@ func placeOf(names ...string) string {
 }
 
 // holds says that a yes to b, of the time seen, is one to now as well: no field is new, and
-// each value is the same or somebody has saved it since. A version of the app that ran at
-// seen sends each field it has with a save, so none of them is a start value then.
+// each value is the same or somebody has saved it since. The version of the app that ran at
+// seen had all fields, and a save has each of them, so none of them is a start value then. A
+// file of settings can lack one: see fromFile.
 func (b *basis) holds(seen int64, now *basis) bool {
 	for _, f := range now.Fields {
 		if !slices.Contains(b.Fields, f) {
@@ -265,6 +324,29 @@ func confirmedFor(ctx context.Context, tx *sqlitestore.Tx, effect Effect, now *b
 		return false, nil // it is asked about once more
 	}
 	return b.holds(was.seen, now), nil
+}
+
+// fromFile runs take, which brings a file of settings in, and takes the yes back for each
+// effect that it changes: the file can come from an older version or an old backup, and nobody
+// has seen what it does to the data of today.
+func (s *Set) fromFile(ctx context.Context, tx *sqlitestore.Tx, take func() error) error {
+	if !s.confirmable() {
+		return take()
+	}
+	was, err := s.bases(ctx, tx)
+	if err == nil {
+		err = take()
+	}
+	if err != nil {
+		return err
+	}
+	now, err := s.bases(ctx, tx)
+	for effect, b := range now {
+		if err == nil && !maps.Equal(b.Values, was[effect].Values) {
+			_, err = tx.ExecContext(ctx, "delete from settingsapi_confirmed where effect = ?", effect)
+		}
+	}
+	return err
 }
 
 // AskAgain takes each yes back, for an app whose data is in another file than its settings:

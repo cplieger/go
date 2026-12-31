@@ -152,7 +152,7 @@ func (s *Set) whole() part {
 			{
 				Name: row + "import", Method: http.MethodPost, Path: path + "import", Access: s.Save, Adapter: adapterName, Owners: fromApp, RequestTypes: []string{mediaJSON}, MaxBody: largest,
 				Summary:     "Bring a file of settings in",
-				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save all of them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section, and for what a deletion asks for when a value of it deletes something.",
+				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save all of them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section, and for what a deletion asks for when a value of it deletes something. What the app deletes, trusts, shares or starts by a value that the file has changed waits until somebody confirms the settings.",
 				Response:    reflect.TypeFor[Imported](), Codes: inFile, PersonActions: actions, Reasons: rightReasons,
 			},
 		},
@@ -381,8 +381,10 @@ func (s *Set) bringIn(ctx context.Context, b []byte, ask askPerson) (Imported, e
 		}
 	}
 	err = s.write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		rep, err = s.takeFile(ctx, tx, mine, b, lacks)
-		return err
+		return s.fromFile(ctx, tx, func() (err error) {
+			rep, err = s.takeFile(ctx, tx, mine, b, lacks)
+			return err
+		})
 	})
 	if err != nil {
 		return out, err

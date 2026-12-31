@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -170,6 +171,13 @@ func TestWhatSomebodyHasSavedIsNotAskedAbout(t *testing.T) {
 	c.next(t, "after a save", true)
 	c.hours = 6
 	c.next(t, "the version begins with fewer hours", true)
+	c.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "update settings_sections set body = json_remove(body, '$.hours') where name = 'scan'")
+		return err
+	})
+	c.next(t, "an old save without the hours, which somebody has confirmed since", true, settingsapi.Deletes)
+	c.confirm(t)
+	time.Sleep(2 * time.Millisecond)
 	c.save(t, `{"hours":3,"report":false}`)
 	c.next(t, "after another save", true)
 
@@ -177,6 +185,106 @@ func TestWhatSomebodyHasSavedIsNotAskedAbout(t *testing.T) {
 	c.effects = []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"report"}}}
 	c.save(t, `{"hours":4,"report":false}`)
 	c.next(t, "it deletes by a field that is new to it", true, settingsapi.Deletes)
+}
+
+type keepOne struct {
+	Retention struct {
+		Count int `json:"count"`
+	} `json:"retention"`
+}
+
+type keepTwo struct {
+	Retention struct {
+		Count int `json:"count"`
+		Days  int `json:"days"`
+	} `json:"retention"`
+}
+
+// one is an app with a single section that deletes by all of its retention.
+func one[T any](t *testing.T, dir string, open func(context.Context, sqlitestore.Config) (*sqlitestore.Set, error), start T) *app {
+	t.Helper()
+	section := &settings.Section[T]{Name: "history", Default: func() T { return start }}
+	return appIn(t, dir, open, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, section); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[T, settingsapi.NoSecrets]{
+			Section: section, Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"retention"}}},
+		}}
+	})
+}
+
+// A version adds a number of days to what an app deletes by. The save of somebody before it had
+// none, so nobody has chosen the days, whether the app has started since that save or not.
+func TestAMemberThatIsNewIsAskedAbout(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		dir := filepath.Join(t.TempDir(), "live")
+		a := one(t, dir, sqlitestore.Create, keepOne{})
+		a.begin(t, true)
+		time.Sleep(2 * time.Millisecond)
+		view[keepOne](t, a.call(t, http.MethodPut, "history", view[keepOne](t, a.call(t, http.MethodGet, "history", "", "")).Tag, `{"value":{"retention":{"count":400}}}`))
+		if again {
+			a.begin(t, true)
+		}
+		if err := a.set.Close(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		start := keepTwo{}
+		start.Retention.Days = 7
+		a = one(t, dir, sqlitestore.Open, start)
+		a.begin(t, true)
+		if v := view[keepTwo](t, a.call(t, http.MethodGet, "history", "", "")).Value; v.Retention.Count != 400 || v.Retention.Days != 7 {
+			t.Fatalf("the app goes by %+v, want the 400 of somebody and the 7 of nobody", v)
+		}
+		if open := a.waits(t); !slices.Equal(open, []settingsapi.Effect{settingsapi.Deletes}) {
+			t.Errorf("a start between the save and the version: %t; %v wait, want deletes", again, open)
+		}
+	}
+}
+
+// A value that this version cannot read is replaced by the start value. That was confirmed once,
+// and somebody has chosen another one since.
+func TestAValueThatCannotBeReadIsAskedAbout(t *testing.T) {
+	c := newChanging(t)
+	c.save(t, `{"hours":40,"report":false}`)
+	c.breakHours(t)
+	c.next(t, "the 40 hours cannot be read, and it goes by the 24 of the start", true, settingsapi.Deletes)
+	c.confirm(t)
+	c.next(t, "somebody has said yes to the 24", true)
+	c.save(t, `{"hours":30,"report":false}`)
+	c.next(t, "and saved 30", true)
+}
+
+func (c *changing) breakHours(t *testing.T) {
+	t.Helper()
+	c.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "update settings_sections set body = json_set(body, '$.hours', 'many') where name = 'scan'")
+		return err
+	})
+}
+
+// A file of settings can be older than what somebody has chosen since, or lack a field. What it
+// changes waits, and what it leaves goes on.
+func TestWhatAFileChangesIsAskedAbout(t *testing.T) {
+	c := newChanging(t)
+	c.save(t, `{"hours":30,"report":false}`)
+	file := c.call(t, http.MethodGet, "export", "", "").body
+	bring := func(name string, want ...settingsapi.Effect) {
+		t.Helper()
+		if got := c.call(t, http.MethodPost, "import", "", file); got.status != http.StatusOK {
+			t.Fatalf("%d %s", got.status, got.body)
+		}
+		if open := c.waits(t); !slices.Equal(open, want) {
+			t.Errorf("%s: %v wait, want %v", name, open, want)
+		}
+	}
+	bring("the file has what is there")
+	c.save(t, `{"hours":400,"report":false}`)
+	bring("somebody has chosen 400 since", settingsapi.Deletes)
+	c.next(t, "the next start", true, settingsapi.Deletes)
+	c.confirm(t)
+	c.next(t, "once it is confirmed", true)
 }
 
 // In a map each entry has the fields. A new entry is somebody's doing, a new field is not.

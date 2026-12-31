@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -507,12 +508,13 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 	a.config = func() sqlitestore.Config {
 		return sqlitestore.Config{Dir: dir, Version: "test", Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{set.Settings.Part(), settingsapi.Part(), {Name: "app", Steps: append([]sqlitestore.Step{notes}, a.later...)}}}}}
 	}
+	_, fresh := os.Stat(dir)
 	if a.set, err = open(t.Context(), a.config()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = a.set.Close(context.Background()) })
 	a.of = &set
-	a.begin(t, false)
+	a.begin(t, fresh == nil)
 	adapter, err := settingsapi.Adapter(set)
 	if err != nil {
 		t.Fatal(err)
