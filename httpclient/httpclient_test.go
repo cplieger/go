@@ -952,8 +952,8 @@ func TestDoRateLimitOnly_non_positive_max_wait_clamps_to_cap(t *testing.T) {
 func TestDo_zero_base_delay_defaults_to_base(t *testing.T) {
 	t.Parallel()
 	// A zero base delay must be coerced to defaultBaseDelay (1s), so the pre-retry
-	// wait is longer than the 100ms left and no second attempt runs.
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	// wait is longer than the 400ms left and no second attempt runs.
+	ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
 	defer cancel()
 	calls := 0
 	_, err := Do(ctx, func(_ context.Context) (string, error) {

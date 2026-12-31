@@ -279,7 +279,8 @@ var ErrMaxElapsed = errors.New("max elapsed time exceeded")
 // resolves the wait (attempt's explicit wait, else the jittered backoff), calls
 // pause with the 1-based retry number and that wait, sleeps, and stops early
 // with ErrMaxElapsed, or with ctx.Err() when ctx has ended after the wait. A
-// wait that would last beyond ctx's deadline is not begun: the budget counts as
+// wait that would last beyond ctx's deadline, as seen before pause, is not begun:
+// the budget counts as
 // spent, unless the wait meets maxElapsed too.
 // pause runs before either stop so a door can release the failed attempt's
 // resources; settle runs once per attempt, after pause and before the sleep,

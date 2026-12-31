@@ -242,3 +242,39 @@ func TestDeadline_theLineCountsWhatWasMade(t *testing.T) {
 		})
 	}
 }
+
+// What the observer and the error say of a call that the deadline ends: one attempt, no wait
+// after it, one outcome, and the wait that the server asked for.
+func TestDeadline_whatIsTold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		var attempts []httpclient.Attempt
+		outcomes := 0
+		seen := httpclient.Observer{Attempt: func(a httpclient.Attempt) { attempts = append(attempts, a) }, Outcome: func(httpclient.Outcome) { outcomes++ }}
+		client := &http.Client{Transport: &always{code: http.StatusServiceUnavailable, after: "30"}, CheckRedirect: httpclient.DefaultRedirectPolicy}
+		_, err := httpclient.GetBytes(ctx, client, "http://jellyfin.example/", httpclient.WithObserver(seen))
+		if hint, ok := errors.AsType[interface {
+			error
+			httpclient.RetryAfterHint
+		}](err); !ok || hint.RetryAfterHint() != 30*time.Second {
+			t.Errorf("%v does not ask for the 30 seconds of the server", err)
+		}
+		if len(attempts) != 1 || attempts[0].Wait != 0 || outcomes != 1 {
+			t.Errorf("attempts %+v and %d outcomes, want one without a wait, and one", attempts, outcomes)
+		}
+	})
+}
+
+// The mode for rate limits alone hands the 429 back as well.
+func TestDeadline_rateLimitOnly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		limited := &httpclient.StatusError{Code: http.StatusTooManyRequests}
+		_, err := httpclient.Do(ctx, func(context.Context) (int, error) { return 0, limited }, httpclient.WithRateLimitOnly(time.Minute))
+		if got, ok := errors.AsType[*httpclient.StatusError](err); !ok || got.Code != http.StatusTooManyRequests {
+			t.Errorf("%v, want the 429", err)
+		}
+	})
+}

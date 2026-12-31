@@ -124,7 +124,7 @@ func TestRetryRoundTripper_zero_base_delay_defaults_to_base(t *testing.T) {
 	defer srv.Close()
 
 	rt := httpclient.NewRetryRoundTripper(srv.Client().Transport, httpclient.TransportConfig{BaseDelay: 0, MaxAttempts: 2})
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, http.NoBody)
 
@@ -189,7 +189,7 @@ func TestRetryRoundTripper_large_max_elapsed_allows_fast_retry(t *testing.T) {
 
 // TestRetryRoundTripper_429_without_retry_after_uses_backoff: with no Retry-After,
 // ParseRetryAfter==0 must NOT override the huge jittered backoff, which is longer
-// than the 100ms left, so no second attempt runs.
+// than the 4s left, so no second attempt runs.
 func TestRetryRoundTripper_429_without_retry_after_uses_backoff(t *testing.T) {
 	t.Parallel()
 	var calls atomic.Int32
@@ -203,7 +203,7 @@ func TestRetryRoundTripper_429_without_retry_after_uses_backoff(t *testing.T) {
 	defer srv.Close()
 
 	rt := httpclient.NewRetryRoundTripper(srv.Client().Transport, httpclient.TransportConfig{BaseDelay: 10 * time.Second, MaxAttempts: 2})
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, http.NoBody)
 
