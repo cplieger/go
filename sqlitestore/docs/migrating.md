@@ -2,6 +2,16 @@
 
 This page lists, newest first, each change of sqlitestore that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff sqlitestore/<your version>..sqlitestore/<new version> -- sqlitestore/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A store that is gone is no first start
+
+`Create` returns the new error `ErrLost` when there is no store, and a backup or a key beside its place says that there was one.
+
+1. Name the file with your app's key in `Config.Signs`, and your folder for the backups if it is not `backups` beside the live one.
+2. End the start with `ErrLost`, and log `storecmd.Explain`.
+3. If your setup shows the backups to whoever sets your app up, call `CreateAnew` in place of `Create`.
+4. `Open` returns `ErrNotMounted` in place of `ErrMissing` when nobody has mounted the data folder. If you call `Create` after `ErrMissing` alone and end the start with every other error, there is nothing to do.
+5. If a version before kept its data in another database, its key is there at the first start with this one, and nothing is lost. So look for the old file, and call `CreateAnew` when it is there. Its old copies count for nothing in any case.
+
 ## Conditions come as those of health
 
 `State.Conditions` of a file is a field in place of a method, and it has a `health.Condition` for each with its level, its beginning and its facts. `State.Conditions` of the backups has the same. The codes are the ones from before, so your alert rules and your words for them stay. See [Conditions](conditions.md).
