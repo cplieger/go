@@ -406,11 +406,7 @@ func TestFewerBackupsWaitADay(t *testing.T) {
 // The server was off when the day ended. The first start gives one more, and then the app
 // looks once an hour whether it is over.
 func TestFewerBackupsWaitOneMoreDayAfterTheFirst(t *testing.T) {
-	var looks atomic.Int32
-	a := newApp(t, func(c *backupapi.Config) {
-		opened := c.Open
-		c.Open = func() *sqlitestore.Set { looks.Add(1); return opened() }
-	})
+	a := newApp(t)
 	was := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", ""))
 	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":2,"nightly":7,"by_hand":2,"by_key":3}}`, "If-Match", `"`+was.Tag+`"`); got.status != http.StatusOK {
 		t.Fatalf("%d %s", got.status, got.body)
@@ -419,11 +415,18 @@ func TestFewerBackupsWaitOneMoreDayAfterTheFirst(t *testing.T) {
 		a.made(t)
 	}
 	a.saved(t, 60*time.Hour)
-	a.again(t)
+	if err := a.set.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var looks atomic.Int32
+	a.start(t, sqlitestore.Open, func(c *backupapi.Config) {
+		opened := c.Open
+		c.Open = func() *sqlitestore.Set { looks.Add(1); return opened() }
+	})
 	before := looks.Load()
 	time.Sleep(1500 * time.Millisecond)
-	if n := looks.Load() - before; n != 0 {
-		t.Errorf("the app has looked %d times within a moment, want once an hour", n)
+	if n := looks.Load() - before; before == 0 || n != 0 {
+		t.Errorf("the app has looked %d times at its start and %d times within a moment, want once an hour", before, n)
 	}
 	a.made(t)
 	if n := len(a.runs(t)); n != 5 {
