@@ -1,0 +1,2 @@
+go test fuzz v1
+string("&k #APP_FUZZ_SDCRET}\nsub:\n  a: x\n  *k ")

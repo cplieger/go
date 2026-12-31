@@ -18,7 +18,7 @@ import (
 )
 
 type (
-	// Hour is an hour of the day in the time zone of the container.
+	// Hour is an hour of the day in the time zone that the state names.
 	Hour int
 	// Kept is how many backups of a kind stay, 0 for none.
 	Kept int
@@ -28,7 +28,9 @@ type (
 func (Hour) Range() (lo, hi int64) { return 0, 23 }
 
 // Range bounds the number.
-func (Kept) Range() (lo, hi int64) { return 0, 1000 }
+func (Kept) Range() (lo, hi int64) { return 0, mostKept }
+
+const mostKept = 1000
 
 // Settings are what a person sets for the backups. Their folder is none of them:
 // the store remembers it itself, so that it is still known when the store is lost.
@@ -49,12 +51,35 @@ func Section() *settings.Section[Settings] {
 	}
 }
 
-// Row is the calls of the section, for the Rows of the set that holds it. Who may
-// bring a backup back may change it, in the same way. By it backups.settings knows the set
-// as well.
+// keepFewer is the action that a save of fewer kept backups takes a person for.
+const keepFewer = "keep_fewer_backups"
+
+// removes says that a run removes old backups of a kind after this change. While none is
+// made the old ones stay, however many there are, and the first run after that leaves only
+// as many as it is told.
+func removes(was, now Kept) bool { return now < was || was <= 0 && now > 0 }
+
+// Row is the calls of the section, for the Rows of the set that holds it. Who may save
+// the app's settings may save it, an API key among them. A save after which the next run
+// removes old backups asks for the right of Restore and for a person who has just signed in,
+// as their deletion does: a stolen key could have spoilt data push out every good backup.
+// These are fewer kept ones, and a kind that is switched off or on again. By the row
+// backups.settings knows the set as well.
 func (c *Calls) Row() settingsapi.Row {
 	return &settingsapi.Section[Settings, settingsapi.NoSecrets]{
-		Section: c.c.Section, Title: "Backups", ReadRight: c.c.Restore.Scope, SaveAccess: c.c.Restore, Importer: &c.settings,
+		Section: c.c.Section, Title: "Backups", Importer: &c.settings,
+		RemoveRight: c.c.Restore.Scope, RemoveAction: keepFewer,
+		Removes: func(was, now Settings) (fields []string) {
+			for _, k := range []struct {
+				field    string
+				was, now Kept
+			}{{"nightly", was.Nightly, now.Nightly}, {"by_hand", was.ByHand, now.ByHand}, {"by_key", was.ByKey, now.ByKey}} {
+				if removes(k.was, k.now) {
+					fields = append(fields, k.field)
+				}
+			}
+			return fields
+		},
 	}
 }
 
@@ -108,8 +133,8 @@ func (c *Calls) bringSettings(ctx context.Context, call httpwire.Call[httpwire.N
 
 func (c *Calls) takeSettings(ctx context.Context, a Attempt, name string) {
 	var unread error
-	in, err := c.settings.Import(ctx, func(ctx context.Context, s *settings.Settings, tables ...string) (b []byte, err error) {
-		b, err = c.c.Backups.Settings(ctx, name, s, tables...)
+	in, err := c.settings.Import(ctx, func(ctx context.Context, s *settings.Settings, tables map[string]settings.GiveRows) (b []byte, err error) {
+		b, err = c.c.Backups.Settings(ctx, name, s, tables)
 		unread = err
 		return b, err
 	})
@@ -156,7 +181,9 @@ func (c *Calls) log() *slog.Logger { return cmp.Or(c.c.Logger, slog.Default()) }
 
 // Apply takes over what is saved. Call it at the app's start once the store is
 // open, and from the Landed of the settings' set. It does not look at the folder
-// of the backups, so a share that is away holds nothing up.
+// of the backups, so a share that is away holds nothing up. While a number is saved that this
+// version cannot read, no backup of its kind is removed, and before Apply has gone well once
+// none at all.
 func (c *Calls) Apply(ctx context.Context) error {
 	set := c.c.Open()
 	if set == nil {
@@ -166,28 +193,52 @@ func (c *Calls) Apply(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var now Settings
-	err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		st, e := c.c.Section.Get(ctx, tx)
-		now = st.Value
-		return e
+	var st settings.Stored[Settings]
+	err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		st, err = c.c.Section.Get(ctx, tx)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	number := func(n Kept) int {
+	if len(st.Invalid) > 0 {
+		c.log().WarnContext(ctx, "backup.settings_unreadable", "fields", len(st.Invalid))
+	}
+	number := func(field string, n Kept) int {
+		// Nobody knows any more how many somebody wanted, so none is removed. "body" is all of it.
+		if n < 0 || slices.ContainsFunc(st.Invalid, func(f errcode.Field) bool { return f.Path == field || f.Path == "body" }) {
+			return mostKept
+		}
 		if n == 0 {
 			return backup.None
 		}
 		return int(n)
 	}
-	keep := map[string]backup.Keep{}
-	for _, f := range c.c.Store.Files {
-		keep[f.Name] = backup.Keep{Nightly: number(now.Nightly), ByHand: number(now.ByHand), ByKey: number(now.ByKey)}
-	}
+	now := st.Value
 	c.hour.Store(int64(now.Hour))
-	return c.c.Backups.SetKeep(keep)
+	keep := backup.Keep{Nightly: number("nightly", now.Nightly), ByHand: number("by_hand", now.ByHand), ByKey: number("by_key", now.ByKey)}
+	if err = c.c.Backups.SetKeep(keepEach(&c.c, keep)); err == nil {
+		c.Changed() // the state names the time zone, which can be another one now
+	}
+	return err
 }
 
-// Hour is the hour of the nightly backup, for [backup.Backups.Nights].
-func (c *Calls) Hour() int { return int(c.hour.Load()) }
+func keepEach(c *Config, k backup.Keep) map[string]backup.Keep {
+	all := map[string]backup.Keep{}
+	for _, f := range c.Store.Files {
+		all[f.Name] = k
+	}
+	return all
+}
+
+// Night is the hour of the nightly backup and the time zone it is in, for
+// [backup.Backups.Nights].
+func (c *Calls) Night() (hour int, zone *time.Location) { return int(c.hour.Load()), c.zone() }
+
+// zone is never nil.
+func (c *Calls) zone() *time.Location {
+	if c.c.Zone == nil {
+		return time.Local //nolint:gosmopolitan // that of the container
+	}
+	return cmp.Or(c.c.Zone(), time.Local) //nolint:gosmopolitan // see above
+}

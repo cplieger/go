@@ -37,6 +37,7 @@ A night that was missed is due at once after the next start. After a failure the
 - It writes under a name that begins with `.partial-`. Tell your users to leave such names out of their own backup program.
 - It removes the oldest backups of the same kind when the new one is there. It never removes a file it has not made, nor the backups of another store: a new store in the place of a lost one does not push out what is left of that. So after a restore on an empty server the older backups stay until a person removes them.
 - It reads what it has written back and compares it. A backup that does not come back as it was written, or that cannot be read, counts as a failure and removes no other one.
+- One date has one nightly backup, by the date in the name of the file. When a person moves the hour, the second one of a date takes the place of the first. So neither a new hour nor another time zone pushes out older ones.
 - When nothing has changed since the night before, the new backup takes the place of that one. So the ones you keep reach further back. `Backup.Since` says since when nothing has changed.
 - After a nightly run it reads each file of your app and checks it with `DB.Check`, also when the nightly backups are off. If something is wrong, `DB.State` has the condition `store_damaged` until a later check finds nothing, also after a restart. Tell a person to bring back a backup. No good backup is lost meanwhile, because a damaged file makes no new one.
 - Before that it gives the room of deleted rows back to the disk, when at least half of a file is free and that is 64 MB or more. It writes the file anew for that with `DB.Rewrite`, and saves wait for 2 or 3 seconds for each 100 MB that stay.
@@ -108,7 +109,7 @@ Before a first start look into the list. An app that has lost its store and stil
 A person can bring back the settings of a backup and keep the data of today. `Settings` reads them out of a backup as a file, and `Import` of [settings](settings.md) takes it into your app while it runs:
 
 ```go
-text, err := backups.Settings(ctx, name, settings, "connections") // as for Export
+text, err := backups.Settings(ctx, name, all, map[string]settings.GiveRows{"connections": nil}) // as for Export
 ```
 
 `name` is the backup of the file that has your settings. `Settings` copies that file to the disk of your app, takes the copy through the steps it lacks, and removes it again. With some gigabytes that takes minutes, and no backup is made meanwhile. What cannot be brought back is refused with the same errors as a restore. A backup has no secrets, so `Import` says which ones a person has to give again.

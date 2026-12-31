@@ -12,7 +12,8 @@ import (
 // deleted rows back to the disk, and nothing that was deleted before is left in either.
 // Saves wait for it, 2 or 3 seconds for 100 MB, and reads only for a moment at its end. So
 // call it when nobody saves, and only when something was deleted that has to go: for the
-// room alone the nightly run of the package backup calls it. It needs room for the file
+// room alone the nightly run of the package backup calls it. It waits for a backup under
+// way, so give ctx a limit: one to a share that has gone silent never ends. It needs room for the file
 // twice more, else the error is [ErrNoRoom]. After an error the file is as good as before,
 // but what was deleted can still be in it. The files that a change has replaced keep
 // theirs, for as long as [Earlier] lists them.

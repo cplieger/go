@@ -332,6 +332,81 @@ func TestARequirePersonRefusalAnswersAsTheBinderGaveIt(t *testing.T) {
 	}
 }
 
+// auditedPersons is personGuard with an auditor, which hears of what the guard did not decide.
+type auditedPersons struct {
+	personGuard
+	heard *[]*httpwire.Error
+}
+
+func (g auditedPersons) Refused(_ *http.Request, _ string, e *httpwire.Error) {
+	*g.heard = append(*g.heard, e)
+}
+
+// A save that is refused for what one of its fields does says which one.
+func TestAPersonRefusalPointsAtItsFields(t *testing.T) {
+	for name, tc := range map[string]struct {
+		principal, action string
+		code              errcode.Code
+		reason            string
+		fields            int
+	}{
+		"a key":                     {"key", "secret_retarget", "person_required", "secret_retarget", 2},
+		"a session past the window": {"stale session", "secret_retarget", "auth_recent_auth_required", "", 2},
+		"with a field of the guard": {"field stale", "secret_retarget", "auth_recent_auth_required", "", 3},
+		"a person":                  {"fresh session", "secret_retarget", "", "", 0},
+		"an action the row lacks":   {"fresh session", "admin_account", "internal_error", "", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var heard []*httpwire.Error
+			pc := newPersonCaseOf(t, func(tb *httpwire.Table) { tb.Endpoints[1].Codes = []errcode.Code{"not_found"} }, httpwire.WithLogger(slog.New(&logSink{})), httpwire.WithGuard(auditedPersons{heard: &heard}))
+			pc.with = func(ctx context.Context) error {
+				err := httpwire.RequirePerson(ctx, tc.action)
+				if e, ok := errors.AsType[*httpwire.Error](err); ok {
+					e.Code, e.Message = "job_running", "edited"
+				}
+				return httpwire.AtFields(ctx, fmt.Errorf("saving: %w", err), "value.days", "value.runs")
+			}
+			if tc.code == "" {
+				pc.with = func(ctx context.Context) error {
+					return httpwire.AtFields(ctx, httpwire.RequirePerson(ctx, tc.action), "value.days")
+				}
+			}
+			rec := answer(pc.api, request(http.MethodPost, "/api/settings/change", "", "Principal", tc.principal))
+			if tc.code == "" {
+				if rec.Code != http.StatusNoContent {
+					t.Errorf("answered %d %s, want 204", rec.Code, rec.Body)
+				}
+				return
+			}
+			env := envelopeOf(t, rec)
+			if env.Code != tc.code || env.Reason != tc.reason || len(env.Fields) != tc.fields {
+				t.Fatalf("answered %d %s, want %s reason %q and %d fields", rec.Code, rec.Body, tc.code, tc.reason, tc.fields)
+			}
+			if tc.fields == 0 {
+				return
+			}
+			if want := btoi(tc.principal == "key"); len(heard) != want || want == 1 && len(heard[0].Fields) != tc.fields {
+				t.Errorf("the auditor has heard %+v, want %d refusals, each with its fields", heard, want)
+			}
+			for i, path := range []string{"value.days", "value.runs"} {
+				if f := env.Fields[tc.fields-2+i]; f.Path != path || f.Code != tc.code {
+					t.Errorf("a field is %+v, want %s with %s", f, path, tc.code)
+				}
+			}
+		})
+	}
+
+	own := errors.New("no refusal")
+	if err := httpwire.AtFields(t.Context(), own, "value.days"); err != own { //nolint:errorlint // the same one
+		t.Errorf("an error that is no refusal: %v", err)
+	}
+	refusal := &httpwire.Error{Code: "right_missing", Message: "no"}
+	err := httpwire.AtFields(t.Context(), refusal, "value.days")
+	if e, ok := errors.AsType[*httpwire.Error](err); !ok || len(e.Fields) != 1 || e.Fields[0] != (errcode.Field{Path: "value.days", Code: "right_missing"}) || len(refusal.Fields) != 0 {
+		t.Errorf("a refusal of the app's own: %#v, and the one it was made of %#v", err, refusal)
+	}
+}
+
 // Each refusal RequirePerson issues in a request answers as issued, the
 // first as well as the last, and one behind another *Error is the
 // handler's error, mapped by that first *Error.

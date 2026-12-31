@@ -27,6 +27,30 @@ func RequirePerson(ctx context.Context, action string) error {
 	return nil
 }
 
+// AtFields is err with a field at each of paths that has the refusal's own code, so a page
+// shows it where it belongs: a save that shortens a history is refused at the field with the
+// days. A refusal [RequirePerson] issued stays one. An error that is no *Error comes back as
+// it is, and so does internal_error.
+func AtFields(ctx context.Context, err error, paths ...string) error {
+	e, ok := errors.AsType[*Error](err)
+	if !ok || e == nil || len(paths) == 0 {
+		return err
+	}
+	m := markIn(ctx)
+	answer, issued, decided := m.resolve(e)
+	if answer.Code == CodeInternalError {
+		return err
+	}
+	at := errorCopy(answer)
+	for _, p := range paths {
+		at.Fields = append(at.Fields, errcode.Field{Path: p, Code: at.Code})
+	}
+	if issued {
+		m.issue(at, decided)
+	}
+	return at
+}
+
 func (s *scope) person(ctx context.Context, action string) (*Error, errcode.Code) {
 	e, refused, byGuard := s.decide(ctx, action)
 	if e != nil {

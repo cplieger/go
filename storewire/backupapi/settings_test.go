@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire"
@@ -64,6 +65,7 @@ func changedSince(t *testing.T) (a *app, run backupapi.Name) {
 	run = a.made(t).Run
 	a.saveMail(t, `{"value":{"host":"new.example.org","port":587},"secrets":{"password":"made-up two"}}`)
 	a.note1(t, "app", "notes", "two")
+	a.note1(t, "app", "links", "https://www.example.org") // the greater one, which the table would give today
 	return a, run
 }
 
@@ -323,6 +325,210 @@ func TestTheSettingsOfABackupThatIsBroken(t *testing.T) {
 	refused("a trigger that somebody has added")
 }
 
+// After an update a saved number can be one that this version does not read. Then nobody knows
+// how many somebody wanted, and none may go until a person has said it again.
+func TestANumberThatCannotBeReadRemovesNoBackup(t *testing.T) {
+	for name, stored := range map[string]string{
+		"a word":            `json_set(body, '$.by_hand', 'nine')`,
+		"less than nothing": `json_set(body, '$.by_hand', -5)`,
+		"no section at all": `'[]'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newApp(t)
+			section := func() settingsapi.View[backupapi.Settings] {
+				return as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", ""))
+			}
+			save := func(byHand string, by ...string) answer {
+				return a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":2,"nightly":7,"by_hand":`+byHand+`,"by_key":3}}`, append([]string{"If-Match", `"` + section().Tag + `"`}, by...)...)
+			}
+			if got := save("9"); got.status != http.StatusOK {
+				t.Fatalf("%d %s", got.status, got.body)
+			}
+			for range 8 {
+				a.made(t)
+			}
+			a.stored(t, stored)
+			if err := a.calls.Apply(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			a.made(t)
+			if n := len(a.runs(t)); n != 9 {
+				t.Errorf("%d backups are left, want all 9", n)
+			}
+			if got := save("7", "Authorization", "Bearer made-up", "Account-Expect", ""); got.code != httpwire.CodePersonRequired || !strings.Contains(got.body, `"path":"value`) {
+				t.Errorf("a key sets it to the default: %d %s", got.status, got.body)
+			}
+			if got := save("2"); got.status != http.StatusOK {
+				t.Errorf("a person sets it: %d %s", got.status, got.body)
+			}
+			a.made(t)
+			if n := len(a.runs(t)); n != 2 {
+				t.Errorf("after a person has set it to 2 there are %d", n)
+			}
+		})
+	}
+}
+
+// stored puts something into the row of the section that no save of this version writes.
+func (a *app) stored(t *testing.T, body string) {
+	t.Helper()
+	db, err := a.set.DB("app")
+	if err == nil {
+		err = db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "update settings_sections set body = "+body+" where name = 'backups'")
+			return err
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An app that has not taken the saved numbers over, or could not, goes on all the same. Its
+// backups stay.
+func TestWithoutTheSavedNumbersNoBackupIsRemoved(t *testing.T) {
+	a := newApp(t)
+	was := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", ""))
+	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":2,"nightly":7,"by_hand":9,"by_key":3}}`, "If-Match", `"`+was.Tag+`"`); got.status != http.StatusOK {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	for range 8 {
+		a.made(t)
+	}
+	a.stored(t, `'{'`)
+	a.goesOn = true
+	a.again(t)
+	if a.applied == nil {
+		t.Fatal("a section that is no JSON is taken over")
+	}
+	a.made(t)
+	if n := len(a.runs(t)); n != 9 {
+		t.Errorf("%d backups are left, want all 9", n)
+	}
+}
+
+// An agent sets the backups up. Fewer of them take a person who has just signed in, since
+// the next run removes the older ones.
+func TestAKeySetsTheBackups(t *testing.T) {
+	a := newApp(t)
+	run := string(a.made(t).Run)
+	key := []string{"Authorization", "Bearer made-up", "Account-Expect", ""}
+	section := func() settingsapi.View[backupapi.Settings] {
+		return as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", ""))
+	}
+	save := func(tag, value string, by ...string) answer {
+		return a.call(t, http.MethodPut, "settings/backups", `{"value":`+value+`}`, append([]string{"If-Match", `"` + tag + `"`}, by...)...)
+	}
+	if got := save(section().Tag, `{"hour":2,"nightly":6,"by_hand":7,"by_key":3}`, key...); got.code != httpwire.CodePersonRequired {
+		t.Errorf("fewer than the defaults by a key: %d %s", got.status, got.body)
+	}
+	if got := save(section().Tag, `{"hour":5,"nightly":9,"by_hand":7,"by_key":4}`, key...); got.status != http.StatusOK || len(a.asked) != 0 {
+		t.Fatalf("a key keeps more of them: %d %s, and the guard was asked for %v", got.status, got.body, a.asked)
+	}
+	if got := a.call(t, http.MethodPost, "backups/move", `{"folder":"nas"}`, key...); got.status != http.StatusNoContent || a.chosen(t) != "nas" {
+		t.Errorf("a key chooses the folder: %d %s", got.status, got.body)
+	}
+	if got := a.call(t, http.MethodGet, "backups/folders", "", key...); got.status != http.StatusOK {
+		t.Errorf("a key reads the folders: %d %s", got.status, got.body)
+	}
+
+	is := section()
+	for name, value := range map[string]string{
+		"fewer nightly ones":             `{"hour":5,"nightly":8,"by_hand":7,"by_key":4}`,
+		"fewer by hand, and more others": `{"hour":5,"nightly":20,"by_hand":6,"by_key":20}`,
+		"fewer by a key":                 `{"hour":5,"nightly":9,"by_hand":7,"by_key":3}`,
+		"none by a key":                  `{"hour":5,"nightly":9,"by_hand":7,"by_key":0}`,
+	} {
+		if got := save(is.Tag, value, key...); got.code != httpwire.CodePersonRequired || got.reason != "keep_fewer_backups" || !strings.Contains(got.body, `"path":"value.`) || strings.Contains(got.body, "value.hour") {
+			t.Errorf("%s by a key: %d %s", name, got.status, got.body)
+		}
+		if got := save("0123456789ABCDEFGHIJKLMNOP", value, key...); got.code != "stale_version" {
+			t.Errorf("%s by a key that has not seen the last save: %d %s", name, got.status, got.body)
+		}
+		a.old = true
+		if got := save(is.Tag, value); got.code != "auth_forbidden" {
+			t.Errorf("%s by a person who has signed in long ago: %d %s", name, got.status, got.body)
+		}
+		a.old = false
+		a.lacks = "admin"
+		if got := save(is.Tag, value, key...); got.code != httpwire.CodePersonRequired {
+			t.Errorf("%s by a key that may not delete a backup: %d %s", name, got.status, got.body)
+		}
+		if got := save(is.Tag, value); got.code != settingsapi.CodeRightMissing {
+			t.Errorf("%s by a person who may not delete a backup: %d %s", name, got.status, got.body)
+		}
+		a.lacks = "nothing"
+	}
+	if now := section(); now.Value != is.Value || now.Tag != is.Tag {
+		t.Errorf("after all these: %+v, want %+v", now, is)
+	}
+	a.old = true
+	if got := save(is.Tag, `{"hour":6,"nightly":9,"by_hand":7,"by_key":4}`); got.status != http.StatusOK {
+		t.Errorf("another hour by a person who has signed in long ago: %d %s", got.status, got.body)
+	}
+	a.old = false
+	if got := save(section().Tag, `{"hour":6,"nightly":1,"by_hand":0,"by_key":0}`); got.status != http.StatusOK {
+		t.Errorf("fewer by a person: %d %s", got.status, got.body)
+	}
+	// While none is made the old ones stay, so the first one after that removes them.
+	if got := save(section().Tag, `{"hour":6,"nightly":1,"by_hand":7,"by_key":0}`, key...); got.code != httpwire.CodePersonRequired {
+		t.Errorf("a kind switched on again by a key: %d %s", got.status, got.body)
+	}
+	if !slices.Equal(slices.Compact(a.asked), []string{"keep_fewer_backups"}) {
+		t.Errorf("the guard was asked for %v", a.asked)
+	}
+	if got := a.call(t, http.MethodPost, "backups/move", `{"folder":""}`, key...); got.status != http.StatusNoContent || len(a.runs(t)) != 1 {
+		t.Fatalf("back to the first folder: %d %s, %+v", got.status, got.body, a.runs(t))
+	}
+	for name, got := range map[string]answer{
+		"a restore":  a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`"}`, key...),
+		"a deletion": a.call(t, http.MethodDelete, "backups/runs/"+run, "", key...),
+	} {
+		if got.code != httpwire.CodePersonRequired || len(a.runs(t)) != 1 || a.state(t).Change != nil {
+			t.Errorf("%s by a key: %d %s", name, got.status, got.body)
+		}
+	}
+}
+
+// Where a deletion asks for a right alone, a key with it saves, and one without it does not.
+func TestAKeyDeletesWithTheRightForIt(t *testing.T) {
+	a := newApp(t)
+	key := []string{"Authorization", "Bearer made-up", "Account-Expect", ""}
+	port := func(n string) answer {
+		return a.call(t, http.MethodPut, "settings/mail", `{"value":{"host":"mail.example.org","port":`+n+`}}`, append([]string{"If-Match", `"` + a.mail(t).Tag + `"`}, key...)...)
+	}
+	a.lacks = "mail.delete"
+	if got := port("500"); got.status != http.StatusOK {
+		t.Errorf("a save that deletes nothing: %d %s", got.status, got.body)
+	}
+	if got := port("25"); got.code != settingsapi.CodeRightMissing || a.mail(t).Value.Port != 500 {
+		t.Errorf("a deletion without the right: %d %s, %+v", got.status, got.body, a.mail(t))
+	}
+	a.lacks = "nothing"
+	if got := port("25"); got.status != http.StatusOK || len(a.asked) != 0 {
+		t.Errorf("a deletion with the right: %d %s, and the guard was asked for %v", got.status, got.body, a.asked)
+	}
+}
+
+// An app whose settings only a person saves keeps them so. Each save asks for the sign-in then.
+func TestTheBackupsWhereOnlyAPersonSaves(t *testing.T) {
+	was := maySet
+	defer func() { maySet = was }()
+	maySet = httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "settings", PersonOnly: true}
+	a := newApp(t)
+	save := func(hour string) answer {
+		tag := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", "")).Tag
+		return a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":`+hour+`,"nightly":7,"by_hand":7,"by_key":3}}`, "If-Match", `"`+tag+`"`)
+	}
+	if got := save("4"); got.status != http.StatusOK {
+		t.Errorf("another hour: %d %s", got.status, got.body)
+	}
+	a.old = true
+	if got := save("5"); got.code != "auth_forbidden" {
+		t.Errorf("another hour after an old sign-in: %d %s", got.status, got.body)
+	}
+}
+
 // An Importer that no set knows says so, and does not end the app.
 func TestAnImporterWithoutASet(t *testing.T) {
 	var i settingsapi.Importer
@@ -331,5 +537,38 @@ func TestAnImporterWithoutASet(t *testing.T) {
 	}
 	if _, err := i.Import(context.Background(), nil); err == nil {
 		t.Error("it is done")
+	}
+}
+
+// The hour is one in the app's own time zone, also after somebody has changed it.
+func TestTheNightIsInTheAppsTimeZone(t *testing.T) {
+	paris, tokyo := time.FixedZone("Europe/Paris", 3600), time.FixedZone("Asia/Tokyo", 9*3600)
+	zone := paris
+	a := newApp(t, func(c *backupapi.Config) { c.Zone = func() *time.Location { return zone } })
+	for _, zone = range []*time.Location{paris, tokyo} {
+		if hour, in := a.calls.Night(); hour != 2 || in != zone || a.state(t).TimeZone != zone.String() {
+			t.Errorf("the night is at %d in %v, and the state says %q; want 2 in %v", hour, in, a.state(t).TimeZone, zone)
+		}
+	}
+	heard := a.heard.Load()
+	if err := a.calls.Apply(t.Context()); err != nil || a.heard.Load() == heard {
+		t.Errorf("no open page hears of another time zone: %v", err)
+	}
+	was := time.Local
+	t.Cleanup(func() { time.Local = was })
+	none := newApp(t)
+	for name, tc := range map[string]struct {
+		c    *app
+		here *time.Location
+		want string
+	}{
+		"no setting yet":               {a, paris, "Europe/Paris"},
+		"an app without Zone":          {none, tokyo, "Asia/Tokyo"},
+		"a container without its name": {none, time.FixedZone("Local", 0), ""},
+	} {
+		zone, time.Local = nil, tc.here
+		if _, in := tc.c.calls.Night(); in != tc.here || tc.c.state(t).TimeZone != tc.want {
+			t.Errorf("%s: %v, and the state says %q, want %q", name, in, tc.c.state(t).TimeZone, tc.want)
+		}
 	}
 }

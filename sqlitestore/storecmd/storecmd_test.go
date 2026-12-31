@@ -270,6 +270,19 @@ func TestRun_resetWithoutAFolder(t *testing.T) {
 	}
 }
 
+// The program on the server has another name than the app.
+func TestRun_namesTheProgram(t *testing.T) {
+	c := config(t)
+	c.Program = "notesd"
+	for _, args := range [][]string{{"help"}, {"nonsense"}, {"restore"}, {"restore", "none.db"}} {
+		var out, errs bytes.Buffer
+		storecmd.Run(t.Context(), c, args, &out, &errs)
+		if said := out.String() + errs.String(); !strings.Contains(said, "notesd store") || strings.Contains(said, "notes store") {
+			t.Errorf("store %s says %q", strings.Join(args, " "), said)
+		}
+	}
+}
+
 func TestExplain(t *testing.T) {
 	_, err := sqlitestore.Open(t.Context(), config(t).Store)
 	if got := storecmd.Explain("notes", err); !strings.Contains(got, "notes store backups lists them") {
