@@ -199,19 +199,22 @@ Its errors name the code and the fact, never an `id` or a fact's value. A produc
 
 The result is sorted by code, then id, with one entry per pair. Prometheus drops a label whose value is empty, so a code with no subject shows no `id` label on the page.
 
-The collector is your app's, in `internal/obs`, written against `github.com/cplieger/go/measure/v3`. Your read returns the conditions and the configured ids by subject. It also returns an error when the read itself failed, which makes measure serve the last good run again:
+The collector is your app's, in `internal/obs`, written against `github.com/cplieger/go/measure/v3`. Your read returns the conditions, the configured ids by subject and the codes that could not be asked this time. It also returns an error when the read itself failed, which makes measure serve the last good run again:
 
 ```go
-func ConditionCollector(codes health.Codes, read func(context.Context) ([]health.Condition, map[string][]string, error)) *measure.Collector {
+type ConditionRead func(context.Context) (active []health.Condition, configured map[string][]string, unknown []string, err error)
+
+func ConditionCollector(codes health.Codes, read ConditionRead) *measure.Collector {
+	kept := health.NewSeriesKeeper(codes)
 	conditionDesc := measure.NewGaugeDesc("condition",
 		"1 while the condition with this code and instance id is active, 0 otherwise.",
 		measure.UnitNone, []string{"code", "id"})
 	return measure.NewCollector(func(ctx context.Context, e *measure.Emitter) error {
-		active, configured, err := read(ctx)
+		active, configured, unknown, err := read(ctx)
 		if err != nil {
 			return err
 		}
-		for _, s := range codes.Series(active, configured) {
+		for _, s := range kept.Series(active, configured, unknown...) {
 			v := 0.0
 			if s.Active {
 				v = 1
@@ -224,6 +227,12 @@ func ConditionCollector(codes health.Codes, read func(context.Context) ([]health
 ```
 
 A desc belongs to the one collector that adopts it, so call this once per registry you build. Read from the same derive function the status endpoint reads, so the header and the alert rules never disagree. A store that will not open is not a read failure. The derive function returns that store's own condition, so it reads 1 while the store recovers.
+
+### A code nobody can judge now
+
+When a store goes away, its other conditions are missing from your list too. `Codes.Series` alone would put them at 0, and an alert that fires over one of them would end in the worst moment. `SeriesKeeper` answers as `Codes.Series` does and takes the codes that could not be asked after the two lists, as [the log](#what-could-not-be-asked) does. Every series of such a code keeps its last value, and its ids are kept as well, for the case that the store with your settings is the one that is gone. A condition of such a code that is in your list counts at once.
+
+What is kept is in memory. After a restart a code that nobody can ask is at 0, beside the condition that says why nobody can.
 
 ## The log
 
