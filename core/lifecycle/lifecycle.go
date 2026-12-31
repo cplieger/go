@@ -101,6 +101,16 @@ func Stage(err error) string {
 // it, since it can hold anything.
 var errPanic = errors.New("lifecycle: a panic")
 
+// Begin logs the first line of a start, lifecycle.app.started, with the app's name and its
+// version. Call it as soon as the logger stands and before anything can fail, so that the
+// log of a start that fails says which version it was. A nil logger means slog.Default.
+func Begin(logger *slog.Logger, app, version string) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.Info("lifecycle.app.started", "app", app, "version", cmp.Or(version, "unknown"))
+}
+
 // Run runs the parts of c until ctx ends or one of them does, and stops them. It returns
 // nil for a stop that ctx asked for and that went well. Otherwise the error holds an
 // [*EndedError] for the part that ended the app, what a part returned while it stopped, what
