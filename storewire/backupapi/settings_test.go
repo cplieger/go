@@ -490,14 +490,31 @@ func TestWithoutTheSavedNumbersNoBackupIsRemoved(t *testing.T) {
 		a.made(t)
 	}
 	a.stored(t, `'{'`)
-	a.goesOn = true
 	a.again(t)
-	if a.applied == nil {
-		t.Fatal("a section that is no JSON is taken over")
-	}
 	a.made(t)
 	if n := len(a.runs(t)); n != 9 {
-		t.Errorf("%d backups are left, want all 9", n)
+		t.Errorf("%d backups are left beside a section that is no JSON, want all 9", n)
+	}
+	a.goesOn = true
+	if err := a.set.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	away := true
+	a.start(t, sqlitestore.Open, func(c *backupapi.Config) {
+		opened := c.Open
+		c.Open = func() *sqlitestore.Set {
+			if away {
+				return nil
+			}
+			return opened()
+		}
+	})
+	if away = false; !errors.Is(a.applied, sqlitestore.ErrClosed) {
+		t.Fatalf("Apply says %v, want that nothing is open", a.applied)
+	}
+	a.made(t)
+	if n := len(a.runs(t)); n != 10 {
+		t.Errorf("%d backups are left after an Apply that has failed, want all 10", n)
 	}
 }
 

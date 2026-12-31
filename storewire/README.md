@@ -74,6 +74,10 @@ The package [`backupapi`](docs/backups.md) gives the backups of your app their c
 
 The package [`needsapi`](docs/needs.md) gives your app the list of what waits for a person, such as a key that is refused or a review that somebody asks for. People mute what they know already, until something new happens there, and see what is new since their last look.
 
+## The way into the app
+
+The package [`reachapi`](docs/reach.md) is one section of settings for every app: the reverse proxies it trusts, a certificate that another program renews, and the names your monitoring calls it by. A save takes effect at once and never shuts its author out.
+
 ## API
 
 - `Part` is the table of kept answers, for the parts of your file.

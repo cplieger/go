@@ -36,18 +36,18 @@ func TestUpdate(t *testing.T) {
 		t.Helper()
 		return appWith(t, all, sqlitestore.Part{Name: "app", Steps: steps, Secret: []string{"sites.token"}})
 	}
-	was, err := settings.New("notes", sealed.NewEphemeral(), old)
+	was, err := settings.New("notes", sealed.NewEphemeral(), nil, old)
 	if err != nil {
 		t.Fatal(err)
 	}
-	now, err := settings.New("notes", sealed.NewEphemeral(), section)
+	now, err := settings.New("notes", sealed.NewEphemeral(), nil, section)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	then := start(was, steps[:1])
 	if err := then.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-		new, err := old.Get(ctx, tx)
+		new, err := old.Stored(ctx, tx)
 		if err == nil {
 			_, err = old.Set(ctx, tx, alice, settings.Input[before]{Tag: new.Tag, Value: before{"mail.example"}, Secrets: withPassword("", "", "hunter2").Secrets})
 		}
@@ -100,7 +100,7 @@ func TestUpdate(t *testing.T) {
 		t.Errorf("to give again: %q, want the password", rep.Again)
 	}
 	if err := db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-		s, err := section.Get(ctx, tx)
+		s, err := section.Stored(ctx, tx)
 		if want := (today{"mail.example", 25}); err == nil && s.Value != want {
 			t.Errorf("the mail server is %+v, want %+v", s.Value, want)
 		}
@@ -201,7 +201,7 @@ func TestUpdate_tablesOfThen(t *testing.T) {
 	type mail struct {
 		Host string `json:"host"`
 	}
-	all, err := settings.New("notes", sealed.NewEphemeral(), &settings.Section[mail]{Name: "mail"})
+	all, err := settings.New("notes", sealed.NewEphemeral(), nil, &settings.Section[mail]{Name: "mail"})
 	if err != nil {
 		t.Fatal(err)
 	}

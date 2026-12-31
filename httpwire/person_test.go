@@ -213,20 +213,20 @@ func TestRequirePersonRefusals(t *testing.T) {
 		"a stepped-up session":                           {"fresh session", "/api/settings/change", "secret_retarget", 204, "", "", ""},
 		"the admin socket's peer":                        {"socket", "/api/settings/change", "secret_retarget", 204, "", "", ""},
 		"a stepped-up session, Raw row":                  {"fresh session", "/api/archive/export", "accounts_archive", 200, "", "", ""},
-		"an action the row lacks":                        {"fresh session", "/api/settings/change", "admin_account", 500, "internal_error", "", "does not list in PersonActions"},
+		"an action the row lacks":                        {"fresh session", "/api/settings/change", "admin_account", 500, "internal_error", "", "httpwire.person.action_undeclared"},
 		"PersonOnly row, recent":                         {"fresh session", "/api/keys/rotate", "key_rotate", 204, "", "", ""},
 		"PersonOnly row, past window":                    {"stale session", "/api/keys/rotate", "key_rotate", 403, "auth_recent_auth_required", "", ""},
 		"PersonOnly row, a key":                          {"key", "/api/keys/rotate", "key_rotate", 403, "person_required", "", ""},
-		"a guard error":                                  {"nobody", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "with no non-nil first *Error"},
-		"a guard code off the union":                     {"stray code", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "outside its row's union"},
-		"a guard code only the binder answers":           {"binder code", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "only the binder answers"},
-		"PersonOnly row, a code only the binder answers": {"binder code", "/api/keys/rotate", "key_rotate", 500, "internal_not_run", "", "only the binder answers"},
+		"a guard error":                                  {"nobody", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "httpwire.person.error_unmatched"},
+		"a guard code off the union":                     {"stray code", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "httpwire.person.code_undeclared"},
+		"a guard code only the binder answers":           {"binder code", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "httpwire.person.code_reserved"},
+		"PersonOnly row, a code only the binder answers": {"binder code", "/api/keys/rotate", "key_rotate", 500, "internal_not_run", "", "httpwire.person.code_reserved"},
 		// Before the handler, a Person answer the binder cannot write as
 		// given says nothing ran only for a NoEffect code.
-		"PersonOnly row, an effectful code off the union": {"stray code", "/api/keys/rotate", "key_rotate", 500, "internal_error", "", "outside its row's union"},
-		"PersonOnly row, a NoEffect code off the union":   {"stray quiet code", "/api/keys/rotate", "key_rotate", 500, "internal_not_run", "", "outside its row's union"},
-		"PersonOnly row, an effectful code not PreLookup": {"unplaced code", "/api/keys/rotate", "key_rotate", 500, "internal_error", "", "does not flag PreLookup"},
-		"PersonOnly row, a NoEffect code not PreLookup":   {"unplaced quiet code", "/api/keys/rotate", "key_rotate", 500, "internal_not_run", "", "does not flag PreLookup"},
+		"PersonOnly row, an effectful code off the union": {"stray code", "/api/keys/rotate", "key_rotate", 500, "internal_error", "", "httpwire.person.code_undeclared"},
+		"PersonOnly row, a NoEffect code off the union":   {"stray quiet code", "/api/keys/rotate", "key_rotate", 500, "internal_not_run", "", "httpwire.person.code_undeclared"},
+		"PersonOnly row, an effectful code not PreLookup": {"unplaced code", "/api/keys/rotate", "key_rotate", 500, "internal_error", "", "httpwire.refusal.code_unflagged"},
+		"PersonOnly row, a NoEffect code not PreLookup":   {"unplaced quiet code", "/api/keys/rotate", "key_rotate", 500, "internal_not_run", "", "httpwire.refusal.code_unflagged"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sink := &logSink{}
@@ -450,11 +450,11 @@ func TestEveryRefusalARequestIssuedAnswersAsIssued(t *testing.T) {
 // issued it, as its refusals do.
 func TestRequirePersonsInternalErrorAnswersAsIssued(t *testing.T) {
 	for name, tc := range map[string]struct{ principal, action, log string }{
-		"an action the row lacks":              {"fresh session", "admin_account", "does not list in PersonActions"},
-		"a guard error":                        {"nobody", "secret_retarget", "with no non-nil first *Error"},
-		"a guard error with a typed nil first": {"typed nil", "secret_retarget", "with no non-nil first *Error"},
-		"a guard code off the union":           {"stray code", "secret_retarget", "outside its row's union"},
-		"a guard code only the binder answers": {"binder code", "secret_retarget", "only the binder answers"},
+		"an action the row lacks":              {"fresh session", "admin_account", "httpwire.person.action_undeclared"},
+		"a guard error":                        {"nobody", "secret_retarget", "httpwire.person.error_unmatched"},
+		"a guard error with a typed nil first": {"typed nil", "secret_retarget", "httpwire.person.error_unmatched"},
+		"a guard code off the union":           {"stray code", "secret_retarget", "httpwire.person.code_undeclared"},
+		"a guard code only the binder answers": {"binder code", "secret_retarget", "httpwire.person.code_reserved"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sink := &logSink{}
@@ -492,7 +492,7 @@ func TestAPersonAnswerThatMayHaveActedNeverSaysNothingRan(t *testing.T) {
 	if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" || pc.entries != 0 {
 		t.Errorf("answered %d %s after %d runs, want internal_error and no run", rec.Code, rec.Body, pc.entries)
 	}
-	wantLogged(t, sink, "only the binder answers")
+	wantLogged(t, sink, "httpwire.person.code_reserved")
 }
 
 // A guard's own internal_error is answered in httpwire's words, so what the
@@ -606,7 +606,7 @@ func TestAnOwnersAnswerOfAnIssuedRefusalIsJudgedAsIssued(t *testing.T) {
 			if env := envelopeOf(t, rec); rec.Code != tc.status || env.Code != tc.code || tc.message != "" && env.Message != tc.message {
 				t.Errorf("answered %d %s, want %d %s %q", rec.Code, rec.Body, tc.status, tc.code, tc.message)
 			}
-			if logged := log.has("ERROR", "returned another code", "person_required"); logged != tc.log {
+			if logged := log.has("ERROR", "httpwire.owner.code_changed", "person_required"); logged != tc.log {
 				t.Errorf("logged the other code %v, want %v: %q", logged, tc.log, log.all())
 			}
 		})
@@ -659,7 +659,7 @@ func TestRequirePersonOutsideARequestIsInternalError(t *testing.T) {
 	if e, ok := errors.AsType[*httpwire.Error](err); !ok || e.Code != "internal_error" {
 		t.Errorf("RequirePerson = %v, want internal_error", err)
 	}
-	if !sink.has("ERROR", "RequirePerson called with a context that holds no row's scope") {
+	if !sink.has("ERROR", "httpwire.person.scope_missing") {
 		t.Errorf("no missing-scope ERROR line: %q", sink.all())
 	}
 }
@@ -752,7 +752,7 @@ func TestANestedAPILogsToItsOwnLogger(t *testing.T) {
 				return nil
 			}
 			answer(outer.api, request(http.MethodPost, "/api/settings/change", "", "Principal", "fresh session"))
-			line := "RequirePerson called with a context that holds no row's scope"
+			line := "httpwire.person.scope_missing"
 			for sink, holds := range map[*logSink]bool{outerSink: false, innerSink: withLogger, defaultSink: !withLogger} {
 				if sink.has("ERROR", line) != holds {
 					t.Errorf("outer %q, inner %q, default %q: want the inner Admit's missing-scope line only in the inner API's logger, slog.Default() without one", outerSink.all(), innerSink.all(), defaultSink.all())

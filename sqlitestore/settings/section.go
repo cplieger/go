@@ -39,7 +39,8 @@ type Section[T any] struct {
 	// stand in [Stored.Offered] until a person has decided.
 	Local bool
 
-	seal *sealed.Sealer
+	seal   *sealed.Sealer
+	bounds Bounds
 }
 
 // Findings takes what a [Section.Check] has against a value.
@@ -97,12 +98,14 @@ type Stored[T any] struct {
 	// somebody can have changed that since: the app saves nothing now.
 	Repeated bool
 	// Invalid is what this version no longer takes of the stored value. Value has
-	// it all the same, but for a field that has another type now, which has its
-	// default.
+	// it all the same, but for what is in Unread.
 	Invalid errcode.FieldErrors
+	// Unread are the paths of what nobody can read any more, such as a field that has
+	// another type now: Value has its default there. "body" is all of the section.
+	Unread []string
 
-	lost  []string // the fields of another type
 	isNew bool
+	whole bool // nobody can read any of it
 }
 
 // FieldOpenSecret says that a key of a map is named like a secret, "Authorization" among
@@ -152,8 +155,48 @@ func (s *Section[T]) stored(ctx context.Context, q sqlitestore.Queryer) (row, er
 	return r, err
 }
 
-// Get reads the section.
-func (s *Section[T]) Get(ctx context.Context, q sqlitestore.Queryer) (Stored[T], error) {
+// ErrInvalid says that this version does not take what is stored, as [Section.Get] has it.
+var ErrInvalid = errors.New("settings: a stored value is not valid")
+
+// InvalidError is [ErrInvalid] with the fields.
+type InvalidError struct {
+	Section string
+	Fields  errcode.FieldErrors
+}
+
+func (e *InvalidError) Error() string {
+	return fmt.Sprintf("%v: section %q: %s", ErrInvalid, e.Section, paths(e.Fields))
+}
+
+// Is reports [ErrInvalid].
+func (*InvalidError) Is(target error) bool { return target == ErrInvalid }
+
+// Get returns the values for whoever acts by them, and [ErrInvalid] in place of a value that
+// nobody has chosen: one that this version does not take, or the default of one that it
+// cannot read. restsOn are the fields that the caller acts by, in the form of
+// [Section.Check]. Without one, all have to be valid. A page takes [Section.Stored].
+func (s *Section[T]) Get(ctx context.Context, q sqlitestore.Queryer, restsOn ...string) (T, error) {
+	for _, on := range restsOn {
+		if !has(reflect.TypeFor[T](), on) {
+			return *new(T), fmt.Errorf("%w: section %q has nothing at %q", ErrConfig, s.Name, on)
+		}
+	}
+	st, err := s.Stored(ctx, q)
+	if err != nil {
+		return *new(T), err
+	}
+	bad := slices.DeleteFunc(st.Invalid, func(f errcode.Field) bool {
+		return len(restsOn) > 0 && !st.whole && !slices.ContainsFunc(restsOn, func(on string) bool { return touches(f.Path, on) })
+	})
+	if len(bad) > 0 {
+		return *new(T), &InvalidError{Section: s.Name, Fields: bad}
+	}
+	return st.Value, nil
+}
+
+// Stored reads the section as it is stored, for a page: also what is not valid, so that a
+// person can repair it.
+func (s *Section[T]) Stored(ctx context.Context, q sqlitestore.Queryer) (Stored[T], error) {
 	r, err := s.stored(ctx, q)
 	if err != nil {
 		return Stored[T]{}, err
@@ -166,8 +209,9 @@ func (s *Section[T]) read(ctx context.Context, q sqlitestore.Queryer, r row) (st
 		return st, err
 	}
 	for _, f := range st.Invalid {
-		st.lost = append(st.lost, f.Path)
+		st.Unread = append(st.Unread, f.Path)
 	}
+	st.whole = s.broken(r.body, st.Invalid)
 	if st.Secrets, err = s.states(ctx, q); err != nil {
 		return st, err
 	}
@@ -228,11 +272,20 @@ func (s *Section[T]) offer(ctx context.Context, tx *sqlitestore.Tx, today row, b
 }
 
 func (s *Section[T]) invalid(ctx context.Context, q sqlitestore.Queryer) (errcode.FieldErrors, error) {
-	st, err := s.Get(ctx, q)
+	st, err := s.Stored(ctx, q)
 	return st.Invalid, err
 }
 
 func (s *Section[T]) check(v T) (all findings) {
+	if s.bounds != nil {
+		bad, err := s.bounds(v)
+		if err != nil {
+			all.Refuse(wholeBody, errcode.FieldMalformed)
+		}
+		for _, f := range bad {
+			all = append(all, finding{f, []string{f.Path}}) // an update can have moved the limit
+		}
+	}
 	if s.Check != nil {
 		s.Check(&all, v)
 	}
@@ -276,7 +329,7 @@ func (s *Section[T]) Set(ctx context.Context, tx *sqlitestore.Tx, who string, in
 	if err != nil {
 		return old, err
 	}
-	if bad = append(s.refused(in.Value, old, append(slices.Clone(diff), old.lost...)), bad...); len(bad) > 0 {
+	if bad = append(s.refused(in.Value, old, append(slices.Clone(diff), old.Unread...)), bad...); len(bad) > 0 {
 		return old, bad
 	}
 	next := row{tag: newTag(), was: r.tag, mark: in.Mark, who: who, at: now()}
@@ -295,7 +348,8 @@ func (s *Section[T]) Set(ctx context.Context, tx *sqlitestore.Tx, who string, in
 // changes nothing, the tag stays. What this version cannot read stays as it is stored, and
 // in [Stored.Invalid], unless do has changed it or it lies in seen: the paths that a
 // person has had on the page, such as "[a]" for one machine of a map. There the value that
-// was shown counts from now on, also when it is the default.
+// was shown counts from now on, also when it is the default. A section that nobody can read
+// any of is [ErrInvalid]: only a Set of all of it repairs that.
 func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who string, do func(*T) error, seen ...string) (Stored[T], error) {
 	r, err := s.stored(ctx, tx)
 	if err != nil {
@@ -304,6 +358,9 @@ func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who string,
 	old, err := s.read(ctx, tx, r)
 	if err != nil {
 		return old, err
+	}
+	if old.whole { // a switch would save the defaults of all other fields unseen
+		return old, &InvalidError{Section: s.Name, Fields: old.Invalid}
 	}
 	next, _, err := s.decode(r.body) // of its own, so that old stays what it was
 	if err != nil {
@@ -316,7 +373,7 @@ func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who string,
 	if err != nil {
 		return old, err
 	}
-	for _, at := range old.lost {
+	for _, at := range old.Unread {
 		if slices.ContainsFunc(seen, func(p string) bool { return touches(p, at) }) {
 			diff = append(diff, at)
 		}
@@ -328,7 +385,7 @@ func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who string,
 	if err != nil {
 		return old, err
 	}
-	body = asStored(reflect.TypeFor[T](), body, []byte(r.body), "", old.lost, diff)
+	body = asStored(reflect.TypeFor[T](), body, []byte(r.body), "", old.Unread, diff)
 	return s.replace(ctx, tx, who, r, old, next, body, diff, nil)
 }
 
@@ -363,7 +420,7 @@ func (s *Section[T]) write(ctx context.Context, tx *sqlitestore.Tx, who string, 
 	if err != nil {
 		return old, err
 	}
-	for _, at := range old.lost {
+	for _, at := range old.Unread {
 		// From here on it has its default, and nothing else says so.
 		if !slices.ContainsFunc(still, func(f errcode.Field) bool { return f.Path == at }) && !slices.ContainsFunc(diff, func(d string) bool { return touches(d, at) }) {
 			diff = append(diff, at)
@@ -424,14 +481,14 @@ func (s *Section[T]) kept(before, after string, have map[string]SecretState, tod
 }
 
 // bind looks at the section when the app starts.
-func (s *Section[T]) bind(seal *sealed.Sealer) error {
+func (s *Section[T]) bind(seal *sealed.Sealer, bounds Bounds) error {
 	if !goodName(s.Name) {
 		return fmt.Errorf("%q is no name for a section: lower case letters, digits and _", s.Name)
 	}
 	if len(s.Secrets) > 0 && seal == nil {
 		return fmt.Errorf("the section %q has secrets and there is no sealer", s.Name)
 	}
-	s.seal = seal
+	s.seal, s.bounds = seal, bounds
 	v := s.fresh()
 	fields, err := fieldsOf(v)
 	if err != nil {
@@ -479,12 +536,22 @@ func (s *Section[T]) give(ctx context.Context, q sqlitestore.Queryer) (body []by
 	if r.isNew {
 		return nil, had, nil
 	}
-	v, _, err := s.decode(r.body)
+	v, bad, err := s.decode(r.body)
 	if err != nil {
 		return nil, nil, err
 	}
-	body, err = json.Marshal(v)
-	return body, had, err
+	// The default of what nobody can read would go out as if somebody had chosen it.
+	if s.broken(r.body, bad) {
+		return nil, had, nil
+	}
+	if body, err = json.Marshal(v); err != nil {
+		return nil, nil, err
+	}
+	var unread []string
+	for _, f := range bad {
+		unread = append(unread, f.Path)
+	}
+	return without(reflect.TypeFor[T](), body, unread, ""), had, nil
 }
 
 // taken is what an import did with a section.
@@ -497,10 +564,6 @@ type taken struct {
 // secret that was given for something else has to be given again, and so has one that
 // only the other side had.
 func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who string, body []byte, had []string) (t taken, err error) {
-	v, bad, err := s.decode(string(body))
-	if err != nil {
-		return t, err
-	}
 	r, err := s.stored(ctx, tx)
 	if err != nil {
 		return t, err
@@ -509,13 +572,22 @@ func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who string, b
 	if err != nil {
 		return t, err
 	}
+	// A file of the same steps leaves out only what nobody could read there: that stays here.
+	today, _, err := s.decode(r.body) // of its own, so that old stays what it was
+	if err != nil {
+		return t, err
+	}
+	v, bad, err := s.decodeOver(today, string(body))
+	if err != nil {
+		return t, err
+	}
 	diff, err := s.differences(old.Value, v)
 	if err != nil {
 		return t, err
 	}
 	// As with a Set, what was wrong before and is not touched keeps nobody.
-	bad = slices.DeleteFunc(bad, func(f errcode.Field) bool { return slices.Contains(old.lost, f.Path) })
-	if bad = append(bad, s.refused(v, old, append(slices.Clone(diff), old.lost...))...); len(bad) > 0 {
+	bad = slices.DeleteFunc(bad, func(f errcode.Field) bool { return slices.Contains(old.Unread, f.Path) })
+	if bad = append(bad, s.refused(v, old, append(slices.Clone(diff), old.Unread...))...); len(bad) > 0 {
 		for i := range bad {
 			bad[i].Path = Join(s.Name, bad[i].Path)
 		}

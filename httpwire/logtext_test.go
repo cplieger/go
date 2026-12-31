@@ -52,7 +52,7 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			api, sink := errorAPI(t, &httpwire.Error{Code: errcode.Code(secretText)})
 			rec := serve(api, http.MethodGet, "/api/jobs/abc", "")
 			return append(sink.all(), "response "+rec.Body.String())
-		}, []string{"ERROR", "row=job.get", "outside its row's union", "code_bytes=34"}},
+		}, []string{"ERROR", "row=job.get", "httpwire.handler.code_undeclared", "code_bytes=34"}},
 		"a JSON handler's panic with an error": {func(t *testing.T) []string {
 			return panicLines(t, "job.get", http.MethodGet, "/api/jobs/abc", fmt.Errorf("query: %w", secret))
 		}, []string{"ERROR", "row=job.get", "code=internal_error", "panic_type=*fmt.wrapError"}},
@@ -71,13 +71,13 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
 			rec := kf.quickJob(testKey("s"))
 			return append(kf.log.all(), "response "+rec.Body.String())
-		}, []string{"ERROR", "row=jobs.quick", "during a lookup", "panic_type=*errors.errorString"}},
+		}, []string{"ERROR", "row=jobs.quick", "httpwire.idempotency.load_panicked", "panic_type=*errors.errorString"}},
 		"detail names that collide once cleaned": {func(t *testing.T) []string {
 			return catalogLines(t, detailCatalog(t), &httpwire.Error{Code: "arr_raw", Message: "x", Detail: rawDetail{raw: `{"hunter2\n":1,"hunter2\r":2}`}})
 		}, []string{"ERROR", "code=arr_raw", "problem="}},
 		"a code with no catalog row": {func(t *testing.T) []string {
 			return catalogLines(t, newCatalog(t), &httpwire.Error{Code: errcode.Code(secretText)})
-		}, []string{"ERROR", "no catalog row", "code_bytes=34"}},
+		}, []string{"ERROR", "httpwire.refusal.code_unknown", "code_bytes=34"}},
 		"a reason outside the code grammar": {func(t *testing.T) []string {
 			return catalogLines(t, newCatalog(t), &httpwire.Error{Code: "bad_query", Reason: secretText})
 		}, []string{"ERROR", "code=bad_query", "reason_bytes=34"}},

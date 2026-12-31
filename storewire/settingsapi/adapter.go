@@ -130,6 +130,9 @@ func (s *Set) add(a *httpwire.Adapter) error {
 	if s.Settings == nil || s.File == nil || s.Who == nil {
 		return errors.New("it needs Settings, File and Who")
 	}
+	if !s.Settings.Bounded() {
+		return errors.New("its Settings do not know what the types say: give httpwire.FieldsRefused to settings.New")
+	}
 	s.landing = new(sync.Mutex)
 	var errs []error
 	var parts []part

@@ -704,6 +704,7 @@ func (s *Set) bringOne(ctx context.Context, f File, today string, updated, agree
 			func() error { return raise(ctx, c, before) }, // a step can add rows
 			func() error { return s.run(ctx, c, f, h, false) },
 			func() error { return raise(ctx, c, before) }, // and tables
+			func() error { return carryKeys(ctx, c, today) },
 			func() error {
 				err := s.hooks(ctx, c, f, today, of, !agreed)
 				if agreed && errors.Is(err, ErrToday) { // damaged further in
