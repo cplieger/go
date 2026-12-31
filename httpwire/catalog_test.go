@@ -740,6 +740,43 @@ func TestWriteErrorSendsEachFieldOnce(t *testing.T) {
 	}
 }
 
+// A handler that writes its refusal through another API's catalog gets the
+// judgement and the words of the API that serves the call: that catalog's
+// flags, status and remediation count for nothing.
+func TestTheServingAPIsCatalogJudgesARefusal(t *testing.T) {
+	theirs := newCatalog(t, map[errcode.Code]httpwire.Spec{
+		"shared_after":  {Status: http.StatusGone, Remediation: "Theirs.", PreLookup: true, NoEffect: true},
+		"shared_before": {Status: http.StatusConflict, Remediation: "Theirs."},
+		"only_theirs":   {Status: http.StatusConflict, Remediation: "Theirs."},
+	})
+	for name, tc := range map[string]struct {
+		code, want  errcode.Code
+		status      int
+		remediation string
+	}{
+		"a code the row may answer":                  {"shared_after", "shared_after", http.StatusConflict, "Ours."},
+		"a code only the guard answers here":         {"shared_before", "internal_error", http.StatusInternalServerError, ""},
+		"a code this API's catalog does not hold":    {"only_theirs", "internal_error", http.StatusInternalServerError, ""},
+		"a code of httpwire's, the same in each one": {"not_found", "not_found", http.StatusNotFound, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api, _ := producerAPI(t, func(tb *httpwire.Table) {
+				tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{
+					"shared_after":  {Status: http.StatusConflict, Remediation: "Ours."},
+					"shared_before": {Status: http.StatusConflict, Remediation: "Ours.", PreLookup: true, NoEffect: true},
+				})
+			}, func(w http.ResponseWriter, r *http.Request) {
+				theirs.WriteError(w, r, &httpwire.Error{Code: tc.code, Message: "refused"})
+			})
+			rec := answer(api, request(http.MethodPost, "/api/archive/export", ""))
+			env := envelopeOf(t, rec)
+			if rec.Code != tc.status || env.Code != tc.want || tc.remediation != "" && env.Remediation != tc.remediation {
+				t.Errorf("answered %d %s, want %d %s with the remediation %q", rec.Code, rec.Body, tc.status, tc.want, tc.remediation)
+			}
+		})
+	}
+}
+
 // A delay of WriteError's own replaces every key naming Retry-After, and
 // no trailer carries one.
 func TestWriteErrorOwnsRetryAfterWithADelay(t *testing.T) {

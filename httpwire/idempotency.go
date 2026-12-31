@@ -18,16 +18,20 @@ import (
 type IdempotencyKey struct {
 	Row string
 	Key string
+	// revision is one of the former revisions, or empty for the one of now.
+	revision string
 }
 
-// replayRevision leads every replay hash, so records of another revision
-// are never found. Each hash takes a distinct count of parts, which
-// lengthPrefixed keeps apart.
-const replayRevision = "httpwire-replay-2"
+// revisions lead every replay hash, the first one all that are made now. What a
+// hash covers changes with a new first one. The one before stays behind it
+// until every app has had the update for 7 days, the longest window: a record
+// under it says that the key was used before the update, and nothing more. Each
+// hash takes a distinct count of parts, which lengthPrefixed keeps apart.
+var revisions = []string{"httpwire-replay-2"}
 
 // Sum is the (row, key) digest a store keys the record by.
 func (k IdempotencyKey) Sum() [32]byte {
-	return replayHash(k.Row, k.Key)
+	return revisionHash(cmp.Or(k.revision, revisions[0]), k.Row, k.Key)
 }
 
 // credentialSum is the digest a record and the binder's count carry for
@@ -41,8 +45,10 @@ func credentialSum(p Principal, scheme string) [32]byte {
 // kindWords names each principal kind in a credential digest.
 var kindWords = map[ShapeKind]string{ShapeSession: "session", ShapeKey: "key"}
 
-func replayHash(parts ...string) [32]byte {
-	return sha256.Sum256([]byte(lengthPrefixed(append([]string{replayRevision}, parts...)...)))
+func replayHash(parts ...string) [32]byte { return revisionHash(revisions[0], parts...) }
+
+func revisionHash(revision string, parts ...string) [32]byte {
+	return sha256.Sum256([]byte(lengthPrefixed(append([]string{revision}, parts...)...)))
 }
 
 // KeptAnswer is a Keyed row's settled answer, frozen once, which a resend

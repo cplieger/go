@@ -2,6 +2,19 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A key outlives an update that changes how it is kept
+
+Nothing to do. When a later version keeps the answers of `Keyed` rows in another form, a resend of a write from before that update answers `outcome_unknown` and runs nothing a second time. An `IdempotencyStore` of your own finds each record by `IdempotencyKey.Sum`, as before.
+
+## A refusal is held to the rules of the API that sends it
+
+1. A handler that writes a refusal through a catalog other than its own API's gets the status, the remediation and the rules of its own API's catalog. A code that only the other catalog holds answers `internal_error`, logged. Give `NewCatalog` each code your handlers write.
+2. A `Raw`, `Stream` or `Redirect` handler that writes the status 401 itself, such as for a wrong password, now answers `internal_error`, logged. Answer a 403 code of your own through `Catalog.WriteError`. The rows of an adapter that admits its callers itself keep their 401. The same holds for a 401 that `ListenerResponder` wrote to a writer of its own and that the handler then forwards.
+3. A `RefusalAuditor` also gets each 403 that such a handler writes as a bare status, or forwards from a writer of its own that `ListenerResponder` wrote to. Its `Error` has no code, so record the row and the principal.
+4. A 429 that such a handler writes with no `Retry-After` goes out as before, and is logged at ERROR. Set the header, or answer through the catalog, which always says a wait.
+5. A `WithHold` that refuses with a code the row may not answer from it answers `internal_error` unless the catalog holds that code with `NoEffect`. Until now it answered `internal_not_run`, which says that nothing ran. The line in the log no longer names the answer. A guard's `Admit` or `Person` that refuses with a code the catalog does not hold answers `internal_error` too.
+6. `New` asks a guard's `Codes` once for each `Access`. A guard whose list can change is held to the list it gave then.
+
 ## A whole number needs no Range of its own
 
 You have to do nothing, unless a type of yours carries larger numbers. A generated client could send those only inside a case of a union whose member is raw JSON. An `int`, `int64`, `uint`, `uint64` or `uintptr` with no `Range` now has the limits of a JavaScript number: -(2^53 - 1) to 2^53 - 1, or 0 to 2^53 - 1 for an unsigned one.
