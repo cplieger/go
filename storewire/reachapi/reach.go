@@ -96,8 +96,17 @@ type Section struct {
 }
 
 // ErrNotInForce is a change by [Section.AddProxy] or [Section.Reset] that is saved, and that
-// the ports could not take over. They take it at the next start.
-var ErrNotInForce = errors.New("reachapi: it is saved, but the ports go on with what was before")
+// the ports could not take over. They take it at the next start. Its method Saved() bool says
+// true, for a command that does not import this package.
+var ErrNotInForce error = notInForceError{}
+
+type notInForceError struct{}
+
+func (notInForceError) Error() string {
+	return "reachapi: it is saved, but the ports go on with what was before"
+}
+
+func (notInForceError) Saved() bool { return true }
 
 var errNotOpen = errors.New("reachapi: the ports are not open")
 
@@ -169,7 +178,8 @@ func (s *Section) Apply(ctx context.Context) error {
 // AddProxy trusts one more address or network, for a command on the server before anybody
 // can open the app through its proxy. It refuses what the page refuses, as an
 // errcode.FieldErrors, and answers what the page would warn of, [CodeGateway] or
-// [CodeNetwork], so that the command can say it. One that is there already changes nothing.
+// [CodeNetwork], so that the command can say it. One that is there already changes nothing. Where
+// nobody can read what is stored, it begins with an empty section: the new proxy is all it has.
 func (s *Section) AddProxy(ctx context.Context, proxy string) (warns []errcode.Code, err error) {
 	return s.change(ctx, func(v *Reach) {
 		if !slices.Contains(v.TrustedProxies, Proxy(proxy)) {
@@ -200,7 +210,11 @@ func (s *Section) change(ctx context.Context, do func(*Reach), seen ...string) (
 		if bad != nil {
 			return bad
 		}
-		st, bad := s.stored.Change(ctx, tx, "server", func(v *Reach) error { do(v); return nil }, seen...)
+		to := func(v *Reach) error { do(v); return nil }
+		st, bad := s.stored.Change(ctx, tx, "server", to, seen...)
+		if errors.Is(bad, settings.ErrInvalid) { // nobody can read any of it
+			st, bad = s.stored.Repair(ctx, tx, "server", to)
+		}
 		if bad != nil {
 			return bad
 		}
