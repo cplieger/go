@@ -25,6 +25,7 @@ An option that adds an attribute or a hook changes nothing until you pass it.
 | `WithSkipUpgrades(true)` | Write no record for a request that switched protocols |
 | `WithClientIP(trusted...)` | Add a `client_ip` attribute resolved by `ClientIP` |
 | `WithClientIPFunc(fn)` | Add a `client_ip` attribute resolved by your own function |
+| `WithPathValue(name, known)` | Let the value of the part `{name}` of a route stand in the path where `known` says yes |
 | `WithTemplatePathsUnder(prefixes...)` | Record the route template instead of the path under these prefixes |
 | `WithPathFunc(fn)` | Record your own value in place of the path |
 | `WithMaxLoggedPath(n)` | Cap the recorded path at `n` bytes instead of 512 |
@@ -71,13 +72,32 @@ The method is capped at 24 bytes, with no option. The longest method in IANA's r
 
 Both caps bound the log only. Request size stays the job of the server's `MaxHeaderBytes` field, and neither cap touches routing, the status or the `Allow` header.
 
+### The route in the path
+
+Where a route answers a request, `path` is that route with its values. A value in an address can be a key, for example the one of a webhook, so a part of the route stands as it is written there:
+
+| Route | Sent | `path` |
+| --- | --- | --- |
+| `/api/items/{id}` | `/api/items/77` | `/api/items/77` |
+| `/hooks/{key}` | `/hooks/3f9ab2` | `/hooks/{key}` |
+| `/api/beats/{beat}/ping`, with `WithPathValue("beat", beats.Known)` | `/api/beats/backup/ping` | `/api/beats/backup/ping` |
+| `/assets/` | `/assets/app.js` | `/assets/app.js` |
+| none | `/wp-login.php` | `/wp-login.php` |
+
+- A number of up to 19 digits stands in the path by itself.
+- For any other value, `WithPathValue(name, known)` asks your app: `known` gets the decoded value of the part `{name}`, one of at most 128 bytes, while the line is written. So it asks memory and no disk. Name every part that somebody looks for in the log.
+- A route that ends in a slash or in `{name...}` does not say what comes there. That part is recorded as it was sent.
+- An address that no route answers is recorded as it was sent, and so is one that fits a route with another method. A key in a misspelt address stands in the log. Where that must not be, declare the prefix, as the next section describes.
+
+A `known` that panics costs the path of that line, which reads `(path-redaction-failed)`.
+
 ### Route templates for paths that carry a credential
 
-`WithTemplatePathsUnder(prefixes...)` declares URL prefixes whose concrete paths carry a credential, such as a session token. Under those prefixes the access line records the matched route template, `/api/sessions/{id}`, instead of the path.
+`WithTemplatePathsUnder(prefixes...)` declares URL prefixes whose concrete paths carry a credential, such as a session token. Under those prefixes the access line records the matched route template, `/api/sessions/{id}`, whatever the value is and whatever `WithPathValue` says.
 
 The template comes from `r.Pattern`, which `http.ServeMux` sets, with the method prefix removed. The router stays the source of truth, so a new subroute logs correctly with no change in your code.
 
-A path under a declared prefix that matched no route records the prefix plus `(unmatched)`. It never records the raw path, because an unrouted request under that prefix still contains the credential. Paths outside every prefix are recorded unchanged. A static mount's pattern is `/`, so templating every path would collapse all assets onto one line.
+A path under a declared prefix that matched no route records the prefix plus `(unmatched)`. It never records the raw path, because an unrouted request under that prefix still contains the credential. Paths outside every prefix are recorded as without this option.
 
 Pass the prefix the package that owns the routes exports, not a literal you copy.
 

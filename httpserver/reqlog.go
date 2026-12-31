@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -78,6 +79,8 @@ type logConfig struct {
 	skipPaths       map[string]struct{}
 	skipFunc        func(*http.Request) bool
 	pathFunc        func(*http.Request) string
+	pathValues      map[string]func(value string) bool
+	hiddenUnder     []string
 	recordRoute     func(RequestMetric)
 	logLevel        func(r *http.Request, status int) slog.Level
 	clientIPFunc    func(*http.Request) string
@@ -150,7 +153,7 @@ const redactedPathFallback = "(path-redaction-failed)"
 func WithPathFunc(fn func(*http.Request) string) LogOption {
 	return func(c *logConfig) {
 		if fn != nil {
-			c.pathFunc = fn
+			c.pathFunc, c.hiddenUnder = fn, nil
 		}
 	}
 }
@@ -159,7 +162,8 @@ func WithPathFunc(fn func(*http.Request) string) LogOption {
 // CREDENTIAL, so the access log records the route template from r.Pattern
 // instead ("/api/sessions/{id}", ServeMux's method prefix stripped). A path under
 // a declared prefix that matched no route logs as the prefix plus "(unmatched)",
-// never the raw path; a path outside every prefix logs unchanged. Pass the prefix
+// never the raw path; a path outside every prefix logs as without this option.
+// WithPathValue has no say under a prefix. Pass the prefix
 // the route-owning package exports (e.g. the terminal engine's
 // SessionsSubtreePath). An empty prefix is ignored. This option and WithPathFunc
 // replace each other: there is one recorded path, so the last applied wins.
@@ -171,11 +175,8 @@ func WithTemplatePathsUnder(prefixes ...string) LogOption {
 		}
 	}
 	return func(c *logConfig) {
-		if len(kept) == 0 {
-			return
-		}
-		c.pathFunc = func(r *http.Request) string {
-			return templatePath(r, kept)
+		if len(kept) > 0 {
+			c.pathFunc, c.hiddenUnder = nil, kept
 		}
 	}
 }
@@ -187,9 +188,7 @@ func WithTemplatePathsUnder(prefixes ...string) LogOption {
 // withheld because it is under a credential-bearing prefix".
 const unmatchedTemplateMarker = "(unmatched)"
 
-// templatePath implements the WithTemplatePathsUnder policy. Split out from the
-// option so the option stays a thin binding and this stays testable as a pure
-// function of (request, prefixes).
+// templatePath is the WithTemplatePathsUnder policy, "" for a path outside every prefix.
 func templatePath(r *http.Request, prefixes []string) string {
 	p := r.URL.Path
 	under := ""
@@ -201,7 +200,7 @@ func templatePath(r *http.Request, prefixes []string) string {
 		}
 	}
 	if under == "" {
-		return p
+		return ""
 	}
 	// ServeMux's pattern is "[METHOD ][HOST]/path"; take everything from the
 	// first "/" so the recorded value is a bare path template. A pattern with no
@@ -464,9 +463,7 @@ func (c *logConfig) emitAccessLog(rec *StatusRecorder, r *http.Request, path, id
 	}
 	d := time.Since(start)
 	status := rec.Status()
-	if c.pathFunc != nil {
-		path = c.safeLoggedPath(r, id)
-	}
+	path = c.safeLoggedPath(r, path, id)
 	// Bounded here rather than inside each policy, so the raw default, a
 	// template, a caller's transform, and the fail-closed placeholders all pass
 	// through the same cap — and a policy added later cannot forget it.
@@ -498,12 +495,12 @@ func (c *logConfig) emitAccessLog(rec *StatusRecorder, r *http.Request, path, id
 	}
 }
 
-// safeLoggedPath runs the WithPathFunc transform under a recover guard. A panic
+// safeLoggedPath runs the path policy under a recover guard. A panic of the app's function
 // or an empty return records redactedPathFallback, never the raw path the
 // transform exists to redact, and the panic's diagnostic carries its type, a
 // stack without argument words and the request id, never the panic value, which
 // can hold that path.
-func (c *logConfig) safeLoggedPath(r *http.Request, id string) (path string) {
+func (c *logConfig) safeLoggedPath(r *http.Request, whole, id string) (path string) {
 	defer func() {
 		if v := recover(); v != nil {
 			orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver.path_transform.panicked",
@@ -511,16 +508,16 @@ func (c *logConfig) safeLoggedPath(r *http.Request, id string) (path string) {
 			path = redactedPathFallback
 		}
 	}()
-	return c.resolvePathValue(r)
+	return c.resolvePathValue(r, whole)
 }
 
-// resolvePathValue runs the transform and coerces an empty return to the
-// fail-closed placeholder.
-func (c *logConfig) resolvePathValue(r *http.Request) string {
-	if p := c.pathFunc(r); p != "" {
-		return p
+// resolvePathValue runs the app's transform, whose empty return is the fail-closed
+// placeholder, or else the policy of this package. whole is the path as it came.
+func (c *logConfig) resolvePathValue(r *http.Request, whole string) string {
+	if c.pathFunc != nil {
+		return cmp.Or(c.pathFunc(r), redactedPathFallback)
 	}
-	return redactedPathFallback
+	return cmp.Or(templatePath(r, c.hiddenUnder), c.routePath(r, whole))
 }
 
 // safeClientIP resolves the "client_ip" value in isolation. A panic in the
