@@ -70,11 +70,21 @@ func (c *Calls) compare(p *part, ours map[string]string) {
 	}
 }
 
+// unreadable are the errors after which a restore asks before it takes the place of a file. A
+// file that lacks rights is whole, and no yes helps there.
+var unreadable = []error{
+	sqlitestore.ErrDamaged, sqlitestore.ErrNewer, sqlitestore.ErrEdited, sqlitestore.ErrCopied, sqlitestore.ErrLogMissing, sqlitestore.ErrLogAlone,
+}
+
+func isUnreadable(err error) bool {
+	return slices.ContainsFunc(unreadable, func(e error) bool { return errors.Is(err, e) })
+}
+
 func named(b backup.Backup) bool { return b.File != "" }
 
 // identities are the names of the files that are open now, by which their backups
-// are told from those of another store. closed are those that are there and do not open, such
-// as a damaged one: what only they have is lost when a backup takes their place.
+// are told from those of another store. closed are those that are there and unreadable: what
+// only they have is lost when a backup takes their place.
 func (c *Calls) identities() (open map[string]string, closed []string) {
 	open = map[string]string{}
 	set := c.c.Open()
@@ -85,8 +95,7 @@ func (c *Calls) identities() (open map[string]string, closed []string) {
 		switch db, err := set.DB(f.Name); {
 		case err == nil:
 			open[f.Name] = db.Identity()
-		case errors.Is(err, sqlitestore.ErrClosed), errors.Is(err, sqlitestore.ErrMissing) && !errors.Is(err, sqlitestore.ErrLogAlone):
-		default:
+		case isUnreadable(err):
 			closed = append(closed, f.Name)
 		}
 	}

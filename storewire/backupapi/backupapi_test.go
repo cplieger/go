@@ -1160,10 +1160,14 @@ func TestADamagedFileKeepsItsBackups(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.set = nil
-	a.start(t, sqlitestore.Open)
+	// The app counts its jobs in the file that is damaged.
+	a.start(t, sqlitestore.Open, func(c *backupapi.Config) {
+		c.RestartNote = func(context.Context) (string, error) { _, err := a.set.DB("people"); return "", err }
+	})
 	if _, err := a.set.DB("people"); !errors.Is(err, sqlitestore.ErrDamaged) {
 		t.Fatalf("the file is %v, want it damaged", err)
 	}
+	a.state(t)
 	if r := a.runs(t); len(r) != 1 || !slices.Equal(r[0].Asks, []backupapi.Agreement{"today_unreadable:people"}) {
 		t.Fatalf("the backups are %+v, want one that asks about the file of today alone", r)
 	}

@@ -126,7 +126,7 @@ The hour of the nightly backup is one in your app's own time zone, which `Zone` 
 ## Bringing one back
 
 1. The page shows what will be gone, and sends `backups.restore` with the run and a `wish`, a random name of 16 to 64 characters that it makes up for this one try. It notes what `change` in the state was before.
-2. Where the list has something in `asks`, or the call answers `backup_not_agreed`, the page asks the person and sends what they agreed to in `agreed`.
+2. Where the list has something in `asks`, or the call answers `backup_not_agreed`, the page asks the person and sends what they agreed to in `agreed`. For a restore of some files it asks `today_unreadable` about those alone.
 3. The call writes the wish down, calls your `Restart` and answers 202 with the time of the wish. `Restart` begins to end the app and returns at once. An app that ends its process needs somebody to start it again, such as `restart: unless-stopped` in its compose file.
 4. At its start the app carries the wish out before it opens the store.
 5. The page asks `backups.state` until `change` has the time of step 3 and an `ended`. Without `refused` it was done. With it nothing has changed, and the word says why. A later time means that somebody else has asked for another one since.
@@ -149,7 +149,7 @@ While a backup is made or a wish waits, a second one, a backup and a deletion ar
 
 Somebody has changed many settings and wants those of last night back, but not lose what the app has collected since. Or they begin with a new server and want only the settings of the old one.
 
-1. The page sends `backups.settings` with the run, and with `agreed` where the list has something in `asks`. The call answers 202 with the name of the attempt.
+1. The page sends `backups.settings` with the run, and with `other_store` in `agreed` where the list has that in `asks`. A `today_unreadable` there is about a restore alone, since this call replaces no file. The call answers 202 with the name of the attempt.
 2. The app copies the backup to its own disk, reads the settings out of it and saves them as [a file of settings](settings.md#a-file-of-settings), all of it or nothing. The data of today stays, and nothing starts again. With some gigabytes that takes minutes.
 3. The page asks `backups.attempts.get` until it has an `ended`. This needs the right of `Make`, so give it to everybody who has that of `Restore`.
 

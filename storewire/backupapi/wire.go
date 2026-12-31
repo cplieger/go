@@ -124,7 +124,8 @@ type Run struct {
 	// Missing are files of the app that this run does not have.
 	Missing []string `json:"missing"`
 	// Asks is what a person has to agree to before it is brought back. With other_store
-	// in it, deleting it can take the backup of another server away.
+	// in it, deleting it can take the backup of another server away. A today_unreadable
+	// counts for a restore that takes its file, and for nothing else.
 	Asks []Agreement `json:"asks"`
 }
 

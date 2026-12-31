@@ -42,7 +42,8 @@ type Config struct {
 	// "restart: unless-stopped" in its compose file.
 	Restart func()
 	// RestartNote is the app's own sentence on what a restart cuts now, such as jobs
-	// that run, or empty. It is optional, and nobody asks for it during the setup.
+	// that run, or empty. It is optional, and nobody asks for it during the setup. Hand on an
+	// error of the store as it is: beside a damaged file the page then goes without the note.
 	RestartNote func(ctx context.Context) (string, error)
 	// Before runs before somebody brings a backup, its settings or an earlier state back,
 	// takes that back, deletes a backup or chooses another folder, for a line in the app's security
@@ -417,7 +418,9 @@ func (c *Calls) state(ctx context.Context, noted bool) (State, error) {
 		return out, err
 	}
 	if err = c.today(ctx, out.Counts); err == nil && noted && c.c.RestartNote != nil {
-		out.RestartNote, err = c.c.RestartNote(ctx)
+		if out.RestartNote, err = c.c.RestartNote(ctx); isUnreadable(err) {
+			err = nil // no job runs in a file that nobody can read
+		}
 	}
 	return out, err
 }
