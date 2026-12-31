@@ -352,7 +352,7 @@ func (s *Set) changedBy(ctx context.Context, tx *sqlitestore.Tx, was map[Effect]
 
 // tag is what a yes is about: all values that an effect rests on, and since when each effect
 // waits. So one from before a restore is no yes after it, also where the values are the same.
-func (s *Set) tag(ctx context.Context, q sqlitestore.Queryer, now map[Effect]*basis) (string, error) {
+func (*Set) tag(ctx context.Context, q sqlitestore.Queryer, now map[Effect]*basis) (string, error) {
 	waits, err := sqlitestore.All(ctx, q, func(r *sql.Rows) (w string, err error) {
 		err = r.Scan(&w)
 		return w, err
