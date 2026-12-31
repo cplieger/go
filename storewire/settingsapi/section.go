@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire"
@@ -62,6 +64,13 @@ type Section[T, S any] struct {
 	// RemoveByKey lets an API key with RemoveRight do it as well. A person is still asked for
 	// the RemoveAction, so a page that somebody has left open deletes nothing.
 	RemoveByKey bool
+	// Losses counts what a save deletes by a field that Removes names, so that a check says
+	// "212 runs, the oldest from 3 March" before anybody saves. It counts by the condition of
+	// the deletion itself, and where it finds none the check does not warn. A check runs while
+	// somebody types, so let it count by an index. Everybody who may read the section learns
+	// the number, whatever other right the deleted things ask for. It is optional: without it
+	// the warning has no number.
+	Losses func(ctx context.Context, q sqlitestore.Queryer, now T, field string) (Loss, error)
 	// Effects say what the app does by this section that nobody can take back, and by which
 	// fields. While nobody has confirmed the settings ([Confirmed]) it does none of that, and a
 	// page shows these fields to whoever confirms them. One with Removes has [Deletes].
@@ -79,6 +88,13 @@ type Section[T, S any] struct {
 	// saves by calls of its own, such as one machine out of a map. It still goes out
 	// and comes in with the file, under the same rights and the same Rule.
 	OwnCalls bool
+}
+
+// Loss is how many things a save deletes, and when the oldest of them began, which is zero
+// where nobody knows.
+type Loss struct {
+	OldestAt time.Time
+	Count    int
 }
 
 // Row is a [Section] or an [All].
@@ -238,10 +254,10 @@ func (s *Section[T, S]) takesPerson(save httpwire.Access) bool {
 // removing is the actions of the save's row, once what Removes asks for makes sense.
 func (s *Section[T, S]) removing(set *Set, saver httpwire.Access) ([]string, error) {
 	switch {
-	case s.Removes == nil && s.RemoveRight == "" && s.RemoveAction == "" && !s.RemoveByKey:
+	case s.Removes == nil && s.RemoveRight+s.RemoveAction == "" && !s.RemoveByKey && s.Losses == nil:
 		return nil, nil
-	case s.Removes == nil || s.RemoveRight == "" && s.RemoveAction == "":
-		return nil, errors.New("its Removes needs a RemoveRight or a RemoveAction, and these need Removes")
+	case s.Removes == nil || s.RemoveRight+s.RemoveAction == "":
+		return nil, errors.New("its Removes needs a RemoveRight or a RemoveAction, and these and its Losses need Removes")
 	case s.RemoveByKey && (s.RemoveRight == "" || s.RemoveAction == ""):
 		return nil, errors.New("its RemoveByKey is for a RemoveAction that a key with the RemoveRight need not take")
 	}
@@ -275,10 +291,21 @@ func (s *Section[T, S]) mayRemove(ctx context.Context, set *Set, now T, tag stri
 	return nil
 }
 
-// deleting are the fields by which a save deletes something, in the body of a call. One whose
-// stored value nobody can read any more is among them, since it can have been anything.
+// deleting are the fields by which a save deletes something, in the body of a call.
 func (s *Section[T, S]) deleting(was *settings.Stored[T], now T) []string {
-	fields := slices.Clone(s.Removes(was.Value, now))
+	fields, _ := s.removed(was, now)
+	for i, f := range fields {
+		fields[i] = s.told(f)
+	}
+	return both(fields) // two entries can be told at the same map
+}
+
+// removed are the fields by which a save deletes something, as Removes names them: first
+// named of its own, then those whose stored value nobody can read any more, since it can have
+// been anything.
+func (s *Section[T, S]) removed(was *settings.Stored[T], now T) (fields []string, named int) {
+	fields = both(s.Removes(was.Value, now))
+	named = len(fields)
 	for _, f := range was.Invalid {
 		at := f.Path
 		if at == "body" { // the store's word for all of it
@@ -288,10 +315,36 @@ func (s *Section[T, S]) deleting(was *settings.Stored[T], now T) []string {
 			fields = append(fields, at)
 		}
 	}
-	for i, f := range fields {
-		fields[i] = inValue(isForm(reflect.TypeFor[T]()), sayable(f))
+	return fields, named
+}
+
+// told is where a refusal and a warning have a field of Removes.
+func (*Section[T, S]) told(field string) string {
+	return inValue(isForm(reflect.TypeFor[T]()), sayable(field))
+}
+
+// losing is what a check warns of: each field by which the save deletes something.
+func (s *Section[T, S]) losing(ctx context.Context, q sqlitestore.Queryer, was *settings.Stored[T], now T) (all []httpwire.CheckedWarning, err error) {
+	fields, named := s.removed(was, now)
+	for i, field := range fields {
+		w := httpwire.CheckedWarning{Code: CodeDeletes, Field: s.told(field)}
+		if s.Losses != nil && i < named {
+			lost, err := s.Losses(ctx, q, now, field)
+			if err != nil {
+				return nil, err
+			}
+			if lost.Count <= 0 {
+				continue
+			}
+			w.Count, w.OldestAt = int32(min(lost.Count, math.MaxInt32)), lost.OldestAt //nolint:gosec // bounded
+		}
+		if at := slices.IndexFunc(all, func(o httpwire.CheckedWarning) bool { return o.Field == w.Field }); at >= 0 {
+			all[at].Count, all[at].OldestAt = 0, time.Time{} // both can mean the same things
+			continue
+		}
+		all = append(all, w)
 	}
-	return both(fields) // two entries can be told at the same map
+	return all, nil
 }
 
 // sayable is a path as a refusal can have it. An entry of a map whose key cannot stand in one,
@@ -359,7 +412,7 @@ func (s *Section[T, S]) put(ctx context.Context, tx *sqlitestore.Tx, who string,
 	if isBad {
 		return old, bad
 	}
-	if s.Saved != nil {
+	if err = s.Shorter(ctx, tx, &old, body.Value); err == nil && s.Saved != nil {
 		err = s.Saved(ctx, tx, st)
 	}
 	return st, err
@@ -390,9 +443,11 @@ func (s *Section[T, S]) check(ctx context.Context, q sqlitestore.Queryer, body S
 	out, err := f.Answer()
 	// Whoever may not read the section would learn from the warnings what is stored.
 	if err == nil && s.Removes != nil && reads && !refuses(&out) {
-		for _, at := range s.deleting(&old, body.Value) {
-			out.Warnings = append(out.Warnings, httpwire.CheckedWarning{Code: CodeDeletes, Field: at})
+		var losing []httpwire.CheckedWarning
+		if losing, err = s.losing(ctx, q, &old, body.Value); err != nil {
+			return httpwire.Checked{}, err
 		}
+		out.Warnings = append(out.Warnings, losing...)
 	}
 	return out, err
 }
@@ -445,7 +500,10 @@ func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before
 	if err != nil {
 		return inFile(s.Section.Name, err)
 	}
-	return inFile(s.Section.Name, f.Refusal())
+	if err = f.Refusal(); err == nil {
+		err = s.Shorter(ctx, tx, &old, st.Value)
+	}
+	return inFile(s.Section.Name, err)
 }
 
 // landed saves what follows from a section that an import has taken.
