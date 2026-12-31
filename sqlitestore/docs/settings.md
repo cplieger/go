@@ -18,8 +18,10 @@ mail := &settings.Section[Mail]{
     Check:   checkMail,
     Secrets: []settings.Secret{{Name: "password", For: []string{"host", "port"}}},
 }
-all, err := settings.New("notes", sealer, mail)
+all, err := settings.New("notes", sealer, httpwire.FieldsRefused, mail)
 ```
+
+`httpwire.FieldsRefused` is the check of the types that your page sends, such as a number of days with a least and a most. What is stored is held to it as well, because an update can have moved a limit. Without httpwire write `nil`.
 
 "notes" is the name of your app. An exported file has it, so no other app takes that file. Put `all.Part()` into the `Parts` of your file, before your own. The sealer comes from [`sealed`](https://pkg.go.dev/github.com/cplieger/go/core/sealed) and seals the secrets.
 
@@ -73,7 +75,18 @@ func checkMail(f settings.Findings, m Mail) {
 
 When none of these fields has changed, the finding was there before, and the save goes through. In the example, a person who enters another host is asked about `tls` again. A finding that names no field, or one that does not exist, always stands. So what you forget to name annoys somebody and lets nothing dangerous pass.
 
-Read a section with `Get` where you need it. A copy in memory can show what a save has taken back.
+Read a section with `Get` where your app acts by it, each time anew. A copy in memory can show what a save has taken back. Name the fields that this place rests on:
+
+```go
+h, err := history.Get(ctx, tx, "days")
+if errors.Is(err, settings.ErrInvalid) {
+    return nil // delete nothing until a person has saved the days again
+}
+```
+
+After an update a stored value can be one that your app no longer takes, or that it cannot read at all. `Get` gives `ErrInvalid` then, and never the default in its place, since nobody has chosen that. Stop the one thing that rests on it, and go on with everything else. Another field of the section does not matter to this call. Without a name all of them have to be valid. A section that nobody has saved is valid and has its defaults.
+
+Your page takes `Stored`. It has the values with everything that is wrong with them, so that a person can repair it.
 
 ## Secrets
 
@@ -110,8 +123,9 @@ With an error nobody knows, so make none then either. Otherwise go on without th
 
 - A new field of a struct has its default. A list or a map is taken as it was stored, so a new field in its entries is empty.
 - A field that is gone is dropped at the next save.
-- A value that `Check` no longer takes stays, and `Stored.Invalid` names it. Stop what depends on it until a person has looked. An app that deletes by such a setting would otherwise delete by a value nobody has chosen.
-- A field that has another type now has its default, and `Stored.Invalid` names it. So does an entry of a list or a map, but it is empty. The next `Set` keeps these values, since a person has seen them on the page, and `Changed` and the history name them. `Change` leaves them as they are stored, so a switch or one machine of a list never settles what belongs to another. Name the paths a person had on the page, such as `"[a]"`, and what they saw there counts from then on, also when they changed nothing.
+- A value that `Check` or its type no longer takes stays, and `Stored.Invalid` names it. `Get` gives `ErrInvalid` to whatever rests on it, until a person has looked. An app that deletes by such a setting would otherwise delete by a value nobody has chosen.
+- `Settings.Conditions` has one condition for each section with such a value, `settings_invalid`, so a person hears of it before they open the page. Put `settings.ConditionCodes()` into the list of your app, see [Conditions](conditions.md).
+- A field that has another type now has its default in `Stored`, and `Stored.Invalid` and `Stored.Unread` name it. So does an entry of a list or a map, but it is empty. The next `Set` keeps these values, since a person has seen them on the page, and `Changed` and the history name them. `Change` leaves them as they are stored, so a switch or one machine of a list never settles what belongs to another. Name the paths a person had on the page, such as `"[a]"`, and what they saw there counts from then on, also when they changed nothing.
 - A field that changes its meaning, or a section or secret with a new name, needs a step of your own on `settings_sections` and `settings_secrets`. A secret stays usable under its new name.
 
 ## After a restore
