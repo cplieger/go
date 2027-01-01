@@ -84,3 +84,21 @@ func TestUnchanged_twoFilesOfOneMoment(t *testing.T) {
 		t.Error("another file of the same moment counts as the same one, or the same one does not")
 	}
 }
+
+// A rename would replace whatever came after the look, so a file that is new takes its name by
+// a link.
+func TestWithExpected_aNewFileIsNeverRenamed(t *testing.T) {
+	old := rootRename
+	rootRename = func(root *os.Root, from, to string) error {
+		t.Error("a new file is renamed into place")
+		return old(root, from, to)
+	}
+	t.Cleanup(func() { rootRename = old })
+	path := filepath.Join(t.TempDir(), "key")
+	if res, err := WriteFile(t.Context(), path, []byte("one"), WithMode(0o600), WithExpected(nil)); err != nil || !res.Durable {
+		t.Errorf("WriteFile = %+v, %v", res, err)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode() != 0o600 || fi.Sys().(*syscall.Stat_t).Nlink != 1 {
+		t.Errorf("the file: %v, %v, want one name and 0600", fi, err)
+	}
+}
