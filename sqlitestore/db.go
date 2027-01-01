@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/sqlitestore/internal/testhook"
+	"github.com/cplieger/go/sqlitestore/internal/tryfile"
+	"golang.org/x/sys/unix"
 	lib "modernc.org/sqlite/lib"
 )
 
@@ -76,10 +78,11 @@ const (
 const MemoryPerFile = (readerCount + 2) * 4 << 20
 
 // open opens one file. judge is false for a file that is only made whole.
-func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
+func (s *Set) open(ctx context.Context, f File, judge bool) (_ *DB, err error) {
+	defer func() { err = s.asked(err) }()
 	p := s.path(f.Name)
-	if here, err := exists(p); err != nil {
-		return nil, err
+	if here, e := exists(p); e != nil {
+		return nil, e
 	} else if !here {
 		return nil, gone(p)
 	}
@@ -116,6 +119,21 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 		return nil, errors.Join(err, d.shut(context.WithoutCancel(ctx)))
 	}
 	return d, nil
+}
+
+// asked says of an error what the disk itself has to say. For SQLite a full disk is an I/O error
+// while it opens a file, and a person would take that for damage.
+func (s *Set) asked(err error) error {
+	if errors.Is(err, ErrDamaged) || !slices.Contains([]int{lib.SQLITE_IOERR, lib.SQLITE_CANTOPEN, lib.SQLITE_READONLY}, code(err)) {
+		return err
+	}
+	switch e := tryfile.Write(s.in("open.try")); {
+	case errors.Is(e, unix.ENOSPC), errors.Is(e, unix.EDQUOT):
+		return fmt.Errorf("%w: %w", ErrFull, err)
+	case errors.Is(e, unix.EROFS):
+		return fmt.Errorf("%w: %w", unix.EROFS, err)
+	}
+	return err
 }
 
 // gone says whether a missing file has left its log.

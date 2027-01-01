@@ -64,7 +64,9 @@ The `reason` of `store_unreadable` decides what helps, so give each its own word
 | `copied` | a backup, or `store confirm FILE` when a person has moved the file here together with its log |
 | `log_missing` | a backup, or `store confirm FILE --without-log` when a person has opened the file with another SQLite program, which carries the log into it |
 | `next_start` | a restart: the file could not be read for a moment and has missed the update |
-| `no_access` | the right to read the file, for the user that your app runs as |
+| `no_access` | the right to read the file, for the user that your app runs as. The data is as it was |
+| `full` | room on the disk. The data is as it was, so no backup is needed |
+| `read_only` | a folder that your app can write to: it is mounted read-only, or its disk has failed |
 | `other` | the log of your app, which has the error |
 
 `Since` is when the damage was found, also after a restart, and when the first save was refused. For a file that did not open it is the start of the app. For the others it is when `State` first saw them since the file was opened. So ask often enough, such as once a minute.

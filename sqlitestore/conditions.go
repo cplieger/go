@@ -8,7 +8,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/health/v2"
+	"golang.org/x/sys/unix"
 )
 
 // The codes of [Set.Conditions] and [State.Conditions].
@@ -46,18 +48,20 @@ var red = []string{CondLost, CondUnknown, CondGone, CondFailing}
 // reasons are why a file does not open, the first that holds, and the last is for the rest. A
 // backup is no help for each.
 var reasons = []struct {
-	is   error
 	text health.Text
+	are  []error
 }{
-	{ErrNewer, "newer"},
-	{errMissed, "next_start"},
-	{ErrCopied, "copied"},
-	{ErrLogMissing, "log_missing"},
-	{ErrLogAlone, "log_alone"},
-	{ErrMissing, "missing"},
-	{ErrDamaged, "damaged"},
-	{fs.ErrPermission, "no_access"},
-	{nil, "other"},
+	{"newer", []error{ErrNewer}},
+	{"next_start", []error{errMissed}},
+	{"copied", []error{ErrCopied}},
+	{"log_missing", []error{ErrLogMissing}},
+	{"log_alone", []error{ErrLogAlone}},
+	{"missing", []error{ErrMissing}},
+	{"damaged", []error{ErrDamaged}},
+	{"no_access", []error{fs.ErrPermission, filesafe.ErrNotOwned}},
+	{"full", []error{ErrFull, ErrNoRoom, unix.ENOSPC, unix.EDQUOT}},
+	{"read_only", []error{unix.EROFS}},
+	{"other", nil},
 }
 
 func reason(err error) health.Text {
@@ -66,7 +70,7 @@ func reason(err error) health.Text {
 	}
 	last := len(reasons) - 1
 	for _, r := range reasons[:last] {
-		if errors.Is(err, r.is) {
+		if slices.ContainsFunc(r.are, func(is error) bool { return errors.Is(err, is) }) {
 			return r.text
 		}
 	}
