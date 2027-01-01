@@ -176,6 +176,59 @@ func TestASaveThatDeletesAsksForItsRight(t *testing.T) {
 	}
 }
 
+// The log of an app hears of every change in the step of the save, by hand and by a file, and
+// of nothing else. What it cannot write down is not saved.
+func TestEveryChangeIsNoted(t *testing.T) {
+	var heard []string
+	var full error
+	a := newApp(t, func(s *settingsapi.Set) {
+		s.Noted = func(_ context.Context, _ *sqlitestore.Tx, section string, changed []string) error {
+			heard = append(heard, section+" "+strings.Join(changed, " "))
+			return full
+		}
+	})
+	save := func(section, body string) answer {
+		t.Helper()
+		return a.call(t, http.MethodPut, section, view[mail](t, a.call(t, http.MethodGet, section, "", "")).Tag, body)
+	}
+	wants := func(what string, want ...string) {
+		t.Helper()
+		if !slices.Equal(heard, want) {
+			t.Errorf("%s: it has heard %q, want %q", what, heard, want)
+		}
+		heard = nil
+	}
+	body := `{"value":{"host":"mail.example.org","port":26,"user":"","headers":{}},"secrets":{"password":"made-up"}}`
+	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	if got := a.call(t, http.MethodPut, "mail", tag, body); got.status != http.StatusOK {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	wants("a save with a password", "mail host port secrets.password")
+	a.call(t, http.MethodPut, "mail", tag, body)
+	wants("the same save sent again")
+	save("mail", `{"value":{"host":"mail.example.org","port":26,"user":"","headers":{}}}`)
+	wants("a save that changes nothing")
+	save("mail", `{"value":{"host":"mail.example.org","port":0,"user":"","headers":{}}}`)
+	wants("a save that is refused")
+
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	other := strings.Replace(file, `"port": 26`, `"port": 27`, 1)
+	if got := a.call(t, http.MethodPost, "import", "", other); other == file || got.status != http.StatusOK {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	wants("a file, which brings no password to another port", "mail port secrets.password")
+	full = errors.New("the log is full")
+	if got := save("mail", `{"value":{"host":"mail.example.org","port":28,"user":"","headers":{}}}`); got.status != http.StatusInternalServerError {
+		t.Errorf("a save that nobody can write down: %d %s", got.status, got.body)
+	}
+	if got := a.call(t, http.MethodPost, "import", "", file); got.status != http.StatusInternalServerError {
+		t.Errorf("a file that nobody can write down: %d %s", got.status, got.body)
+	}
+	if now := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")); now.Value.Port != 27 {
+		t.Errorf("the port is %d after that, want 27", now.Value.Port)
+	}
+}
+
 var byHours = []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"hours"}}}
 
 func fewerHours(was, now scan) (fields []string) {

@@ -518,7 +518,9 @@ func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.S
 	}
 	for _, p := range s.sections {
 		if taken(p) {
-			err = p.landed(ctx, tx, rep.Changed[p.name])
+			if err = p.landed(ctx, tx, rep.Changed[p.name]); err == nil {
+				err = s.noted(ctx, tx, p.name, rep.Changed[p.name])
+			}
 		}
 	}
 	return rep, err

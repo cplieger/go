@@ -38,6 +38,12 @@ type Set struct {
 	// it, nor does a file that this version cannot read, and the app's own calls
 	// for a section with OwnCalls ask it themselves.
 	Saving func(ctx context.Context, tx *sqlitestore.Tx) error
+	// Noted hears of every change of a section, in the same step as the save or the file that
+	// makes it, for a log that must not miss one, such as who has changed a trusted proxy.
+	// changed are the fields with a new value, a secret as "secrets.password". It runs after the
+	// section's own Saved, and not where nothing has changed. Its error takes the whole write
+	// back. The app's own calls for a section with OwnCalls write their line themselves.
+	Noted func(ctx context.Context, tx *sqlitestore.Tx, section string, changed []string) error
 	// Landed runs after each save and each file that is on the disk, before it is
 	// answered, so that the app goes by the new values when the page hears of
 	// them. It reads what is there now and takes it over, also when that is what
@@ -322,6 +328,14 @@ func (s *Set) write(ctx context.Context, do func(context.Context, *sqlitestore.T
 		}
 		return err
 	})
+}
+
+// noted tells the app of a change of the section name.
+func (s *Set) noted(ctx context.Context, tx *sqlitestore.Tx, name string, changed []string) error {
+	if s.Noted == nil || len(changed) == 0 {
+		return nil
+	}
+	return s.Noted(ctx, tx, name, changed)
 }
 
 // land lets the app take over what is on the disk.
