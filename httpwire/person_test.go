@@ -262,6 +262,69 @@ func TestRequirePersonRefusals(t *testing.T) {
 	}
 }
 
+// keyMayGuard is personGuard for an app whose keys can have the right to an action.
+type keyMayGuard struct {
+	personGuard
+	asked *[]string
+	may   bool
+}
+
+func (g keyMayGuard) KeyMay(ctx context.Context, action string) bool {
+	*g.asked = append(*g.asked, action)
+	return g.may && httpwire.PrincipalOf(ctx).Kind() == httpwire.ShapeKey
+}
+
+// Somebody has given a key the right to an action. The guard knows that, and is asked for it
+// where the row takes keys at all and its handler says that a key may have the right.
+func TestAGuardLetsAKeyTakeAnAction(t *testing.T) {
+	for name, tc := range map[string]struct {
+		principal, path, action string
+		may                     bool
+		status                  int
+		code                    errcode.Code
+		reason                  string
+		asked, strict           bool // strict is by RequirePerson
+		without                 bool // the guard has no KeyMay
+		message                 string
+	}{
+		"a key with the right":      {principal: "key", path: "/api/settings/change", action: "secret_retarget", may: true, status: 204, asked: true},
+		"a key with the right, Raw": {principal: "key", path: "/api/archive/export", action: "accounts_archive", may: true, status: 200, asked: true},
+		"a key without it":          {principal: "key", path: "/api/settings/change", action: "secret_retarget", status: 403, code: "person_required", reason: "secret_retarget", asked: true, message: "this action needs a signed-in session, or an API key with the right for it"},
+		"an action for a person":    {principal: "key", path: "/api/settings/change", action: "secret_retarget", may: true, strict: true, status: 403, code: "person_required", reason: "secret_retarget", message: "this action needs a signed-in session"},
+		"a guard without KeyMay":    {principal: "key", path: "/api/settings/change", action: "secret_retarget", without: true, status: 403, code: "person_required", reason: "secret_retarget", message: "this action needs a signed-in session"},
+		"an action the row lacks":   {principal: "key", path: "/api/settings/change", action: "admin_account", may: true, status: 500, code: "internal_error"},
+		"a session goes by Person":  {principal: "stale session", path: "/api/settings/change", action: "secret_retarget", may: true, status: 403, code: "auth_recent_auth_required"},
+		"a PersonOnly row":          {principal: "key", path: "/api/keys/rotate", action: "key_rotate", may: true, status: 403, code: "person_required"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked []string
+			var guard httpwire.Guard = keyMayGuard{asked: &asked, may: tc.may}
+			if tc.without {
+				guard = personGuard{}
+			}
+			pc := newPersonCase(t, httpwire.WithLogger(slog.New(slog.DiscardHandler)), httpwire.WithGuard(guard))
+			if pc.action = tc.action; !tc.strict {
+				pc.with = func(ctx context.Context) error { return httpwire.RequirePersonOrKey(ctx, tc.action) }
+			}
+			rec := answer(pc.api, request(http.MethodPost, tc.path, "", "Principal", tc.principal))
+			if rec.Code != tc.status {
+				t.Fatalf("answered %d %q, want %d", rec.Code, rec.Body.String(), tc.status)
+			}
+			if tc.code != "" {
+				if env := envelopeOf(t, rec); env.Code != tc.code || env.Reason != tc.reason || tc.message != "" && env.Message != tc.message {
+					t.Errorf("answered %q reason %q %q, want %q reason %q %q", env.Code, env.Reason, env.Message, tc.code, tc.reason, tc.message)
+				}
+			}
+			if want := map[bool][]string{true: {tc.action}}[tc.asked]; !slices.Equal(asked, want) {
+				t.Errorf("KeyMay was asked for %q, want %q", asked, want)
+			}
+			if pc.entries != 0 {
+				t.Error("the PersonOnly row ran for a key")
+			}
+		})
+	}
+}
+
 func TestARequirePersonRefusalAnswersAsTheBinderGaveIt(t *testing.T) {
 	edit := func(err error) error {
 		if e, ok := errors.AsType[*httpwire.Error](err); ok {
@@ -676,8 +739,8 @@ func TestPersonOnlyDescriptionGeneric(t *testing.T) {
 			t.Errorf("PersonOnlyDescription names %q: %q", word, d)
 		}
 	}
-	if !strings.Contains(d, "never by an API key") {
-		t.Errorf("PersonOnlyDescription = %q, want it to say no API key reaches the row", d)
+	if !strings.Contains(d, "by an API key only where the row takes keys") {
+		t.Errorf("PersonOnlyDescription = %q, want it to say when an API key reaches the action", d)
 	}
 }
 
