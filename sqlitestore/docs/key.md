@@ -37,7 +37,9 @@ case !k.Newer.IsZero():            // the key file from before, a later one is m
 case err != nil || checked != nil: // nobody knows: make no key
 case sealer.KeyIDs().Current != "": // all is well
 case k.Sealed == 0:                // nothing would be lost
-    err = keys.Create(ctx)         // the next start notes its name
+    if err = keys.Create(ctx); err == nil {
+        err = set.NewKey(ctx, keys.Sealer()) // the store notes its name
+    }
 default:                           // the key file is missing
 }
 ```
