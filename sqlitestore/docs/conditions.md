@@ -28,6 +28,8 @@ conditionLog.Record(all)            // of health.NewConditionLog
 
 You write the words for each code on your page. The library has none.
 
+Some of them turn the health of your app red, because it cannot write where it has to: `store_end_unknown`, `store_gone`, `store_saves_failing`, `backup_failed`, and `backup_folder_gone` once a backup could not be written there. They have `Unhealthy` set. Give the checks of your condition log to your `/healthz` for that, as [`health`](../../health/docs/conditions.md) shows.
+
 ## Those of a file
 
 The `ID` is the name of the file, so two files of one app stay apart. The one that says most comes first.

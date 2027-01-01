@@ -31,6 +31,9 @@ const (
 	CondLogLong = "store_log_long"
 )
 
+// red are the codes that turn the health of the app red: it cannot write where it has to.
+var red = []string{CondUnknown, CondGone, CondFailing}
+
 // ConditionCodes are the codes of [State.Conditions], for the list of the app. The ID of a
 // condition is the name of its file.
 func ConditionCodes() health.Codes {
@@ -89,7 +92,7 @@ func (d *DB) wrong(s *State) {
 		}
 		since = cmp.Or(since, d.since[code.Name], time.Now())
 		d.since[code.Name] = since
-		c := health.Condition{Code: code.Name, ID: d.name, Level: code.Level, Since: since.UTC().Truncate(time.Second)}
+		c := health.Condition{Code: code.Name, ID: d.name, Level: code.Level, Since: since.UTC().Truncate(time.Second), Unhealthy: slices.Contains(red, code.Name)}
 		for _, f := range code.Facts {
 			c.Facts.SetNumber(f.Name, facts[f.Name])
 		}
