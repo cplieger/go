@@ -61,10 +61,10 @@ func removes(was, now Kept) bool { return now < was || was <= 0 && now > 0 }
 
 // Row is the calls of the section, for the Rows of the set that holds it. Who may save
 // the app's settings may save it, an API key among them. A save after which the next run
-// removes old backups asks for what Restore asks for, as their deletion does: whoever may
+// removes old backups asks for the right of Restore, and a person for its sign-in: whoever may
 // only save the settings could have spoilt data push out every good backup. These are fewer
-// kept ones, and a kind that is switched off or on again. By the row
-// backups.settings knows the set as well.
+// kept ones, and a kind that is switched off or on again. By the row backups.settings knows
+// the set as well.
 func (c *Calls) Row() settingsapi.Row {
 	return &settingsapi.Section[Settings, settingsapi.NoSecrets]{
 		Section: c.c.Section, Title: "Backups", Importer: &c.settings,
