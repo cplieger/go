@@ -107,7 +107,7 @@ The codes you refuse with, here `mail_no_password`, stand in the `Codes` of the 
 
 It runs in the save, in the check and in an import, so all three say the same, but for what `Look` finds. It reads and changes nothing. It finds the rows of your app as they were, since every `Saved` runs after it, also in an import. `was` is the section from before, nil the first time. `q` holds the new one already during a save, so compare with `was`.
 
-The names at the end say what a finding rests on. When none of them has changed, the finding was there before and only warns. So a rule that is new after an update keeps nobody from changing something else. A limit in a type, such as `Range`, has no such mercy: a stored value that is outside of it has to be put right with the next save. Refuse with `RefuseRange` where stored values may break the limit.
+The names at the end say what a finding rests on. When none of them has changed, the finding was there before and only warns. So a rule that is new after an update keeps nobody from changing something else. A limit in a type, such as `Range`, has no such mercy: a stored value that is outside of it has to be put right with the next save. And the client that `wiregen` makes refuses to read an answer with such a value, so a page that reads the section by it cannot even show it. So never make the limit of a type narrower, nor take a word out of its `Values`, once people have stored values. Refuse with `RefuseRange` in the `Rule` then.
 
 `Saved` writes what has to be saved in the same step, and gets the fields that are new. Its error takes the whole save back. What has to happen afterwards, such as starting a source anew, hears of it by `DB.OnSaved` with the name `settings.mail`.
 
