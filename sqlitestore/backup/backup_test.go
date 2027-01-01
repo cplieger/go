@@ -283,6 +283,34 @@ func TestRun_oldOnesGo(t *testing.T) {
 	}
 }
 
+// Nobody can sign in, so nobody could take a low number back. All backups stay until they can.
+func TestRun_keepsAllWhileNobodyCanComeIn(t *testing.T) {
+	locked := true
+	a := newApp(t, func(c *backup.Config) {
+		c.Keep = map[string]backup.Keep{"notes": {ByHand: 1}, "accounts": {ByHand: backup.None}}
+		c.KeepAll = func() bool { return locked }
+	})
+	count := func() int {
+		t.Helper()
+		f, err := a.b.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(f.Backups)
+	}
+	for range 3 {
+		a.run(t, backup.ByHand)
+	}
+	if n := count(); n != 3 {
+		t.Errorf("%d backups are left, want all 3", n)
+	}
+	locked = false
+	a.run(t, backup.ByHand)
+	if n := count(); n != 1 {
+		t.Errorf("%d backups are left once somebody can sign in, want the 1 that the app keeps", n)
+	}
+}
+
 func TestRun_twoStoresInOneFolder(t *testing.T) {
 	one := func(c *backup.Config) { c.Keep = map[string]backup.Keep{"notes": {Nightly: 1}, "accounts": none} }
 	a, b := newApp(t, one), newApp(t, one)

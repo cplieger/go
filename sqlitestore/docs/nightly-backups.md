@@ -19,6 +19,8 @@ A file keeps 7 nightly backups, 7 by hand and 3 by an API key. `Keep` names what
 
 How many stay is a setting for your users too. Call `SetKeep` at your start and when that setting changes. With `Nightly: backup.None` for every file the nightly backups are off, and nothing is late. Those that are there stay until a person removes them.
 
+A lower number removes backups with the next run. Where nobody could take that back, give `KeepAll`: it is asked each time before one is removed, and all stay while it returns true. An app with accounts returns true while they do not open, since nobody can sign in then. The next run after that removes what is beyond the number.
+
 When your app needs something in the store that another program keeps in a file, `Before` puts it there before each run that has a backup to make. An error in it makes the run a failed one. It must not call `Run`.
 
 Then start it beside your app. It ends with the context. If a share no longer answers, that takes a few seconds:
