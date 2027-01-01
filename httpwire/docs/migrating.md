@@ -2,9 +2,9 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
-## A disk that refuses a save has a code of its own
+## A store that cannot write has a code of its own
 
-`store_saves_failing` (503) is httpwire's own code now, beside `store_full` and `store_damaged`. It says that the disk with the data refuses a save, as one that is failing or can only be read, and that the handler's first save did not happen. Before, such a save ended as `internal_error`.
+`store_saves_failing` (503) is httpwire's own code now, beside `store_full` and `store_damaged`. It says that the store cannot write, because the disk is failing, gone or read-only, or the folder is closed to the app, and that the handler's first save did not happen. Before, such a save ended as `internal_error`, and under a key as `outcome_unknown`, which a client sends again by itself. The new code ends the write at once.
 
 You have to do nothing if your app answers the errors of its store through `storewire`: a coming version of it maps them. If a page of yours has a sentence for each code, add one for this. `NewCatalog` refuses a code of your own with this name and another status.
 
