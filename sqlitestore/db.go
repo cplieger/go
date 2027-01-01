@@ -102,7 +102,16 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	if d.w, err = openConn(ctx, p, writing); err != nil {
 		return nil, err
 	}
-	if err := d.start(ctx, s, f, judge); err != nil {
+	err = inOrder(
+		func() error {
+			if s.moved != f.Name {
+				return nil
+			}
+			return f.forget(ctx, d.w) // before its mark, or a crash in between would let the old rows count
+		},
+		func() error { return d.start(ctx, s, f, judge) },
+	)
+	if err != nil {
 		return nil, errors.Join(err, d.shut(context.WithoutCancel(ctx)))
 	}
 	return d, nil

@@ -289,7 +289,7 @@ func numbered(ctx context.Context, c *conn) error {
 	return err
 }
 
-// exists looks for the tables and columns that stay out of a backup.
+// exists looks for the tables and columns that a part names.
 func (p *Part) exists(ctx context.Context, c *conn) error {
 	for _, t := range p.NoBackup {
 		if is, err := texts(ctx, c, "select name from sqlite_schema where type = 'table' and name = ?", t); err != nil || len(is) == 0 {
