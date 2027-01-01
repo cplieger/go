@@ -13,7 +13,7 @@ import (
 )
 
 // keysSQL has the name of each key that something in the file was sealed with. It comes with
-// the first one. at is negative for a key that [Set.NewKey] has announced, until a
+// the first one. at is negative for a key that [Set.AnnounceKey] has announced, until a
 // [Set.CheckKey] has seen it: its file may never have come to be.
 const keysSQL = "CREATE TABLE sqlitestore_keys(id text not null primary key, at int not null) strict, without rowid"
 
@@ -99,12 +99,19 @@ func (s *Set) sealedWith(ctx context.Context) (n int, had map[string]int64, dama
 	return n, had, damaged
 }
 
-// NewKey announces a key, for a person who has given up the one from before and begins with that
-// of k. It counts as the last one as soon as a CheckKey has seen it. So when its file could not be
-// written after all, the old one is still the right one. What is stored stays, and no longer opens
-// until the old key file is back. The app asks for each secret again. A damaged file is left out,
-// and its error is given.
+// NewKey is for a person who has given up the key from before and begins with that of k, whose
+// file is there. It is the last one from now on. What is stored stays, and no longer opens until
+// the old key file is back. The app asks for each secret again. A damaged file is left out, and its
+// error is given.
 func (s *Set) NewKey(ctx context.Context, k *sealed.Sealer) error {
+	return s.noteKeys(ctx, keyNames(k), noteLast)
+}
+
+// AnnounceKey is for the moment before the file of a new key is written. From then on the store
+// knows that key for one of its own, so its file is never foreign. It counts as the last one
+// with NewKey or as soon as a CheckKey has seen it. So when its file could not be written after
+// all, the old one is still the right one.
+func (s *Set) AnnounceKey(ctx context.Context, k *sealed.Sealer) error {
 	return s.noteKeys(ctx, keyNames(k), noteNew)
 }
 
@@ -114,6 +121,7 @@ type noting int
 const (
 	noteBeside noting = iota // beside those from before, when one is not there yet
 	noteAlone                // in their place
+	noteLast                 // as the last ones, also when they are there
 	noteNew                  // as announced, also when they are there
 )
 
@@ -128,7 +136,7 @@ func (s *Set) noteKeys(ctx context.Context, names []string, how noting) (all err
 			err = d.asStore(ctx, func(q asks) (err error) { had, err = knownKeys(ctx, q); return err })
 		}
 		lacks := slices.ContainsFunc(names, func(id string) bool { return had[id] <= 0 }) || how == noteAlone && len(had) != len(names)
-		if err == nil && (lacks || how == noteNew) { // at nearly every start nothing is due
+		if err == nil && (lacks || how == noteLast || how == noteNew) { // at nearly every start nothing is due
 			due = append(due, d)
 		}
 		for _, was := range had { // the clock can be behind, and one that was only announced says nothing
