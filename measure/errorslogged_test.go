@@ -14,12 +14,20 @@ func errorsOn(t *testing.T, reg *measure.Registry) map[string]float64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, ok := measure.Find(all, "myapp_errors_logged_total")
-	if !ok || f.Type != measure.TypeCounter {
-		t.Fatalf("myapp_errors_logged_total on the page: %v, %q, want a counter", ok, f.Type)
+	var found []measure.Family
+	for _, f := range all {
+		if f.Name == "myapp_errors_logged_total" && f.Type == measure.TypeCounter {
+			found = append(found, f)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("the counter is on the page %d times, want once", len(found))
 	}
 	out := map[string]float64{}
-	for _, s := range f.Samples {
+	for _, s := range found[0].Samples {
+		if len(s.Labels) != 1 || s.Labels[0].Name != "event" {
+			t.Fatalf("a series has the labels %v, want event alone", s.Labels)
+		}
 		out[s.Labels[0].Value] = s.Value
 	}
 	return out
@@ -37,15 +45,15 @@ func TestErrorsLogged_everyRegistryHasAllOfThem(t *testing.T) {
 	c.Inc("store.export.failed")
 	second := measure.NewRegistry("myapp")
 	second.MustRegister(c)
+	if err := second.Register(c); err == nil {
+		t.Error("one registry takes it twice")
+	}
 	c.Inc("store.export.failed")
 	c.Inc("other")
 	for name, reg := range map[string]*measure.Registry{"first": first, "second": second} {
 		if got, want := errorsOn(t, reg), map[string]float64{"other": 1, "store.export.failed": 2}; !maps.Equal(got, want) {
 			t.Errorf("the %s registry has %v, want %v", name, got, want)
 		}
-	}
-	if err := second.Register(c); err == nil {
-		t.Error("one registry takes it twice, and its page would have the family twice")
 	}
 }
 
