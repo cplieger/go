@@ -262,7 +262,12 @@ const (
 	StoreNewer    Fit = "store_newer"
 	StoreDamaged  Fit = "store_damaged"
 	StoreOtherApp Fit = "store_other_app"
+	// StoreNoAccess: the app may not read it, as after a copy made by root.
+	StoreNoAccess Fit = "store_no_access"
 )
+
+// ErrNoAccess says that a backup is there and that the app may not read it.
+var ErrNoAccess = fmt.Errorf("backup: another user has to let the app read this backup: %w", fs.ErrPermission)
 
 func fit(err error) Fit {
 	switch {
@@ -401,7 +406,7 @@ func (b *Backups) look(ctx context.Context, dir, name string) (Backup, error) {
 	at, is := b.named(name)
 	st, err := os.Lstat(p)
 	if err != nil && is && !errors.Is(err, fs.ErrNotExist) { // nobody can say what it is
-		return Backup{Name: name, Made: at, Since: at, Fits: StoreDamaged}, nil
+		return Backup{Name: name, Made: at, Since: at, Fits: unread(p)}, nil
 	}
 	if err != nil || !st.Mode().IsRegular() {
 		return Backup{}, errors.Join(ErrNotOurs, filesafe.ReduceOSError(err))
@@ -410,8 +415,10 @@ func (b *Backups) look(ctx context.Context, dir, name string) (Backup, error) {
 	if e := ctx.Err(); e != nil {
 		return Backup{}, e
 	}
-	if err != nil && is && damaged(p) {
-		return Backup{Name: name, Made: at, Since: at, Bytes: st.Size(), Fits: StoreDamaged}, nil
+	if err != nil && is {
+		if why := unread(p); why != "" {
+			return Backup{Name: name, Made: at, Since: at, Bytes: st.Size(), Fits: why}, nil
+		}
 	}
 	var r record
 	if err == nil {
@@ -460,18 +467,24 @@ func (b *Backups) named(name string) (time.Time, bool) {
 	return at, is && err == nil
 }
 
-// damaged says that a file which cannot be read was a SQLite file, or is empty. One
-// of another kind is of an older version of the app, or of nobody we know.
-func damaged(p string) bool {
+// unread says why a file with the name of a backup says nothing. It is empty for one that is no
+// SQLite file: that is of an older version of the app, or of nobody we know.
+func unread(p string) Fit {
 	f, err := os.Open(p)
+	if errors.Is(err, fs.ErrPermission) {
+		return StoreNoAccess
+	}
 	if err != nil {
-		return true
+		return StoreDamaged
 	}
 	defer f.Close()
 	const magic = "SQLite format 3\x00"
 	head := make([]byte, len(magic))
 	n, err := io.ReadFull(f, head)
-	return n == 0 || err == nil && string(head) == magic
+	if n == 0 || err == nil && string(head) == magic {
+		return StoreDamaged
+	}
+	return ""
 }
 
 // Remove deletes a backup of the list. It is gone for everybody.

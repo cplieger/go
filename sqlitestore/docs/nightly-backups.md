@@ -51,7 +51,7 @@ A night that was missed is due at once after the next start. After a failure the
 
 `SameDisk` says that the backups lie on the same file system as the live files. One broken disk takes both then, so tell the person to choose another folder.
 
-A file with the name of a backup that cannot be read is in the list as `store_damaged`. No run removes it. Damage further in shows only at a restore, which then changes nothing.
+A file with the name of a backup that cannot be read is in the list as `store_damaged`, and one that your app may not read as `store_no_access`, as after a copy made by root. No run removes either. Damage further in shows only at a restore, which then changes nothing.
 
 `OthersCanChange` and `OthersCanRead` say what the rights of the file and its folders let other people do. Show it in one line, and leave the rest to the person: how they keep their backups is theirs to decide, and no restore is refused because of it. A backup in which somebody has added a table or a trigger is refused, as `foreign`.
 
