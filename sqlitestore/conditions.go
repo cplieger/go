@@ -2,14 +2,19 @@ package sqlitestore
 
 import (
 	"cmp"
+	"context"
+	"errors"
+	"io/fs"
 	"slices"
 	"time"
 
 	"github.com/cplieger/go/health/v2"
 )
 
-// The codes of [State.Conditions].
+// The codes of [Set.Conditions] and [State.Conditions].
 const (
+	// CondUnreadable: the file did not open when the app started, as [Set.DB] says.
+	CondUnreadable = "store_unreadable"
 	// CondLost: the data that was here is gone, and nobody has chosen how to go on, as
 	// [Set.Lost] has it.
 	CondLost = "store_lost"
@@ -38,15 +43,52 @@ const (
 // data is not where it was.
 var red = []string{CondLost, CondUnknown, CondGone, CondFailing}
 
-// ConditionCodes are the codes of [State.Conditions], for the list of the app. The ID of a
+// reasons are why a file does not open, the first that holds, and the last is for the rest. A
+// backup is no help for each.
+var reasons = []struct {
+	is   error
+	text health.Text
+}{
+	{ErrNewer, "newer"},
+	{errMissed, "next_start"},
+	{ErrCopied, "copied"},
+	{ErrLogMissing, "log_missing"},
+	{ErrLogAlone, "log_alone"},
+	{ErrMissing, "missing"},
+	{ErrDamaged, "damaged"},
+	{fs.ErrPermission, "no_access"},
+	{nil, "other"},
+}
+
+func reason(err error) health.Text {
+	if cannotRead(err) {
+		return "damaged"
+	}
+	last := len(reasons) - 1
+	for _, r := range reasons[:last] {
+		if errors.Is(err, r.is) {
+			return r.text
+		}
+	}
+	return reasons[last].text
+}
+
+// ConditionCodes are the codes of [Set.Conditions], for the list of the app. The ID of a
 // condition is the name of its file.
 func ConditionCodes() health.Codes {
 	size := []health.FactSpec{
 		{Name: "in_use_bytes", Kind: health.FactNumber, Reading: true, Meaning: "What the file holds."},
 		{Name: "max_bytes", Kind: health.FactNumber, Meaning: "The limit of the file."},
 	}
+	why := make([]string, len(reasons))
+	for i, r := range reasons {
+		why[i] = string(r.text)
+	}
 	const file = "store_file"
 	return health.Codes{
+		{Name: CondUnreadable, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "The file did not open, so nothing in it can be read or saved.", Facts: []health.FactSpec{
+			{Name: "reason", Kind: health.FactText, Values: why, Meaning: "Why it did not open. A backup helps where the file is damaged or missing, the newer version of the app where that one wrote it, and the file itself where only its log is left."},
+		}},
 		{Name: CondLost, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "The data that was here is gone, and nobody has chosen yet between a backup and a fresh start."},
 		{Name: CondUnknown, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "Nobody knows whether the last save is on the disk, and the file takes no more saves and reads until it is opened anew."},
 		{Name: CondGone, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "The file is no longer in its place, so nothing can be saved. Bring the disk or the folder back."},
@@ -62,6 +104,32 @@ func ConditionCodes() health.Codes {
 			{Name: "log_bytes", Kind: health.FactNumber, Reading: true, Meaning: "The size of the log."},
 		}},
 	}
+}
+
+// Conditions says what is wrong with the whole store: what [DB.State] has of each file, and a
+// [CondUnreadable] for one that did not open. unasked are the codes of which nobody can tell now,
+// all of them once the store is closed or ctx has ended. err is why, for the log, and what is in
+// all holds with it too. A code stands for all files: beside one that cannot be asked, that of
+// another file stays too.
+func (s *Set) Conditions(ctx context.Context) (all []health.Condition, unasked []string, err error) {
+	for _, f := range s.c.Files {
+		d, e := s.DB(f.Name)
+		if e != nil && !errors.Is(e, ErrClosed) {
+			c := health.Condition{Code: CondUnreadable, ID: f.Name, Level: health.LevelProblem, Since: s.taken.UTC().Truncate(time.Second), Unhealthy: true}
+			c.Facts.SetText("reason", reason(e))
+			all = append(all, c)
+			continue
+		}
+		var st State
+		if e == nil {
+			st, e = d.State(ctx)
+		}
+		if e != nil {
+			return all, ConditionCodes().Names(), e
+		}
+		all, unasked, err = append(all, st.Conditions...), append(unasked, st.Unasked...), errors.Join(err, st.Why)
+	}
+	return all, unasked, err
 }
 
 // wrong puts the conditions of s into it. One that nobody could ask is as it was.

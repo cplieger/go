@@ -385,6 +385,9 @@ func TestExplain(t *testing.T) {
 			t.Errorf("Explain(%v) = %q", err, got)
 		}
 	}
+	if got := storecmd.Explain("notes", sqlitestore.ErrExists); !strings.Contains(got, "store backups lists what can come back") || !strings.Contains(got, "store reset FILE") {
+		t.Errorf("Explain(%v) = %q", sqlitestore.ErrExists, got)
+	}
 	other := errors.New("of somebody else")
 	if got := storecmd.Explain("notes", other); got != other.Error() {
 		t.Errorf("Explain(%v) = %q", other, got)
