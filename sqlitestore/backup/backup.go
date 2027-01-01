@@ -79,11 +79,15 @@ type Config struct {
 	// person can change it with [Backups.SetKeep].
 	Keep map[string]Keep
 	// KeepAll says that nobody could take back now what they have chosen, such as while the
-	// accounts do not open or the file with the key is gone. All backups stay then, and for 24
+	// accounts do not open. All backups stay then, and for 24
 	// hours after that. [Backups.Nights] asks every minute and [Backups.Next] at each call, and
 	// what they hear is written down beside the live files, so that it holds over a restart. Nil
 	// is never.
 	KeepAll func() bool
+	// KeyGone says that the file with the key has gone while the app runs, so that the app alone
+	// still has the key. [Backups.Ask] is [ErrKeyGone] then, since a start would lose it, and
+	// all backups stay as with KeepAll. Nil is never.
+	KeyGone func() bool
 	// KeyID names the key that seals the app's secrets, and never is that key. It
 	// is nil when the app seals nothing.
 	KeyID func() string
@@ -165,9 +169,8 @@ var (
 
 // New lists nothing yet, so a share that hangs keeps the app from starting for a minute at most.
 func New(c Config) (*Backups, error) {
-	if c.KeepAll == nil {
-		c.KeepAll = func() bool { return false }
-	}
+	keep, gone := c.KeepAll, c.KeyGone
+	c.KeepAll = func() bool { return keep != nil && keep() || gone != nil && gone() }
 	c.Dir = cmp.Or(c.Dir, filepath.Join(filepath.Dir(filepath.Clean(c.Store.Dir)), "backups"))
 	if c.Open == nil || c.App == "" || strings.Trim(c.App, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" || !filepath.IsAbs(c.Dir) {
 		return nil, fmt.Errorf("%w: it needs the open store, the name of the app, of lower case letters, digits, - and _, and an absolute folder", ErrConfig)

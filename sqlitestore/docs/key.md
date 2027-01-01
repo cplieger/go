@@ -52,6 +52,10 @@ The store keeps the name of each key it was sealed with, which is no secret. So 
 
 Somebody can also find an old key file and put it in the place of the new one. `k.Newer` is the day since when the store has had the later key. What was sealed since then does not open, and what is older does. Say which file is missing, and save no new secret until the right file is back. When the person wants to go on with the old key, call `set.NewKey` with it: it is the last one again, and your app asks for what was sealed since.
 
+## When the key file goes while your app runs
+
+Your app still has the key, and a start would lose it. So do not let your app start itself again before the file is back. Give `KeyGone` in the `backup.Config`, which rests on what your condition `key_file_gone` rests on. While it says true, `Backups.Ask` refuses a restore, and no run removes a backup.
+
 ## When the key is lost
 
 Only a person decides that. Make the new key then, and tell the store with `set.NewKey(ctx, keys.Sealer())`, or the next start takes it for that of another installation. The old values stay, and your app asks for each one again. `k.Sealed` is how many there are.
