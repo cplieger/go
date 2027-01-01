@@ -65,37 +65,6 @@ func metricName(m *metricsql.MetricExpr) (string, bool) {
 	return name, name != ""
 }
 
-// groupingOf returns every label an aggregation or a binary operator's
-// modifiers name, and the labels label_replace, label_join and
-// count_values define.
-func groupingOf(e metricsql.Expr) (grouping, defined []string) {
-	var walk func(e metricsql.Expr)
-	walk = func(e metricsql.Expr) {
-		switch x := e.(type) {
-		case *metricsql.RollupExpr:
-			walk(x.Expr)
-		case *metricsql.FuncExpr:
-			defined = append(defined, definedLabel(x.Name, x.Args, 1, "label_replace", "label_join")...)
-			for _, a := range x.Args {
-				walk(a)
-			}
-		case *metricsql.AggrFuncExpr:
-			grouping = append(grouping, x.Modifier.Args...)
-			defined = append(defined, definedLabel(x.Name, x.Args, 0, "count_values")...)
-			for _, a := range x.Args {
-				walk(a)
-			}
-		case *metricsql.BinaryOpExpr:
-			grouping = append(grouping, x.GroupModifier.Args...)
-			grouping = append(grouping, x.JoinModifier.Args...)
-			walk(x.Left)
-			walk(x.Right)
-		}
-	}
-	walk(e)
-	return grouping, defined
-}
-
 // definedLabel is the label a call to one of funcs names in its string
 // argument at arg.
 func definedLabel(name string, args []metricsql.Expr, arg int, funcs ...string) []string {
@@ -175,7 +144,7 @@ func keepsLabel(path []step, label string) bool {
 			keeps = true
 		case *metricsql.FuncExpr:
 			switch strings.ToLower(x.Name) {
-			case "absent", "absent_over_time", "scalar", "vector":
+			case "absent", opAbsentOverTime, "scalar", opVector:
 			default:
 				keeps = true
 			}

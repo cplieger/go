@@ -10,10 +10,14 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// promtoolFile is the part of a promtool test file the checks read: each
-// case's alert and its expected alerts' labels, never the input series.
+// promtoolFile is the part of a promtool test file the checks read: the names
+// and labels of its input series, never their values, and each case's alert
+// with its expected alerts' labels.
 type promtoolFile struct {
 	Tests []struct {
+		InputSeries []struct {
+			Series yaml.Node `yaml:"series"`
+		} `yaml:"input_series"`
 		AlertRuleTest []struct {
 			Alertname string `yaml:"alertname"`
 			ExpAlerts []struct {
@@ -23,10 +27,22 @@ type promtoolFile struct {
 	} `yaml:"tests"`
 }
 
-// loadPromtool returns each alert's expected alerts' labels, over every
-// case of the file. A missing file's error matches fs.ErrNotExist by
-// errors.Is.
-func loadPromtool(path string) (map[string][]map[string]string, error) {
+// promtoolCases is what a promtool test file holds, over every case of it:
+// each alert's expected alerts' labels, and the input series.
+type promtoolCases struct {
+	alerts map[string][]map[string]string
+	series []inputSeries
+}
+
+// inputSeries is the name and the labels of one input series, as written.
+type inputSeries struct {
+	text string
+	line lineNo
+}
+
+// loadPromtool reads the promtool test file at path. A missing file's error
+// matches fs.ErrNotExist by errors.Is.
+func loadPromtool(path string) (*promtoolCases, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("%s cannot be read: %w", promtoolRole.name, ioclass.Of(err))
@@ -35,15 +51,19 @@ func loadPromtool(path string) (map[string][]map[string]string, error) {
 	if err := yaml.Unmarshal(data, &f); err != nil {
 		return nil, decodeError(promtoolRole, err)
 	}
-	out := map[string][]map[string]string{}
+	out := &promtoolCases{alerts: map[string][]map[string]string{}}
 	for _, tc := range f.Tests {
+		for i := range tc.InputSeries {
+			n := &tc.InputSeries[i].Series
+			out.series = append(out.series, inputSeries{text: resolve(n).Value, line: lineNo(n.Line)})
+		}
 		for _, a := range tc.AlertRuleTest {
 			for _, e := range a.ExpAlerts {
 				labels := e.ExpLabels
 				if labels == nil {
 					labels = map[string]string{}
 				}
-				out[a.Alertname] = append(out[a.Alertname], labels)
+				out.alerts[a.Alertname] = append(out.alerts[a.Alertname], labels)
 			}
 		}
 	}

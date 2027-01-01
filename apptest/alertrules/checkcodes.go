@@ -37,8 +37,7 @@ func CheckCodes(t testing.TB, dir, name string, codes health.Codes, noRule map[s
 		for k, s := range selectorsOf(e) {
 			at := site(fmt.Sprintf("%s: selector %d", rules[i].at, k+1))
 			if read, ok := metricName(s.m); !ok || read == name {
-				_, problems := c.selector(i, at, s)
-				findings = append(findings, problems...)
+				findings = append(findings, c.selector(i, at, s)...)
 			}
 		}
 	}

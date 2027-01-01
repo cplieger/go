@@ -22,9 +22,10 @@ A `CheckPromQL` finding counts what it is about. It names:
 - a series by its number in `Codes.Series` of the read
 - a served sample by its number in its family, which Gather orders by label values
 - a condition by its number in the read's answer
+- an input series of `promql_test.yaml` by its line
 - a failing read by the number of its call during the Gather, counted as calls start
 
-A served value that differs is given as the value `Codes.Series` expects, never as the value served. Several undeclared values in one matcher are one finding with their count. So are several unlisted codes in one matcher, and several grouping labels no family carries in one rule. A code matcher that is a pattern is one finding.
+A served value that differs is given as the value `Codes.Series` expects, never as the value served. Several undeclared values in one matcher are one finding with their count. So are several unlisted codes in one matcher, and several labels of one rule that are not there, counted apart for the grouping, the match of two sides and the texts. A code matcher that is a pattern is one finding.
 
 A finding does show the family, label and declared value names the registry gives. A finding about a family cannot be acted on without them, and the app serves them on its page. A pattern's finding writes the declared values it matches as the list to write. The lower-cased name of a function, aggregation or operator a selector reaches is shown too. metricsql refuses any name outside its own set.
 

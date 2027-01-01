@@ -33,8 +33,8 @@ type LogQL struct {
 // its parser stage fits the rule's shape, its level filters are upper case,
 // its code filters name listed codes, it selects one of app.Lines, and
 // every label it groups by, formats from or unwraps comes from the stream
-// selector or is a key the selected lines carry. It
-// also checks Released and, with Alternative, the alert names against
+// selector or is a key the selected lines carry. A label that a rule's texts
+// read is one that its grouping keeps. It also checks Released and, with Alternative, the alert names against
 // dir/promql.yaml. Each finding is one t.Errorf, naming the alert and the
 // pipeline's position, never a line's text.
 func CheckLogQL(t testing.TB, dir string, app LogQL) {
@@ -140,7 +140,7 @@ func checkLogRule(r *Rule, app *LogQL) []string {
 	if err != nil {
 		return []string{fmt.Sprintf("%s: expr is outside the LogQL the kit reads: %v", r.Alert, err)}
 	}
-	var out []string
+	out := logTexts(r, e)
 	for i, p := range pipelinesOf(e) {
 		at := fmt.Sprintf("%s: pipeline %d", r.Alert, i+1)
 		out = append(out, p.stages(at, app.Codes)...)
@@ -157,6 +157,44 @@ func checkLogRule(r *Rule, app *LogQL) []string {
 		out = append(out, p.fields(at, selected)...)
 	}
 	return out
+}
+
+// logTexts checks that the texts of a rule read only labels that the result of
+// e has, as far as its grouping tells.
+func logTexts(r *Rule, e logExpr) []string {
+	read, err := labelsRead(r)
+	if err != nil {
+		return []string{r.Alert + ": a text of its labels or annotations is no template"}
+	}
+	has, known := resultLabels(e)
+	var out []string
+	for _, l := range read {
+		if known && !slices.Contains(has, l) {
+			out = append(out, fmt.Sprintf("%s: a text of its labels or annotations reads label %s, which its result does not have", r.Alert, l))
+		}
+	}
+	return out
+}
+
+// resultLabels are the labels that the result of e has at most; known is false
+// where no grouping limits them.
+func resultLabels(e logExpr) (labels []string, known bool) {
+	switch x := e.(type) {
+	case *numberNode:
+		return nil, true
+	case *binaryNode:
+		left, l := resultLabels(x.left)
+		right, r := resultLabels(x.right)
+		return append(slices.Clip(left), right...), l && r
+	case *aggNode:
+		if x.without || x.op == opTopk || x.op == opBottomk {
+			return resultLabels(x.inner)
+		}
+		return x.grouping, true
+	case *rangeNode:
+		return x.grouping, x.by
+	}
+	return nil, false
 }
 
 // stages checks the pipeline's stages: one parser stage at most, named

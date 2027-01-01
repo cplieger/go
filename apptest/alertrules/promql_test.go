@@ -250,11 +250,11 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 		},
 		{
 			"a grouping label no family carries", `sum by (pool) (rate(app_request_seconds_count[5m])) > 0`,
-			[]string{"alertrules: rule 7 (line 34) of promql.yaml: its expr groups by a label no family the rule reads carries"},
+			[]string{"alertrules: rule 7 (line 34) of promql.yaml: its expr groups by a label that what it groups does not have"},
 		},
 		{
 			"an on label no family carries", `app_build_info and on (pod) up`,
-			[]string{"alertrules: rule 7 (line 34) of promql.yaml: its expr groups by a label no family the rule reads carries"},
+			[]string{"alertrules: rule 7 (line 34) of promql.yaml: its expr matches two sides by a label that is not there"},
 		},
 		{"a label label_replace defines", `max by (zone) (label_replace(app_build_info, "zone", "$1", "version", "(.*)")) > 0`, nil},
 		{"a value the family serves", `app_errors_total{kind="fetch"} > 0`, nil},
@@ -562,11 +562,14 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 		},
 		{
 			"two grouping labels no family carries are one finding", `sum by (pool, zone) (rate(app_request_seconds_count[5m])) > 0`,
-			[]string{"alertrules: rule 7 (line 34) of promql.yaml: its expr groups by 2 labels no family the rule reads carries"},
+			[]string{"alertrules: rule 7 (line 34) of promql.yaml: its expr groups by 2 labels that what it groups does not have"},
 		},
 		{
-			"a label in two grouping clauses counts once", `sum by (pool) (app_build_info) and on (pool) up`,
-			[]string{"alertrules: rule 7 (line 34) of promql.yaml: its expr groups by a label no family the rule reads carries"},
+			"a label in a grouping and in a match counts for each", `sum by (pool) (app_build_info) and on (pool) up`,
+			[]string{
+				"alertrules: rule 7 (line 34) of promql.yaml: its expr groups by a label that what it groups does not have",
+				"alertrules: rule 7 (line 34) of promql.yaml: its expr matches two sides by a label that is not there",
+			},
 		},
 		{
 			"the second selector is named by its number", `app_build_info > 0 and on (job, instance) app_missing_total > 0`,
