@@ -128,6 +128,7 @@ type Backups struct {
 	failed time.Time
 	keep   map[string]Keep
 	on     map[string]time.Time // when the nightly ones of a file were switched on again
+	lost   bool                 // nobody has said how to go on after a loss, so no night makes one
 	checks map[string]time.Time // when a night has last read each live file
 	roomed time.Time            // when a night has last looked for room to give back, or the start of the app
 
@@ -219,7 +220,7 @@ func (b *Backups) keeps(why Reason) map[string]int {
 	defer b.mu.Unlock()
 	all := map[string]int{}
 	for _, f := range b.c.Store.Files {
-		if n := b.keep[f.Name].of(why); n > 0 {
+		if n := b.most(f.Name, why); n > 0 {
 			all[f.Name] = n
 		}
 	}
@@ -236,6 +237,7 @@ const again = 15 * time.Minute
 // the room of deleted rows. Ask again at least once an hour, since a person can change the
 // hour and a clock can be set.
 func (b *Backups) Next(ctx context.Context, now time.Time, hour int) time.Time {
+	b.learnLost()
 	b.setPlan(now, hour) // before a slow share is asked
 	if err := b.refresh(ctx); err != nil {
 		b.c.log().Warn("backup.folder.unreadable", "error", err)
@@ -304,7 +306,32 @@ func (b *Backups) missing(at time.Time) bool {
 }
 
 func (b *Backups) lacks(file string, at time.Time) bool {
-	return b.keep[file].of(Nightly) > 0 && b.files[file].LastNightly.Before(at)
+	return b.most(file, Nightly) > 0 && b.files[file].LastNightly.Before(at)
+}
+
+// most is how many stay of a file. b.mu is held.
+func (b *Backups) most(file string, why Reason) int {
+	if why == Nightly && b.lost {
+		return 0
+	}
+	return b.keep[file].of(why)
+}
+
+// learnLost asks the store whether a person still has to choose after a loss. Backups of an
+// empty store would stand on top of those they have to choose from.
+func (b *Backups) learnLost() (lost bool) {
+	set := b.c.Open()
+	lost = set != nil && set.Lost()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.lost && !lost { // the nights begin now
+		b.counts(time.Now(), false)
+		for _, f := range b.c.Store.Files {
+			b.on[f.Name] = time.Now()
+		}
+	}
+	b.lost = lost
+	return lost
 }
 
 // record is what stands in a backup.
@@ -333,6 +360,9 @@ type record struct {
 // rows back and checks the live files with
 // [sqlitestore.DB.Check], also when it had no backup to make.
 func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backup, all error) {
+	if b.learnLost() && why != Nightly {
+		return nil, sqlitestore.ErrLost
+	}
 	if len(b.keeps(why)) == 0 && why != Nightly {
 		return nil, ErrNotKept
 	}
