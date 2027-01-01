@@ -46,33 +46,103 @@ func (r ProblemReason) String() string { return string(r) }
 
 // Problem is a template file that is left out, or a folder that cannot be read.
 type Problem struct {
-	// File is the file's name in the folder, "" for the folder itself.
+	// File is the file's name, "" for the folder itself.
 	File string
 	// Place is where in the file, as a JSON pointer, or "" for the whole file.
 	Place  string
 	Reason ProblemReason
 }
 
-// Load reads the templates that come with the package and those of the folder
-// dir, one file each. A file named like one that comes along replaces it. When
-// that file is broken, neither is there, and when the folder cannot be read or
+// LoadOption says which templates come with an app.
+type LoadOption func(*loading)
+
+type loading struct {
+	app     fs.FS
+	shipped []string
+	some    bool
+}
+
+// WithTemplates adds templates of the app itself, each <id>.json at the top of files, such as
+// an embed.FS that [fs.Sub] has opened. One named like a template of the package replaces it.
+// A broken one is a [Problem] like any other, so let a test of the app expect none.
+func WithTemplates(files fs.FS) LoadOption {
+	return func(l *loading) { l.app = files }
+}
+
+// WithShipped leaves of the package's own templates those with these IDs, and with no ID none
+// of them. An ID that the package does not have is a [Problem].
+func WithShipped(ids ...string) LoadOption {
+	return func(l *loading) { l.shipped, l.some = ids, true }
+}
+
+// Load reads the templates that come with the package, those of the app and those
+// of the folder dir, one file each. A file of the folder named like one that comes along
+// replaces it. When that file is broken, neither is there, and when the folder cannot be read or
 // holds more than 100 files, no template is: nothing is sent in a form nobody
 // meant. A dir that is "" or does not exist holds none.
-func Load(ctx context.Context, dir string) (*Templates, []Problem) {
-	out := &Templates{byID: map[string]*Template{}}
-	files, _ := fs.ReadDir(shipped, "templates")
-	for _, e := range files {
-		b, _ := shipped.ReadFile("templates/" + e.Name())
-		// A test reads each of them, so none is broken here.
-		if t, bad := parseTemplate(b); bad == nil {
-			out.put(e.Name(), t, false)
+func Load(ctx context.Context, dir string, opts ...LoadOption) (*Templates, []Problem) {
+	var l loading
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&l)
 		}
 	}
-	if dir == "" {
-		return out, nil
+	out := &Templates{byID: map[string]*Template{}}
+	own, _ := fs.Sub(shipped, "templates")
+	bad := out.loadAlong(own) // a test reads each of them, so none is broken here
+	if l.some {
+		bad = append(bad, out.leave(l.shipped)...)
 	}
-	bad := out.loadOwn(ctx, dir)
+	if l.app != nil {
+		bad = append(bad, out.loadAlong(l.app)...)
+	}
+	if dir != "" {
+		bad = append(bad, out.loadOwn(ctx, dir)...)
+	}
 	return out, bad
+}
+
+// leave takes out every template but these.
+func (t *Templates) leave(ids []string) []Problem {
+	all := t.byID
+	t.byID = map[string]*Template{}
+	var bad []Problem
+	for _, id := range ids {
+		if x := all[id]; x != nil {
+			t.byID[id] = x
+		} else {
+			bad = append(bad, Problem{File: id + ending, Reason: ProblemMissing})
+		}
+	}
+	return bad
+}
+
+// loadAlong reads what is compiled into the app.
+func (t *Templates) loadAlong(files fs.FS) []Problem {
+	list, err := fs.ReadDir(files, ".")
+	if err != nil {
+		return []Problem{{Reason: ProblemUnreadable}}
+	}
+	var bad []Problem
+	for _, e := range list {
+		name := e.Name()
+		if !strings.HasSuffix(name, ending) {
+			continue
+		}
+		b, err := fs.ReadFile(files, name)
+		if err != nil {
+			bad = append(bad, Problem{File: name, Reason: ProblemUnreadable})
+			continue
+		}
+		x, p := parseFile(name, b)
+		if p != nil {
+			delete(t.byID, strings.TrimSuffix(name, ending))
+			bad = append(bad, *p)
+			continue
+		}
+		t.put(name, x, false)
+	}
+	return bad
 }
 
 func (t *Templates) put(file string, x *Template, own bool) {
@@ -131,7 +201,7 @@ func jsonFiles(root *os.Root) ([]string, error) {
 }
 
 func readOwn(ctx context.Context, root *os.Root, name string) (*Template, *Problem) {
-	if !filePattern.MatchString(name) {
+	if !filePattern.MatchString(name) { // before the file is opened
 		return nil, &Problem{File: line(name), Reason: ProblemFileName}
 	}
 	f, _, err := filesafe.OpenRegularInRoot(root, name)
@@ -145,6 +215,13 @@ func readOwn(ctx context.Context, root *os.Root, name string) (*Template, *Probl
 		return nil, &Problem{File: name, Reason: ProblemTooLarge}
 	case err != nil:
 		return nil, &Problem{File: name, Reason: ProblemUnreadable}
+	}
+	return parseFile(name, b)
+}
+
+func parseFile(name string, b []byte) (*Template, *Problem) {
+	if !filePattern.MatchString(name) {
+		return nil, &Problem{File: line(name), Reason: ProblemFileName}
 	}
 	t, bad := parseTemplate(b)
 	if bad != nil {

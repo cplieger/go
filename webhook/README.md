@@ -12,6 +12,7 @@ webhook is built for self-hosted apps whose users type in where a message should
 
 - Twelve templates come with it: Discord, Notifiarr, ntfy, Gotify, Telegram, Pushover, Slack, Mattermost, Rocket.Chat, Apprise, Home Assistant, and Generic, which shows every part of the request.
 - Whoever runs your app can add a template, or replace one, by putting a file into a folder.
+- Your app can bring templates of its own, and choose which of the twelve it offers.
 - A template tells your settings page which fields to show, so the page needs no code for any service.
 - The words of a message cannot break the request, call everybody in a channel or hide where a link leads.
 - A text that is too long for the service is shortened, and the link behind it stays whole.
@@ -55,7 +56,7 @@ result := webhook.NewSender(webhook.Config{}).Send(ctx, &discord, values, webhoo
 
 ## API
 
-- Templates: `Load`, `Templates` with `All` and `Get`, `Template` with its `Fields` method, and `Problem` for a file that is left out.
+- Templates: `Load` with `WithTemplates` and `WithShipped`, `Templates` with `All` and `Get`, `Template` with its `Fields` method, and `Problem` for a file that is left out.
 - A person's input: `Values`, `Template.Check`, `Template.Shown`, `Template.Preview` and `Template.Opened`, the same template with every part of the request as a field.
 - Sending: `NewSender`, `Sender.Send`, `Message`, `Result`, `SendTimeout`, `Sender.Check`, which finds an address that may not be reached and sends nothing, and `Reach` with `CheckServer`, which say how far a webhook may go.
 
