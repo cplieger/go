@@ -2,6 +2,12 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A disk that refuses a save has a code of its own
+
+`store_saves_failing` (503) is httpwire's own code now, beside `store_full` and `store_damaged`. It says that the disk with the data refuses a save, as one that is failing or can only be read, and that the handler's first save did not happen. Before, such a save ended as `internal_error`.
+
+You have to do nothing if your app answers the errors of its store through `storewire`: a coming version of it maps them. If a page of yours has a sentence for each code, add one for this. `NewCatalog` refuses a code of your own with this name and another status.
+
 ## The error envelope begins with what a script needs
 
 You have to do nothing but generate again. The part "The error envelope" of the document and of the reference begins with what a script does with `code`, `remediation` and `retry_after_ms`, and when a write can have run although its answer is an error. The rules of the form come after it. Only text has changed, so leave the `Version` of your table as it is.

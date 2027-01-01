@@ -93,6 +93,9 @@ const (
 	// CodeStoreDamaged is a handler's answer when its data store cannot be
 	// read, so only a backup helps.
 	CodeStoreDamaged errcode.Code = "store_damaged"
+	// CodeStoreSavesFailing is a handler's answer when the disk with its data
+	// refuses the save, as one that is failing or can only be read.
+	CodeStoreSavesFailing errcode.Code = "store_saves_failing"
 	// CodeAccountsUnavailable answers while the account store is not open.
 	CodeAccountsUnavailable errcode.Code = "accounts_unavailable"
 	// CodeSealingKeyUnavailable answers a row that seals while the sealing
@@ -197,6 +200,7 @@ var libraryCodes = map[errcode.Code]errcode.Spec{
 	CodeStoreUnavailable:             {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
 	CodeStoreFull:                    {Status: http.StatusInsufficientStorage, Remediation: "The disk with the server's data is full. Free some space on it, then send the request again.", NoEffect: true},
 	CodeStoreDamaged:                 {Status: http.StatusServiceUnavailable, Remediation: "The server cannot read its data. Restore a backup, then send the request again.", NoEffect: true},
+	CodeStoreSavesFailing:            {Status: http.StatusServiceUnavailable, Remediation: "The disk with the server's data takes no change. See whether it is failing or can only be read, then send the request again.", NoEffect: true},
 	CodeAccountsUnavailable:          {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's account store to open, then retry.", NoEffect: true},
 	CodeSealingKeyUnavailable:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's sealing key to load, then retry.", NoEffect: true},
 	CodeWebsocketRequired:            {Status: http.StatusUpgradeRequired, Remediation: "Open a WebSocket at this address, over HTTP/1.1.", NoEffect: true},

@@ -417,16 +417,17 @@ func TestAHandlersStoreUnavailableKeepsNoRecord(t *testing.T) {
 		"no room, and Confirm fails":    {errors.New("disk full"), "store_full", http.StatusInsufficientStorage, 0},
 		"no room, and Confirm reads":    {nil, "store_full", http.StatusInsufficientStorage, 0},
 		"damage, and Confirm fails too": {errors.New("damaged"), "store_damaged", http.StatusServiceUnavailable, 0},
+		"a disk that can only be read":  {errors.New("read-only"), "store_saves_failing", http.StatusServiceUnavailable, 0},
 	} {
 		confirm := tc.confirm
 		t.Run(name, func(t *testing.T) {
 			s := &faultStore{memStore: newMemStore(), confirm: confirm}
 			kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, func(tb *httpwire.Table) {
 				i := slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "jobs.quick" })
-				full, damaged := errors.New("full"), errors.New("damaged")
+				full, damaged, refused := errors.New("full"), errors.New("damaged"), errors.New("read-only")
 				tb.Endpoints[i].Owners = append(tb.Endpoints[i].Owners, &httpwire.Owner{
-					Name: "disk", Sentinels: map[string]error{"ErrFull": full, "ErrDamaged": damaged},
-					Codes: []httpwire.OwnerCode{{Err: full, Code: "store_full"}, {Err: damaged, Code: "store_damaged"}},
+					Name: "disk", Sentinels: map[string]error{"ErrFull": full, "ErrDamaged": damaged, "ErrDisk": refused},
+					Codes: []httpwire.OwnerCode{{Err: full, Code: "store_full"}, {Err: damaged, Code: "store_damaged"}, {Err: refused, Code: "store_saves_failing"}},
 				})
 			})
 			closed := true
