@@ -82,7 +82,7 @@ func TestOpenKeyFile_whileTheFileNeverStays(t *testing.T) {
 	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
 		writes++
 		var next string
-		next, last, _ = keyFileAgain(t, real)
+		next, last = keyFileAgain(t, real)
 		if err := os.Rename(next, path); err != nil {
 			t.Error(err)
 		}
@@ -95,12 +95,13 @@ func TestOpenKeyFile_whileTheFileNeverStays(t *testing.T) {
 }
 
 // keyFileAgain is keyFileIn inside a stubbed write.
-func keyFileAgain(t *testing.T, real func(context.Context, *os.Root, string, []byte, ...filesafe.WriteOption) (filesafe.Result, error)) (path string, data []byte, id string) {
+func keyFileAgain(t *testing.T, real func(context.Context, *os.Root, string, []byte, ...filesafe.WriteOption) (filesafe.Result, error)) (path string, data []byte) {
 	t.Helper()
 	stub := writeFileInRoot
 	writeFileInRoot = real
 	defer func() { writeFileInRoot = stub }()
-	return keyFileIn(t)
+	path, data, _ = keyFileIn(t)
+	return path, data
 }
 
 func TestCreate_whileTheKeyFileComesBack(t *testing.T) {
