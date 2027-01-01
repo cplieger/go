@@ -119,6 +119,7 @@ func (s *scope) decide(ctx context.Context, action string, orKey bool) (e *Error
 // askGuard is what the guard says of the caller, and person_required for one
 // it is not asked about.
 func (s *scope) askGuard(ctx context.Context, action string, orKey bool) (byGuard bool, err error) {
+	says := "this action needs a signed-in session"
 	switch g := s.api.o.guard; s.p.kind {
 	case ShapeSession:
 		if pg, ok := g.(PersonGuard); ok {
@@ -126,9 +127,12 @@ func (s *scope) askGuard(ctx context.Context, action string, orKey bool) (byGuar
 		}
 		return false, nil
 	case ShapeKey:
-		if kg, ok := g.(KeyActionGuard); ok && orKey && kg.KeyMay(ctx, action) {
-			return false, nil
+		if kg, ok := g.(KeyActionGuard); ok && orKey {
+			if kg.KeyMay(ctx, action) {
+				return false, nil
+			}
+			says = "this action needs a signed-in session, or an API key with the right for it"
 		}
 	}
-	return false, &Error{Code: CodePersonRequired, Message: "this action needs a signed-in session"}
+	return false, &Error{Code: CodePersonRequired, Message: says}
 }
