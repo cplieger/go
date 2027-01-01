@@ -2,6 +2,7 @@ package sqlitestore
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/cplieger/go/measure/v3"
@@ -40,8 +41,11 @@ func (f *figures) read(ctx context.Context, e *measure.Emitter, s *Set) error {
 		if err != nil {
 			continue // the app knows it from its start
 		}
-		st, _ := d.State(ctx) // beside an error it has what is known, and the page is needed most then
-		if err := ctx.Err(); err != nil {
+		st, err := d.State(ctx)
+		if errors.Is(err, ErrClosed) {
+			continue
+		}
+		if err != nil {
 			return err
 		}
 		f.emit(e, file.Name, &st)

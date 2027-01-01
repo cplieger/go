@@ -17,13 +17,14 @@ Then ask each file and the backups in the one function that says what is wrong w
 ```go
 s, err := db.State(ctx)
 if err != nil {
-    logger.Warn("app.state.unread", "error", err)
+    return err // the store is closed, or ctx has ended
 }
 all := slices.Concat(s.Conditions, backups.State(time.Now()).Conditions)
-conditionLog.Record(all, s.Unasked...) // of health.NewConditionLog
+all = known.Fill(all, s.Unasked...) // known is one health.LastKnown for the app
+conditionLog.Record(all)            // of health.NewConditionLog
 ```
 
-Beside an error `Conditions` has what is known all the same, such as saves that fail. `Unasked` has the codes of which nobody can tell now, such as the room on a disk that has gone. One of them was perhaps there before, so do not say that it is over.
+`Unasked` has the codes of which nobody can tell now, such as the room on a disk that has gone. One of them was perhaps there before, so do not say that it is over. `health.LastKnown` keeps it, for your status page, your figures and the log alike. `Why` is the reason, for your log. `State` returns no error for it, because `Conditions` has all the rest, such as saves that fail.
 
 You write the words for each code on your page. The library has none.
 
@@ -63,4 +64,4 @@ A backup that has failed is tried again after 15 minutes. So let an alert for `b
 
 | Code | Level | What it means | Facts |
 | --- | --- | --- | --- |
-| `settings_invalid` | problem | a stored value is not valid any more, such as after an update. What rests on it does not run until a person has saved the section anew | `fields_count` |
+| `settings_invalid` | problem | a stored value is not valid any more, such as after an update. What rests on it does not run, or goes by a safe value of your app, until a person has saved the section anew | `fields_count` |
