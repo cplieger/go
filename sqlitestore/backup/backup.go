@@ -314,14 +314,17 @@ func (b *Backups) Nights(ctx context.Context, at func() (hour int, zone *time.Lo
 			_, _ = b.Run(ctx, Nightly, "") // told already
 			wait = time.Minute             // whatever Next says now
 		}
-		for until := time.Now().Add(min(wait, b.asks())); time.Now().Before(until); b.notice(ctx) {
-			t := time.NewTimer(min(time.Until(until), time.Minute))
+		start := time.Now()
+		left := func() time.Duration { return min(wait, b.asks()) - time.Since(start) } // one by hand can fail meanwhile
+		for left() > 0 {
+			t := time.NewTimer(min(left(), time.Minute))
 			select {
 			case <-t.C:
 			case <-ctx.Done():
 				t.Stop()
 				return
 			}
+			b.notice(ctx)
 		}
 	}
 }

@@ -65,8 +65,14 @@ func TestState_aFailedOneByHandIsRedWhileTheFolderTakesNothing(t *testing.T) {
 		if left, err := filepath.Glob(filepath.Join(a.c.Dir, "*.try*")); err != nil || len(left) > 0 {
 			t.Errorf("the folder has %v, %v, want no small file", left, err)
 		}
+		time.Sleep(20 * time.Minute)
+		try(backup.ByHand) // the next look was to come in more than half an hour
+		is("one more has failed", true, true)
+		time.Sleep(16 * time.Minute)
+		synctest.Wait()
+		is("a quarter of an hour later", true, false)
 
-		time.Sleep(9 * time.Hour)
+		time.Sleep(8*time.Hour + 30*time.Minute)
 		synctest.Wait()
 		is("a night has failed", true, true)
 		try(backup.ByHand)
