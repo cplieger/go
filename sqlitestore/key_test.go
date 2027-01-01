@@ -167,6 +167,37 @@ func TestNewKey_whoseFileNeverCame(t *testing.T) {
 	check("the old file now", old, false, true)
 }
 
+// The first key is announced when it is made, and its file goes before any start has seen it. A
+// second key takes its place and is used. Then the first file is found.
+func TestCheckKey_anOlderKeyThatWasOnlyAnnounced(t *testing.T) {
+	first, second := sealed.New([32]byte{1}), sealed.New([32]byte{2})
+	s := create(t, keyed(t))
+	for _, step := range []struct {
+		when    string
+		k       *sealed.Sealer
+		newer   bool
+		prepare func() error
+	}{
+		{"no key file", nil, false, func() error {
+			run(t, db(t, s, "app"), "insert into doors values('front', 'sealed')")
+			return s.NewKey(t.Context(), first)
+		}},
+		{"the second key", second, false, func() error { return s.NewKey(t.Context(), second) }},
+		{"the first file is found", first, true, nil},
+		{"a person goes on with it", first, false, func() error { return s.NewKey(t.Context(), first) }},
+		{"the second file after that", second, true, nil},
+	} {
+		if step.prepare != nil {
+			if err := step.prepare(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := s.CheckKey(t.Context(), step.k); err != nil || got.Foreign || got.Newer.IsZero() == step.newer {
+			t.Errorf("%s: CheckKey() = %+v, %v, want a later key: %t", step.when, got, err, step.newer)
+		}
+	}
+}
+
 // The key is lost, a backup without secrets comes back, and the app makes a new key for it. Then
 // somebody goes back to the secrets from before, which that key does not open.
 func TestCheckKey_backToWhatALostKeySealed(t *testing.T) {

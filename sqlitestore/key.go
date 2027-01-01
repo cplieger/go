@@ -41,12 +41,12 @@ type Key struct {
 func (s *Set) CheckKey(ctx context.Context, k interface{ KeyIDs() sealed.KeyIDs }) (Key, error) {
 	n, had, damaged := s.sealedWith(ctx)
 	all, names := Key{Sealed: n}, keyNames(k)
-	fits, announced := false, false
-	var last, ours int64
+	fits := false
+	var last, ours, announced int64
 	for id, at := range had {
 		last = max(last, at)
 		if slices.Contains(names, id) {
-			fits, announced, ours = true, announced || at < 0, max(ours, at)
+			fits, announced, ours = true, max(announced, -at), max(ours, at)
 		}
 	}
 	switch {
@@ -55,7 +55,7 @@ func (s *Set) CheckKey(ctx context.Context, k interface{ KeyIDs() sealed.KeyIDs 
 	case n > 0 && len(had) > 0 && !fits:
 		all.Foreign = true
 		return all, damaged
-	case n > 0 && ours < last && !announced:
+	case n > 0 && ours < last && announced < last: // an announcement from before the last key has no say
 		all.Newer = time.UnixMilli(last)
 		return all, damaged
 	case damaged == nil && n == 0: // the keys from before no longer matter
@@ -131,8 +131,8 @@ func (s *Set) noteKeys(ctx context.Context, names []string, how noting) (all err
 		if err == nil && (lacks || how == noteNew) { // at nearly every start nothing is due
 			due = append(due, d)
 		}
-		for _, was := range had { // the clock can be behind
-			at = max(at, max(was, -was)+int64(len(names)))
+		for _, was := range had { // the clock can be behind, and one that was only announced says nothing
+			at = max(at, was+int64(len(names)))
 		}
 		all = errors.Join(all, err)
 	}
