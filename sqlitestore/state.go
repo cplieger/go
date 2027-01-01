@@ -7,9 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/cplieger/go/health/v2"
+	"github.com/cplieger/go/sqlitestore/internal/testhook"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -36,7 +40,9 @@ type State struct {
 	// when the first of them was since the last save that has changed a row on the disk, or
 	// zero. What the app itself refuses, a rule of a table or a caller who gives up is none.
 	// When nobody saves after a refusal, the store tries a small write itself every minute,
-	// and FailingSince is zero again once that is on the disk.
+	// and FailingSince is zero again once that is on the disk. Once an hour, while somebody asks
+	// for the state, it also writes a small file beside the store, and a disk that refuses that
+	// counts too.
 	Failed       uint64
 	FailingSince time.Time
 	// Waiting is how many saves wait for their turn.
@@ -59,6 +65,7 @@ type State struct {
 type counts struct {
 	saves, notSaved, long, failed uint64
 	failingSince                  time.Time
+	byTry                         bool // no save has failed since then, only the small file
 	took                          time.Duration
 	waiting                       int
 }
@@ -69,14 +76,14 @@ func (n *counts) ended(start time.Time, saved, wrote bool, refusal error) (byDis
 	if saved {
 		n.saves++
 		if wrote {
-			n.failingSince = time.Time{}
+			n.failingSince, n.byTry = time.Time{}, false
 		}
 		return false
 	}
 	n.notSaved++
 	if refused(refusal) {
 		n.failed++
-		n.failingSince = cmp.Or(n.failingSince, start)
+		n.failingSince, n.byTry = cmp.Or(n.failingSince, start), false
 		return true
 	}
 	return false
@@ -85,6 +92,67 @@ func (n *counts) ended(start time.Time, saved, wrote bool, refusal error) (byDis
 // quiet is for how long nobody has been refused when the store tries the disk itself.
 const quiet = time.Minute
 
+// hourly is how often the store looks whether the disk takes anything. More often would keep a
+// disk awake that is meant to sleep.
+const hourly = time.Hour
+
+// tryHourly writes a small file beside the store once an hour. Else an app that saves seldom
+// would learn of a full disk, or of one that turned read-only, from the person whose save it
+// refuses. It is no save: one that fails at its last step would stop the store.
+func (d *DB) tryHourly() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.over || d.failed != nil || !d.n.failingSince.IsZero() || time.Since(d.tried) < hourly {
+		return
+	}
+	d.tried = time.Now()
+	d.trial = time.AfterFunc(0, d.trySmall)
+}
+
+// trySmall has the verdict of the disk about a small file, and tries again in a minute while
+// that is the only thing that has failed.
+func (d *DB) trySmall() {
+	u, err := d.enter("try of the disk")
+	if err != nil {
+		return
+	}
+	defer d.leave(u)
+	if d.inPlace() != nil { // that is told as it is
+		return
+	}
+	err = writeSmall(d.path + ".try")
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch {
+	case noDisk(err):
+		if d.n.failingSince.IsZero() {
+			d.n.failingSince, d.n.byTry = time.Now(), true
+		}
+		d.tryLater()
+	case d.n.byTry:
+		d.n.failingSince, d.n.byTry = time.Time{}, false
+	}
+}
+
+// writeSmall writes a file to the disk and takes it away again.
+func writeSmall(p string) error {
+	if h := testhook.SmallFile.Load(); h != nil {
+		return (*h)()
+	}
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec,nolintlint // beside the app's own file
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(strings.Repeat("try ", 4096)) // too much for a file system that keeps small ones with their names
+	return errors.Join(err, f.Sync(), f.Close(), os.Remove(p))
+}
+
+// noDisk says that the disk takes nothing. Any other error, such as too many open files, says
+// nothing about it.
+func noDisk(err error) bool {
+	return slices.ContainsFunc([]error{unix.ENOSPC, unix.EDQUOT, unix.EROFS, unix.EIO}, func(is error) bool { return errors.Is(err, is) })
+}
+
 // tryLater has the store try the disk after a while. In a file with few saves one refusal
 // would otherwise say for days that the disk takes nothing. d.mu is held.
 func (d *DB) tryLater() {
@@ -92,7 +160,11 @@ func (d *DB) tryLater() {
 		d.trial.Stop()
 	}
 	if !d.over && d.failed == nil {
-		d.trial = time.AfterFunc(quiet, d.tryDisk)
+		try := d.tryDisk
+		if d.n.byTry {
+			try = d.trySmall
+		}
+		d.trial = time.AfterFunc(quiet, try)
 	}
 }
 
@@ -166,6 +238,7 @@ func (d *DB) State(ctx context.Context) (State, error) {
 	}
 	d.wrong(&s)
 	s.Why = errors.Join(noRoom, noSize, plain(noLog))
+	d.tryHourly()
 	if over || errors.Is(noSize, ErrClosed) {
 		return s, ErrClosed
 	}

@@ -41,6 +41,7 @@ type DB struct {
 	unsaid  []func()      // for the log
 	n       counts
 	trial   *time.Timer          // the store's own try, while the disk refuses saves
+	tried   time.Time            // when the store has last written its small file
 	max     int64                // the limit of the file
 	soft    int64                // that of the app
 	damaged time.Time            // since when, by the last check
@@ -98,7 +99,7 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &DB{name: f.Name, set: s, path: p, dir: s.c.Dir, parts: f.Parts, gone: f.Gone, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan *conn, readerCount), stopped: make(chan struct{}), closing: make(chan struct{}), epoch: newEpoch(), since: map[string]time.Time{}, uses: map[*use]struct{}{}}
+	d := &DB{name: f.Name, set: s, path: p, dir: s.c.Dir, parts: f.Parts, gone: f.Gone, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan *conn, readerCount), stopped: make(chan struct{}), closing: make(chan struct{}), epoch: newEpoch(), since: map[string]time.Time{}, uses: map[*use]struct{}{}, tried: time.Now()}
 	if d.w, err = openConn(ctx, p, writing); err != nil {
 		return nil, err
 	}
