@@ -70,3 +70,12 @@ func oneNote(t *testing.T) (*DB, func(context.Context, *Tx) error) {
 		return err
 	}
 }
+
+// SQLite has the same words for a file that it cannot open to read.
+func TestRead_neverEndsWithWhatASaveEndsWith(t *testing.T) {
+	d, note := oneNote(t)
+	err := d.Read(t.Context(), note) // a read that writes is READONLY for SQLite
+	if err == nil || errors.Is(err, ErrDisk) {
+		t.Errorf("Read() error = %v, want one that is not %v", err, ErrDisk)
+	}
+}

@@ -362,7 +362,7 @@ func (d *DB) written() (rows int64) {
 }
 
 func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) error {
-	tx, committing, hooks := &Tx{c: d.w, epoch: d.epoch}, false, testhook.For(d)
+	tx, committing, hooks := &Tx{c: d.w, epoch: d.epoch, saves: true}, false, testhook.For(d)
 	// Runs after a panic or runtime.Goexit in fn too, and the panic goes on.
 	defer func() {
 		if !committing {
@@ -371,7 +371,7 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 			_ = d.takeBack() // what it finds stops the file, and the save has failed anyway
 		}
 	}()
-	if d.refusal = known(d.w.do(ctx, "begin immediate")); d.refusal != nil {
+	if d.refusal = unsaved(d.w.do(ctx, "begin immediate")); d.refusal != nil {
 		return d.refusal
 	}
 	d.w.app.Store(true)
