@@ -38,10 +38,11 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 	if !filepath.IsAbs(to) {
 		return errors.New("sqlitestore: a backup needs an absolute path")
 	}
-	if e := d.enter(); e != nil {
+	u, e := d.enter("backup")
+	if e != nil {
 		return e
 	}
-	defer d.leave()
+	defer d.leave(u)
 	ctx, ended := d.long(ctx)
 	defer ended(&err)
 	done, err := d.noBackup(ctx)
@@ -437,10 +438,11 @@ func check(ctx context.Context, c *conn) ([]string, error) {
 // under way, and lets none begin. [State.DamagedSince]
 // has the outcome until the next one.
 func (d *DB) Check(ctx context.Context) (problems []string, err error) {
-	if e := d.enter(); e != nil {
+	u, e := d.enter("check")
+	if e != nil {
 		return nil, e
 	}
-	defer d.leave()
+	defer d.leave(u)
 	ctx, ended := d.long(ctx)
 	defer ended(&err)
 	done, err := d.noBackup(ctx) // nor a rewrite, whose log could not get shorter
