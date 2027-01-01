@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## The store remembers that nobody could sign in
+
+The page on backups told you to write down for `KeepAll` that nobody can sign in, and to go on saying true for 24 hours. The store does both now ([Who may do what](backups.md#who-may-do-what)).
+
+1. Let `KeepAll` say only whether nobody can sign in now.
+2. Take out the 24 hours and the note that you keep for it. If you leave them in, the backups stay one day longer.
+
 ## An API key can have the right for the backups and for the way in
 
 `backupapi.New` and `reachapi.New` take an access for API keys too, with a right of its own. Nothing changes for an app that leaves its access as it is. To let somebody give a key such a right:
