@@ -648,6 +648,8 @@ func troubleOf(err error) Trouble {
 		return TroubleFolderGone
 	case errors.Is(err, sqlitestore.ErrNoRoom), errors.Is(err, sqlitestore.ErrFull):
 		return TroubleNoRoom
+	case errors.Is(err, sqlitestore.ErrLost):
+		return TroubleLost
 	default:
 		return TroubleFailed
 	}

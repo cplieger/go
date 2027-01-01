@@ -193,7 +193,7 @@ var libraryCodes = map[errcode.Code]errcode.Spec{
 	CodeIdempotencyStoreFull:         {Status: http.StatusServiceUnavailable, Remediation: "Retry after earlier requests on this account finish.", NoEffect: true},
 	CodeUpgradeRequired:              {Status: http.StatusBadRequest, Remediation: "Install the client release the message names.", NoEffect: true},
 	CodeHeldLimit:                    {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request or stream to end, then retry.", NoEffect: true},
-	CodePersonRequired:               {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session; an API key cannot.", NoEffect: true},
+	CodePersonRequired:               {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session. An API key cannot, unless the message says that it needs a right for it.", NoEffect: true},
 	CodeStoreUnavailable:             {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
 	CodeStoreFull:                    {Status: http.StatusInsufficientStorage, Remediation: "The disk with the server's data is full. Free some space on it, then send the request again.", NoEffect: true},
 	CodeStoreDamaged:                 {Status: http.StatusServiceUnavailable, Remediation: "The server cannot read its data. Restore a backup, then send the request again.", NoEffect: true},

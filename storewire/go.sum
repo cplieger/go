@@ -1,7 +1,7 @@
 github.com/cplieger/go/core v1.0.0-dev.21 h1:Xf91+tnlYJcGK6hlXEQ51Gwfyyvg18sgOpkNpGbCEsw=
 github.com/cplieger/go/core v1.0.0-dev.21/go.mod h1:FnD53nYilmQUwmG0mqWiQi0Fbo7jGRWtFO6noBApFlQ=
-github.com/cplieger/go/health/v2 v2.1.0-dev.21 h1:5Y5dzeQRNb4583u2Z5Lu6QAALGQWTB5gqUZ5JSGZDAE=
-github.com/cplieger/go/health/v2 v2.1.0-dev.21/go.mod h1:+bLmDExfVXiVWZgu4uoNivKxvOCyUnSuBlNeYXJdQPA=
+github.com/cplieger/go/health/v2 v2.1.0-dev.29 h1:wrGkcofu00NlWib9V16b1H0vLA+Plp2cNZWNfwcNqDs=
+github.com/cplieger/go/health/v2 v2.1.0-dev.29/go.mod h1:xFbtmrG+AvMDj6/Ru2rMka1Il40TXlkOPZCfJ+abtCg=
 github.com/cplieger/go/httpserver/v3 v3.0.0-dev.98 h1:nLiw4KVml8BD7Rx+kUR6TDicI1yYMBG+cYOH1Vadezs=
 github.com/cplieger/go/httpserver/v3 v3.0.0-dev.98/go.mod h1:acFHtgAY/7c0h+3fpqk2k0JdukJvIQ/Ocg+UA/sagSY=
 github.com/cplieger/go/httpwire v1.0.0-dev.140 h1:m2BVQCiJrJhBNPYQ6EuBRoCro0f/IXxdzDcsi8zElu8=
@@ -10,8 +10,8 @@ github.com/cplieger/go/measure/v3 v3.0.0-dev.8 h1:gnP0LcuozggCzcMtRmR9nJjCB8sqJO
 github.com/cplieger/go/measure/v3 v3.0.0-dev.8/go.mod h1:eaRTrJbcxUd/CtwKxNTVoJ4c3O30mNc/wJmQsSNGUmA=
 github.com/cplieger/go/proxyrule v1.0.0-dev.4 h1:mhhQ31OTDZ/XhY/z+pepKWC8QNLAUsvLiO3VBbFcNPw=
 github.com/cplieger/go/proxyrule v1.0.0-dev.4/go.mod h1:6kvFtOfgxOIicJN5KVXHPhiNZkIGzOVCkYhJaFJkPAc=
-github.com/cplieger/go/sqlitestore v1.0.0-dev.50 h1:8lbMjvSdnUcdCUyMYlmAG5znqVfokieBc80MdrH8Nfc=
-github.com/cplieger/go/sqlitestore v1.0.0-dev.50/go.mod h1:qc5SjYSAcsvxET8bjTaQ8Zow3X/EPje1MyzMu93HwCY=
+github.com/cplieger/go/sqlitestore v1.0.0-dev.63 h1:FvqRhjP0WCumj0/k8wG62uVEqwENUPJWsjS7+ofzxjo=
+github.com/cplieger/go/sqlitestore v1.0.0-dev.63/go.mod h1:RZnHdionrQwUC9B57kXZIotklai6TewOT8zBhanEbv0=
 github.com/cplieger/go/sse/v3 v3.0.0-dev.55 h1:9tbf5wvGSG5AACn6Y767gCk05Cy+oDF/gZHgqrTXPow=
 github.com/cplieger/go/sse/v3 v3.0.0-dev.55/go.mod h1:Wo3EtGbboeTcd5oL+7BJTu9BPgfav982DGvXzglL4T0=
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.29 h1:qI0JAh6eKlng4jWzTy+D7Ruxnb9n5HemgpcchdTEDjA=
