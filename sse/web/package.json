@@ -80,6 +80,6 @@
   },
   "overrides": {
     "qs": "^6.17.2",
-    "minimatch": "^11.0.28"
+    "minimatch": "^11.0.30"
   }
 }
