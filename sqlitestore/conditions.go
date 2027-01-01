@@ -106,6 +106,15 @@ func ConditionCodes() health.Codes {
 	}
 }
 
+// Unreadable is the condition [CondUnreadable] of a file that nobody can read since then, and why
+// is the error that says so. [Set.Conditions] has it of a file that did not open. An app makes it
+// itself where it has no [Set], as after an [Open] that has failed, or has shut a file.
+func Unreadable(file string, since time.Time, why error) health.Condition {
+	c := health.Condition{Code: CondUnreadable, ID: file, Level: health.LevelProblem, Since: since.UTC().Truncate(time.Second), Unhealthy: true}
+	c.Facts.SetText("reason", reason(why))
+	return c
+}
+
 // Conditions says what is wrong with the whole store: what [DB.State] has of each file, and a
 // [CondUnreadable] for one that did not open. unasked are the codes of which nobody can tell now,
 // all of them once the store is closed or ctx has ended. err is why, for the log, and what is in
@@ -115,9 +124,7 @@ func (s *Set) Conditions(ctx context.Context) (all []health.Condition, unasked [
 	for _, f := range s.c.Files {
 		d, e := s.DB(f.Name)
 		if e != nil && !errors.Is(e, ErrClosed) {
-			c := health.Condition{Code: CondUnreadable, ID: f.Name, Level: health.LevelProblem, Since: s.taken.UTC().Truncate(time.Second), Unhealthy: true}
-			c.Facts.SetText("reason", reason(e))
-			all = append(all, c)
+			all = append(all, Unreadable(f.Name, s.taken, e))
 			continue
 		}
 		var st State

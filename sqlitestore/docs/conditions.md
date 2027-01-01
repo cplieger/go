@@ -51,6 +51,8 @@ The `ID` is the name of the file, so two files of one app stay apart. The one th
 | `store_disk_low` | warning | the disk has less room than the file is large, or less than 256 MB. An update or a backup may not fit | `disk_free_bytes`, `needed_bytes` |
 | `store_log_long` | warning | SQLite's log is longer than 64 MB, because a read stays open or the disk is slow | `log_bytes` |
 
+When `Open` itself ends with an error, no `Set` is there to ask. An app that goes on all the same, to show what is wrong, makes the condition of each file with `sqlitestore.Unreadable(file, since, err)`.
+
 The `reason` of `store_unreadable` decides what helps, so give each its own words:
 
 | Reason | What helps |
