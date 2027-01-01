@@ -102,3 +102,74 @@ func TestWithExpected_aNewFileIsNeverRenamed(t *testing.T) {
 		t.Errorf("the file: %v, %v, want one name and 0600", fi, err)
 	}
 }
+
+// A server makes the link, its answer is lost, and the client's next try finds the name taken.
+func TestWithExpected_aLinkWhoseAnswerIsLost(t *testing.T) {
+	old := rootLink
+	rootLink = func(root *os.Root, from, to string) error {
+		if err := old(root, from, to); err != nil {
+			return err
+		}
+		return old(root, from, to)
+	}
+	t.Cleanup(func() { rootLink = old })
+	path := filepath.Join(t.TempDir(), "key")
+	if res, err := WriteFile(t.Context(), path, []byte("one"), WithExpected(nil)); err != nil || !res.Durable {
+		t.Errorf("WriteFile = %+v, %v, want the file it has written", res, err)
+	}
+	if left, err := filepath.Glob(filepath.Join(filepath.Dir(path), "*")); err != nil || len(left) != 1 {
+		t.Errorf("left: %v, %v", left, err)
+	}
+}
+
+// Nobody can tell what lies there, so nothing is written and nobody is said to have changed it.
+func TestStillExpected_nobodyCanTell(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c := &cfg{expectSet: true}
+	if err := c.stillExpected(root, "key", "key"); err == nil || errors.Is(err, ErrRaced) {
+		t.Errorf("a look that cannot tell = %v, want an error and no ErrRaced", err)
+	}
+}
+
+// A symlink that somebody puts there after the write has begun stays, wherever it leads.
+func TestWithExpected_aSymlinkThatCame(t *testing.T) {
+	dir := t.TempDir()
+	path, moved := filepath.Join(dir, "key"), filepath.Join(dir, "moved")
+	old := rootLink
+	t.Cleanup(func() { rootLink = old })
+	rootLink = func(root *os.Root, from, to string) error {
+		if err := os.Symlink("moved", path); err != nil { // it leads nowhere yet
+			t.Error(err)
+		}
+		return old(root, from, to)
+	}
+	if _, err := WriteFile(t.Context(), path, []byte("new"), WithExpected(nil)); !errors.Is(err, ErrRaced) {
+		t.Errorf("a write where a symlink came = %v, want ErrRaced", err)
+	}
+	// Now it leads to the very file that a write has seen at the name.
+	if err := os.WriteFile(moved, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seen, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := (&cfg{expectSet: true, expect: seen}).stillExpected(root, "key", path); !errors.Is(err, ErrRaced) {
+		t.Errorf("the look at a symlink to the same file = %v, want ErrRaced", err)
+	}
+	if fi, err := os.Lstat(path); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+		t.Errorf("the symlink is gone: %v, %v", fi, err)
+	}
+}

@@ -88,8 +88,8 @@ func TestOpenKeyFile_whileTheFileNeverStays(t *testing.T) {
 		}
 		return real(ctx, root, name, data, opts...)
 	})
-	if _, err := OpenKeyFile(t.Context(), path); !errors.Is(err, ErrKeyFileChanged) || writes != readTries {
-		t.Errorf("OpenKeyFile = %v after %d tries, want ErrKeyFileChanged after %d", err, writes, readTries)
+	if _, err := OpenKeyFile(t.Context(), path); !errors.Is(err, ErrKeyFileChanged) || writes != 3 {
+		t.Errorf("OpenKeyFile = %v after %d tries, want ErrKeyFileChanged after 3", err, writes)
 	}
 	wantAt(t, path, last)
 }
