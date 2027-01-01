@@ -28,6 +28,20 @@ func KeyFileGone() Code {
 	return c
 }
 
+// KeyFileUnusable returns the shared code for a key file that lies at its path and that the app
+// cannot read a key out of. Its fact reason says why, since each reason asks a person for
+// another step: "damaged" for a file that holds no key, an empty one included, "wrong_owner"
+// for one that belongs to another user than the app's, as a copy that root has made,
+// "no_access" for one that the app may not read, and "other". It is urgent. It is listed as
+// KeyFileMissing is.
+func KeyFileUnusable() Code {
+	c := keyFileCode("key_file_unusable", "Where the key file lies.",
+		"The key file is there, and the app cannot read a key out of it, so it goes on without the passwords and keys it has stored, and makes no new key, since the stored values need the old one.")
+	c.Urgent = true
+	c.Facts = append(c.Facts, FactSpec{Name: "reason", Kind: FactText, Values: []string{"damaged", "wrong_owner", "no_access", "other"}, Meaning: "Why it cannot be used."})
+	return c
+}
+
 func keyFileCode(name, path, meaning string) Code {
 	return Code{
 		Name: name, Level: LevelProblem, Meaning: meaning,

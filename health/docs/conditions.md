@@ -148,6 +148,17 @@ Two ways lead out of both:
 - **The right file is put back,** with the app stopped. The condition stays until the next start, since the app holds no key before.
 - **It is lost for good,** and a person says so. Delete the sealed values from the store first, and then call `Create`. The person enters the passwords again. Do both under one lock, and look first whether the key is still missing: a second click would otherwise delete what was entered since the first.
 
+`health.KeyFileUnusable()` is the code `key_file_unusable`, for a key file that lies at its path and that your app cannot read a key out of. Without it the app says nothing, or `key_file_missing`, and a person who has just put the file back is told to put it back. It is a `problem`, urgent, with the facts `path` and `reason`. Each reason asks for another step, so give each its own sentence:
+
+| `reason` | What is wrong | What helps |
+| --- | --- | --- |
+| `damaged` | The file holds no key, as an empty one | The right file from a backup |
+| `wrong_owner` | The file or its folder belongs to another user than your app's, as a copy that root has made | `chown` to the app's user |
+| `no_access` | Your app may not read it | The file's permissions |
+| `other` | Anything else, such as another program that holds the file, or a disk that fails | The line in the log |
+
+Raise it for an error of `OpenKeyFile`. `UnusableReason(err)` of [`sealed`](../../core/sealed/docs/key-file.md) gives the word.
+
 `health.KeyFileGone()` is the code `key_file_gone`, for a key file that went away while the app runs: somebody deleted its folder, or a disk went. **It asks for the opposite of `key_file_missing`.** The key is still in memory, and a restart loses it for good. So its words begin with that: write the file again before the app stops. It is a `problem` with the fact `path`, and urgent, so it reaches every screen.
 
 `KeyFile.InPlace` of [`sealed`](../../core/sealed/docs/key-file.md) finds it. Ask it as often as your other conditions, and raise this one while the answer matches `sealed.ErrKeyFileGone`. Offer `KeyFile.PutBack` beside it, and never raise `key_file_missing` for it.
