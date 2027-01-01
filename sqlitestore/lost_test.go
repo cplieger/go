@@ -279,6 +279,15 @@ func TestCreate_besideWhatNobodyCanRead(t *testing.T) {
 	c.Signs = []string{loop}
 	if _, err := sqlitestore.Create(t.Context(), c); !errors.Is(err, syscall.ELOOP) {
 		t.Errorf("Create() error = %v, want %v", err, syscall.ELOOP)
+	} else if got := sqlitestore.PlaceOf(err); got != loop {
+		t.Errorf("PlaceOf() = %q, want %q", got, loop)
+	}
+	c.Signs = []string{filepath.Join(loop, "*", "app-*.db")}
+	if _, err := sqlitestore.Create(t.Context(), c); sqlitestore.PlaceOf(err) != loop {
+		t.Errorf("PlaceOf() = %q, want the folder above the star, %q", sqlitestore.PlaceOf(err), loop)
+	}
+	if got := sqlitestore.PlaceOf(sqlitestore.ErrLost); got != "" {
+		t.Errorf("PlaceOf() of another error = %q, want nothing", got)
 	}
 }
 

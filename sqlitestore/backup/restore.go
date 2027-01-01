@@ -104,7 +104,7 @@ func (b *Backups) lookUp(ctx context.Context, c Choice) ([]sqlitestore.Restoring
 		if err != nil {
 			return nil, fmt.Errorf("backup: %q: %w", name, err)
 		}
-		if why := map[Fit]error{StoreDamaged: sqlitestore.ErrDamaged, StoreNewer: sqlitestore.ErrNewer, StoreOtherApp: sqlitestore.ErrOther}[x.Fits]; why != nil {
+		if why := map[Fit]error{StoreDamaged: sqlitestore.ErrDamaged, StoreNoAccess: ErrNoAccess, StoreNewer: sqlitestore.ErrNewer, StoreOtherApp: sqlitestore.ErrOther}[x.Fits]; why != nil {
 			return nil, fmt.Errorf("backup: %q: %w", name, why)
 		}
 		all[i] = sqlitestore.Restoring{File: x.File, Backup: filepath.Join(dir, name), WithoutToday: slices.Contains(c.WithoutToday, x.File)}

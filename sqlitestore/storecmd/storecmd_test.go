@@ -391,6 +391,39 @@ func TestExplain(t *testing.T) {
 	}
 }
 
+// Somebody has brought the backups to a new server with sudo, so the copies belong to root. They are
+// as good as before, and a person has to hear what to do.
+func TestRun_aCopyMadeByRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	name := first(store(t, c, storecmd.Done, "", "backup"))[0]
+	p := filepath.Join(c.Dir, name)
+	if err := os.Chmod(p, 0); err != nil {
+		t.Fatal(err)
+	}
+	me := strconv.Itoa(os.Getuid())
+	store(t, c, storecmd.Done, name+"  ", "backups")
+	store(t, c, storecmd.Done, "cannot be taken back yet: user "+me+" may not read it", "backups")
+	store(t, c, storecmd.Failed, "user "+me+" may not read it. Nothing was changed. On the host, give that user the file", "restore", name)
+	if err := os.Chmod(p, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store(t, c, storecmd.Done, "Taken back", "restore", name)
+
+	closed := filepath.Join(filepath.Dir(c.Dir), "closed")
+	if err := errors.Join(os.Mkdir(closed, 0), os.RemoveAll(c.Store.Dir), os.RemoveAll(c.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	c.Store.Signs = []string{filepath.Join(closed, "notes-*.db")}
+	_, err := sqlitestore.Create(t.Context(), c.Store)
+	if got := storecmd.Explain("notes", err); !strings.Contains(got, "user "+me+", who may not look into "+closed) || strings.Contains(got, "data folder") {
+		t.Errorf("Explain(%v) = %q", err, got)
+	}
+}
+
 // Behind an update that has changed the part with the people, nobody knows who was removed.
 func TestRun_goingBackAsksFirst(t *testing.T) {
 	data := t.TempDir()

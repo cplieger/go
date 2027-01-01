@@ -731,7 +731,7 @@ func contents(ctx context.Context, db *sqlitestore.DB, q sqlitestore.Queryer) (w
 func (b *Backups) thin(dir string, x Backup, have []Backup, most int) (err error) {
 	kept := 1
 	for _, o := range inOrder(have) {
-		if o.Fits == StoreDamaged || o.File != x.File || o.Store != x.Store || o.Why != x.Why {
+		if slices.Contains([]Fit{StoreDamaged, StoreNoAccess}, o.Fits) || o.File != x.File || o.Store != x.Store || o.Why != x.Why {
 			continue
 		}
 		same := x.Why == Nightly && !o.ahead() && (oneNight(o.Made, x.Made) || o.digest == x.digest && o.KeyID == x.KeyID)
