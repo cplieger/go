@@ -111,9 +111,12 @@ The names at the end say what a finding rests on. When none of them has changed,
 
 `Saved` writes what has to be saved in the same step, and gets the fields that are new. Its error takes the whole save back. What has to happen afterwards, such as starting a source anew, hears of it by `DB.OnSaved` with the name `settings.mail`.
 
-Two functions of the `Set` stand around every write:
+`Who` of the `Set` gives the name for the history. Name an API key beside its person, such as `owner@example.org (API key Setup)`, since one person can have several.
+
+Three functions of the `Set` stand around every write:
 
 - **`Saving` is asked first,** inside the write: for a save, for one that is sent again, and for a file, also one that changes nothing. Use it for what has to be true in the moment of the write, such as that the caller is still an owner. It reads with the write's own `tx` and writes nothing. Its error takes the write back. Name its codes in the set's `Codes`, or map your errors in its `Owners`. A section with `OwnCalls` is saved by your own calls, so ask the same there.
+- **`Noted` hears of every change of a section,** in the same step, for a log that must not miss one, such as who has changed a trusted proxy. It gets the name of the section and the fields that are new, as the history has them: a secret is `secrets.password`, and `secrets.password (kept)` where it goes on with another address than it was given for. It runs for a save and for a file, after the section's own `Saved`, and not where nothing has changed. Write with its `tx` alone, because something after it can still take the write back. Its own error does that too. So one line in the set covers the sections of other packages too, such as those of `backupapi` and `reachapi`. Where your own calls save a section with `OwnCalls`, write the line there.
 - **`Landed` runs when a save or a file is on the disk, before the answer goes out.** Read the values there and take them over: the app then goes by them when the page hears that they are saved. When it fails, the page reads `internal_error` and the save stays. The same save sent again, or the next one, runs it again. One runs at a time, so keep it short. A section with `OwnCalls` takes its values over in your own calls, under a lock that your `Landed` holds too. What may come after the answer belongs into `DB.OnSaved`.
 
 ## Who may do what
