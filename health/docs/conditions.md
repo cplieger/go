@@ -148,6 +148,8 @@ Two ways lead out of both:
 - **The right file is put back,** with the app stopped. The condition stays until the next start, since the app holds no key before.
 - **It is lost for good,** and a person says so. Delete the sealed values from the store first, and then call `Create`. The person enters the passwords again. Do both under one lock, and look first whether the key is still missing: a second click would otherwise delete what was entered since the first.
 
+`health.KeyFileOlder()` is the code `key_file_older`, for a copy of the right key file that was made before the key was changed. `key_file_foreign` would say "of another installation", and the person looks in the wrong place. It is a `problem`, urgent, with the facts `path` and `needed_key_at`, the day of the key that is needed. Its sentence has two ways out: put the newer file in its place, or go on with this one and type in again what was saved since. [`sqlitestore`](../../sqlitestore/docs/key.md) knows it: `Newer` of `Set.CheckKey` is that day.
+
 `health.KeyFileUnusable()` is the code `key_file_unusable`, for a key file that lies at its path and that your app cannot read a key out of. Without it the app says nothing, or `key_file_missing`, and a person who has just put the file back is told to put it back. It is a `problem`, urgent, with the facts `path` and `reason`. Each reason asks for another step, so give each its own sentence:
 
 | `reason` | What is wrong | What helps |
