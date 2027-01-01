@@ -245,13 +245,14 @@ func TestPorts_Visitor(t *testing.T) {
 		"a trusted proxy to the HTTP port":    {[]string{"127.0.0.1"}, true, proxied, signIn{Peer: home, Forwarded: visitor, Secure: true}},
 		"a trusted proxy that names nobody":   {[]string{"127.0.0.1"}, false, proxied[2:], signIn{Peer: home, Secure: true}},
 		"a neighbour of the proxy, by itself": {[]string{"127.0.0.0/8"}, false, nil, signIn{Peer: home, Secure: true}},
+		"a trusted proxy that says nothing":   {[]string{"127.0.0.1"}, false, nil, signIn{Peer: home}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := portsOf(t)
 			c.Settings.TrustedProxies = tt.trusted
 			var p *httpserver.Ports
-			var got []signIn
-			look := func(r *http.Request) { got = append(got, signIn(p.Visitor(r))) }
+			got := make(chan signIn, 2)
+			look := func(r *http.Request) { got <- signIn(p.Visitor(r)) }
 			c.Outer = []httpserver.Middleware{func(next http.Handler) http.Handler {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					look(r)
@@ -271,11 +272,21 @@ func TestPorts_Visitor(t *testing.T) {
 			if tt.plain {
 				url = app.plain("/")
 			}
-			if resp := app.send(t, http.MethodGet, url, "", tt.headers...); resp.StatusCode != http.StatusOK {
+			resp := app.send(t, http.MethodGet, url, "", tt.headers...)
+			if first := <-got; first != tt.want {
+				t.Errorf("before the log: %+v, want %+v", first, tt.want)
+			}
+			if !tt.want.Secure { // the gate refuses it
+				if resp.StatusCode != http.StatusBadRequest || len(got) != 0 {
+					t.Errorf("the port answers %d and asks the app %d times, want 400 and never", resp.StatusCode, len(got))
+				}
+				return
+			}
+			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("the port answers %d %s", resp.StatusCode, resp.Body)
 			}
-			if want := []signIn{tt.want, tt.want}; !slices.Equal(got, want) {
-				t.Errorf("before the log and in the handler: %+v, want %+v", got, want)
+			if last := <-got; last != tt.want {
+				t.Errorf("in the handler: %+v, want %+v", last, tt.want)
 			}
 		})
 	}

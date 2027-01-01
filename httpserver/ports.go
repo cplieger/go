@@ -250,7 +250,7 @@ func (p *Ports) gates(s *Site) (https, plain Middleware, err error) {
 func (p *Ports) server(ctx context.Context, s *Site, gate Middleware) *http.Server {
 	chain := append([]Middleware{p.handlers.count, p.keepArrival}, s.Outer...)
 	chain = append(chain,
-		Logging(append([]LogOption{WithLogger(p.logger), WithClientIPFunc(visitorOf)}, s.Log...)...),
+		Logging(append([]LogOption{WithLogger(p.logger), WithClientIPFunc(func(r *http.Request) string { return p.trusted.arrived(r).res.IP.String() })}, s.Log...)...),
 		Recoverer(append([]RecoverOption{WithRecoverLogger(p.logger), WithRecoverResponder(s.Errors)}, s.Recover...)...),
 		gate)
 	srv := New(Chain(s.Handler, append(chain, s.Inner...)...))
