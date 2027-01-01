@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -453,7 +454,7 @@ func TestRun_endsWithTheSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Settings = all
+	c.Settings = map[string]*settings.Settings{"notes": all}
 	c.Store.Files[0].Parts = append(c.Store.Files[0].Parts, all.Part())
 	set := func(open func(context.Context, sqlitestore.Config) (*sqlitestore.Set, error), language, host string) {
 		t.Helper()
@@ -493,6 +494,48 @@ The settings that count from the next start on. You change them in notes:
 	// Another file comes back with the command of a newer version, which has not started yet.
 	c.Store.Files[0].Parts[0].Steps = append(c.Store.Files[0].Parts[0].Steps, sqlitestore.Step{SQL: "create table more(id integer primary key) strict"})
 	accounts := first(store(t, c, storecmd.Done, "notes-accounts-", "backups"))[1]
-	store(t, c, storecmd.Done, "the settings cannot be shown here: "+sqlitestore.ErrBehind.Error(), "restore", accounts)
+	store(t, c, storecmd.Done, "the settings in notes cannot be shown here: "+sqlitestore.ErrBehind.Error(), "restore", accounts)
 	store(t, c, storecmd.Done, "The next start of this version updates it", "check")
+}
+
+// The sign-in keeps its settings in the file with the accounts, which comes first, and the app its
+// own in another one. Each is read where it is.
+func TestRun_endsWithTheSettingsOfBothFiles(t *testing.T) {
+	c := config(t)
+	words := &settings.Section[languages]{Name: "languages", Default: func() languages { return languages{Default: []string{"en"}} }}
+	mail := &settings.Section[relay]{Name: "relay"}
+	own, err := settings.New("notes", sealed.NewEphemeral(), nil, words)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn, err := settings.New("notes", sealed.NewEphemeral(), nil, mail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Store.Files[0].Parts = append(c.Store.Files[0].Parts, own.Part())
+	c.Store.Files[1].Parts = append(c.Store.Files[1].Parts, signIn.Part())
+	slices.Reverse(c.Store.Files)
+	s, err := sqlitestore.Create(t.Context(), c.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.DB("notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := words.Change(ctx, tx, "ada", func(v *languages) error { v.Default = []string{"de"}; return nil })
+		return err
+	}), s.Close(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	name, _, _ := strings.Cut(store(t, c, storecmd.Done, "by_hand", "backup"), "  ")
+	const mine, both = "\n  languages: {\"default\":[\"de\"]}\n", "in notes:\n  relay: {\"host\":\"\"} (as it comes with the app)\n  languages: {\"default\":[\"de\"]}\n"
+	c.Settings = map[string]*settings.Settings{"notes": own}
+	store(t, c, storecmd.Done, mine, "restore", name)
+	c.Settings["accounts"] = signIn
+	store(t, c, storecmd.Done, both, "back")
+
+	c.Settings["films"] = own
+	store(t, c, storecmd.Failed, "no file with settings", "backup")
 }
