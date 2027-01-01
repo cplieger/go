@@ -38,7 +38,7 @@ What `restore`, `back` and `reset` replace stays for 30 days, and `store back` r
 | `--from=FOLDER` | the backups are in another folder. It works for `backups` and `restore` |
 | `--without-log` | a person has opened the file with another SQLite program, which carries the log into it. It works for `confirm` |
 
-`store backup` removes no older backup, because it does not know how many your app keeps by its settings. Your app removes those beyond that number when a person makes the next one in it. So a script that runs `store backup` again and again has to remove the old ones itself.
+`store backup` removes no older backup, because it does not know how many your app keeps by its settings. Your app removes those beyond that number in the next night.
 
 `store restore` takes only files that your app has made with `backup`. A copy of a live file is refused, also when it was made while the app was stopped.
 
