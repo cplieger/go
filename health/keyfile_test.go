@@ -9,15 +9,20 @@ import (
 func TestKeyFileCodes(t *testing.T) {
 	t.Parallel()
 	for name, code := range map[string]func() health.Code{
-		"key_file_missing": health.KeyFileMissing,
-		"key_file_foreign": health.KeyFileForeign,
-		"key_file_gone":    health.KeyFileGone,
+		"key_file_missing":  health.KeyFileMissing,
+		"key_file_foreign":  health.KeyFileForeign,
+		"key_file_gone":     health.KeyFileGone,
+		"key_file_unusable": health.KeyFileUnusable,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			got := code()
-			if got.Subject != "" || got.Urgent != (name == "key_file_gone") || got.Seen || len(got.Facts) != 1 || got.Facts[0].Optional || got.Facts[0].Reading {
-				t.Errorf("%+v, want a code without instances and one fact that is always there", got)
+			urgent, facts := name == "key_file_gone" || name == "key_file_unusable", 1
+			if name == "key_file_unusable" {
+				facts = 2
+			}
+			if got.Subject != "" || got.Urgent != urgent || got.Seen || len(got.Facts) != facts || got.Facts[0].Optional || got.Facts[0].Reading {
+				t.Errorf("%+v, want a code without instances, urgent: %v, and %d facts that are always there", got, urgent, facts)
 			}
 			codes := health.Codes{got, code()} // a library's list and an app's
 			if err := codes.Validate(); err != nil {
@@ -28,6 +33,12 @@ func TestKeyFileCodes(t *testing.T) {
 				t.Error("Check takes a condition that does not say where the file is")
 			}
 			c.Facts.SetText("path", "/data/key/secret.key")
+			if facts == 2 {
+				if err := codes.Check(c); err == nil {
+					t.Error("Check takes a condition that does not say why")
+				}
+				c.Facts.SetText("reason", "wrong_owner")
+			}
 			if err := codes.Check(c); err != nil {
 				t.Errorf("Check: %v", err)
 			}

@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.93
-	github.com/cplieger/go/sse/v3 v3.0.0-dev.52
+	github.com/cplieger/go/sse/v3 v3.0.0-dev.55
 )
 
 require (
