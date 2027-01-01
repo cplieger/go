@@ -103,6 +103,9 @@ func (a *app) Person(context.Context, string) error {
 	return nil
 }
 
+// KeyMay lets every key take every action, which opens no section without RemoveByKey.
+func (*app) KeyMay(context.Context, string) bool { return true }
+
 func (*app) Codes(httpwire.Access) []errcode.Code { return []errcode.Code{"auth_forbidden"} }
 
 func newApp(t testing.TB, edit ...func(*settingsapi.Set)) *app {

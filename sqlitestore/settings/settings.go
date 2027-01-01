@@ -47,6 +47,7 @@ type Definition interface {
 	same(s Secret, a, b string) (bool, error)
 	offer(ctx context.Context, tx *sqlitestore.Tx, today row, body string, had []string) (again []string, err error)
 	invalid(ctx context.Context, q sqlitestore.Queryer) (errcode.FieldErrors, error)
+	line(ctx context.Context, q sqlitestore.Queryer) (string, error)
 }
 
 type about struct {

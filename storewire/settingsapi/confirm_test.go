@@ -684,7 +684,7 @@ func TestWhoMayConfirm(t *testing.T) {
 		"a person who has signed in before":       {old: true, code: "auth_forbidden"},
 		"without the right of one section":        {lacks: "connections", code: settingsapi.CodeRightMissing, wantReason: "connections"},
 		"without the right to delete":             {lacks: "history.delete", code: settingsapi.CodeRightMissing, wantReason: "history.delete"},
-		"a key where only a person deletes":       {key: true, code: httpwire.CodePersonRequired},
+		"a key where only a person deletes":       {key: true, code: httpwire.CodePersonRequired, wantReason: "shorten_history"},
 		"a key that may delete":                   {key: true, byKey: true},
 		"without the right to read one section":   {lacks: "site_read", code: settingsapi.CodeRightMissing, wantReason: "site_read"},
 		"a key without the right that this takes": {key: true, byKey: true, lacks: "history.delete", code: settingsapi.CodeRightMissing, wantReason: "history.delete"},

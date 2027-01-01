@@ -143,14 +143,14 @@ func (h have) judge(f File) (behind bool, err error) {
 		if slices.Contains(f.Gone, name) {
 			behind = true
 		} else if !slices.ContainsFunc(f.Parts, func(q Part) bool { return q.Name == name }) {
-			return false, fmt.Errorf("%w (%s)", ErrNewer, p.version)
+			return false, fmt.Errorf("%w (%s): this program does not name its part %q", ErrNewer, p.version, name)
 		}
 	}
 	for _, q := range f.Parts {
 		p, there := h[q.Name]
 		switch {
 		case p.step > len(q.Steps):
-			return false, fmt.Errorf("%w (%s)", ErrNewer, p.version)
+			return false, fmt.Errorf("%w (%s): it has %d steps of %q, and this program %d", ErrNewer, p.version, p.step, q.Name, len(q.Steps))
 		case p.sums != sums(q.Steps[:p.step]):
 			return false, fmt.Errorf("%w (%s)", ErrEdited, q.Name)
 		}

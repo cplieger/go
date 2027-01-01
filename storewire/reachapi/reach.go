@@ -79,9 +79,10 @@ type Config struct {
 	Names func(ctx context.Context) (publicURLs, aliases []string, err error)
 	// Logger is slog.Default while nil.
 	Logger *slog.Logger
-	// Save says who may save the section: an owner alone, in their own session, after a
-	// recent full sign-in, as accesswire/signin asks for the settings beside it. The section
-	// decides whom the app believes and what every browser trusts, so [New] refuses less.
+	// Save says who may save the section: an owner after a recent full sign-in, and an API key
+	// that an owner has given the right for it, as accesswire/signin asks for the settings
+	// beside it. The section decides whom the app believes and what every browser trusts, so
+	// [New] refuses an access without a right or without that sign-in.
 	Save httpwire.Access
 }
 
@@ -118,8 +119,8 @@ func New(cfg *Config) (*Section, error) {
 	if cfg.File == nil {
 		return nil, errors.New("reachapi: Config.File is missing")
 	}
-	if a := &cfg.Save; a.Class != httpwire.Session || !a.PersonOnly || a.RecentAuth != httpwire.RecentFullSignIn || a.Scope == "" {
-		return nil, errors.New("reachapi: Config.Save has to ask for a right in a person's session after a recent full sign-in (Scope, Session, PersonOnly, RecentFullSignIn)")
+	if a := &cfg.Save; a.Class != httpwire.Scoped && (a.Class != httpwire.Session || !a.PersonOnly) || a.RecentAuth != httpwire.RecentFullSignIn || a.Scope == "" {
+		return nil, errors.New("reachapi: Config.Save has to ask for a right (Scope) and a person for a recent full sign-in (RecentFullSignIn), and to be Scoped, or a Session with PersonOnly")
 	}
 	return &Section{cfg: *cfg, stored: &settings.Section[Reach]{Name: "reach", Local: true, Default: nothing, Check: check}}, nil
 }

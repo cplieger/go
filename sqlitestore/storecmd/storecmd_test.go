@@ -14,8 +14,10 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
+	"github.com/cplieger/go/sqlitestore/settings"
 	"github.com/cplieger/go/sqlitestore/storecmd"
 )
 
@@ -74,6 +76,9 @@ func store(t *testing.T, c backup.Config, want int, says string, args ...string)
 	if want == storecmd.Done && errs.Len() > 0 {
 		t.Errorf("store %v went well and says to the errors: %s", args, errs.String())
 	}
+	if want != storecmd.Done {
+		return out.String() + errs.String()
+	}
 	return out.String()
 }
 
@@ -128,8 +133,10 @@ func TestRun_whatAPersonHasToKnow(t *testing.T) {
 	store(t, c, storecmd.Failed, "nothing to go back to", "back")
 	store(t, c, storecmd.Failed, "no such backup", "restore", "nobody.db")
 	store(t, c, storecmd.Done, "There is no backup in", "backups")
-	store(t, c, storecmd.Usage, "no command", "repair")
-	store(t, c, storecmd.Usage, "takes no --force", "check", "--force")
+	if said := store(t, c, storecmd.Usage, "no such command", "s3cret"); strings.Contains(said, "s3cret") {
+		t.Errorf("a word that is no command is repeated, and can be a secret: %s", said)
+	}
+	store(t, c, storecmd.Usage, "check does not take one of these options. Write it as: notes store check", "check", "--force")
 	store(t, c, storecmd.Usage, "restore NAME... [--from=FOLDER] [--without-today=FILE]", "restore")
 	store(t, c, storecmd.Failed, "no file", "reset", "nobody")
 	store(t, c, storecmd.Done, "The files of the store are: notes, accounts.")
@@ -201,9 +208,11 @@ func TestRun_theWrongBackupFirst(t *testing.T) {
 
 func TestRun_theShareIsGone(t *testing.T) {
 	c := config(t)
+	own := c.Dir
+	c.Dir = "" // it is the same one
 	with(t, c, sqlitestore.Create, "a")
 	name := first(store(t, c, storecmd.Done, "", "backup"))[0]
-	b, err := backup.New(backup.Config{App: c.App, Dir: c.Dir, Store: c.Store, Open: func() *sqlitestore.Set { return nil }})
+	b, err := backup.New(backup.Config{App: c.App, Store: c.Store, Open: func() *sqlitestore.Set { return nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,10 +221,10 @@ func TestRun_theShareIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	store(t, c, storecmd.Failed, nas+", is not there", "backups")
-	store(t, c, storecmd.Failed, "store backups --from="+c.Dir, "restore", name)
-	store(t, c, storecmd.Done, name, "backups", "--from="+c.Dir)
-	store(t, c, storecmd.Done, "Taken back", "restore", name, "--from="+c.Dir)
-	store(t, c, storecmd.Usage, "takes no --from=", "backups", "--from=")
+	store(t, c, storecmd.Failed, "store backups --from="+own, "restore", name)
+	store(t, c, storecmd.Done, name, "backups", "--from="+own)
+	store(t, c, storecmd.Done, "Taken back", "restore", name, "--from="+own)
+	store(t, c, storecmd.Usage, "backups does not take one of these options. Write it as: notes store backups [--from=FOLDER]", "backups", "--from=")
 }
 
 func TestRun_otherVersions(t *testing.T) {
@@ -307,7 +316,22 @@ func TestRun_namesTheAppWithoutTheWayToIt(t *testing.T) {
 	store(t, c, storecmd.Done, "Stop notes before you use these commands.", "help")
 	store(t, c, storecmd.Done, "docker compose run --rm notes store check", "help")
 	name, _, _ := strings.Cut(store(t, c, storecmd.Done, "by_hand", "backup"), " ")
-	store(t, c, storecmd.Done, "Start notes: it says", "restore", name)
+	store(t, c, storecmd.Done, "Start notes. What was there before", "restore", name)
+}
+
+// An app without passwords asks for none after a restore, so nobody has to wait for that.
+func TestRun_speaksOfPasswordsWhereThereAreSome(t *testing.T) {
+	for name, says := range map[string]string{"an app with none": "Start notes.", "one with some": "Start notes: it says which passwords"} {
+		t.Run(name, func(t *testing.T) {
+			c := config(t, "create table keys(id text primary key, value text) strict")
+			if says != "Start notes." {
+				c.Store.Files[0].Parts[0].Secret = []string{"keys.value"}
+			}
+			with(t, c, sqlitestore.Create, "a")
+			made, _, _ := strings.Cut(store(t, c, storecmd.Done, "by_hand", "backup"), " ")
+			store(t, c, storecmd.Done, says, "restore", made)
+		})
+	}
 }
 
 func TestExplain(t *testing.T) {
@@ -408,4 +432,67 @@ func TestRun_resetTakesAWishBack(t *testing.T) {
 	if n := with(t, c, sqlitestore.Open, "b"); n != 1 {
 		t.Errorf("the new store has %d rows, want 1", n)
 	}
+}
+
+type languages struct {
+	Default []string `json:"default"`
+}
+
+type relay struct {
+	Host string `json:"host"`
+}
+
+// Somebody brings back a backup from before they had changed a setting, and sees at once what
+// the app goes by from then on.
+func TestRun_endsWithTheSettings(t *testing.T) {
+	c := config(t)
+	words := &settings.Section[languages]{Name: "languages", Default: func() languages { return languages{Default: []string{"en"}} }}
+	mail := &settings.Section[relay]{Name: "relay", Local: true, Secrets: []settings.Secret{{Name: "password", For: []string{"host"}}}}
+	keep := &settings.Section[languages]{Name: "never_saved"}
+	all, err := settings.New("notes", sealed.New([32]byte{1}), nil, words, mail, keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Settings = all
+	c.Store.Files[0].Parts = append(c.Store.Files[0].Parts, all.Part())
+	set := func(open func(context.Context, sqlitestore.Config) (*sqlitestore.Set, error), language, host string) {
+		t.Helper()
+		s, err := open(t.Context(), c.Store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := s.DB("notes")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, e1 := words.Change(ctx, tx, "ada", func(v *languages) error { v.Default = []string{language}; return nil })
+			_, e2 := mail.Change(ctx, tx, "ada", func(v *relay) error { v.Host = host; return nil })
+			return errors.Join(e1, e2)
+		}), s.Close(t.Context())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(sqlitestore.Create, "de", "https://ada:x@old.example:8080/hook/y?z=1")
+	store(t, c, storecmd.Done, "by_hand", "backup")
+	set(sqlitestore.Open, "fr", "https://new.example/")
+
+	name := first(store(t, c, storecmd.Done, "notes-", "backups"))[0]
+	const ends = `
+The settings that count from the next start on. You change them in notes:
+  languages: {"default":["de"]}
+  relay: {"host":"https://new.example/"}
+    the backup has {"host":"https://old.example:8080/..."}, which does not count
+  never_saved: {"default":null} (as it comes with the app)
+`
+	if said := store(t, c, storecmd.Done, "Taken back", "restore", name); !strings.HasSuffix(said, ends) {
+		t.Errorf("restore says\n%s\nand should end with%s", said, ends)
+	}
+	store(t, c, storecmd.Done, `languages: {"default":["fr"]}`, "back")
+
+	// Another file comes back with the command of a newer version, which has not started yet.
+	c.Store.Files[0].Parts[0].Steps = append(c.Store.Files[0].Parts[0].Steps, sqlitestore.Step{SQL: "create table more(id integer primary key) strict"})
+	accounts := first(store(t, c, storecmd.Done, "notes-accounts-", "backups"))[1]
+	store(t, c, storecmd.Done, "the settings cannot be shown here: "+sqlitestore.ErrBehind.Error(), "restore", accounts)
+	store(t, c, storecmd.Done, "The next start of this version updates it", "check")
 }

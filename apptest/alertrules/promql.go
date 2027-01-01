@@ -35,6 +35,9 @@ type PromQL struct {
 	Released map[string]string
 	// NoRule maps a code no rule selects to the reason.
 	NoRule map[string]string
+	// QuietErrors maps the name of a line at ERROR that rings nobody to the reason, for an
+	// app that counts its ERROR lines with measure's NewErrorsLogged.
+	QuietErrors map[string]string
 	// Read is the app's own read, over the state the test set up.
 	Read ConditionRead
 	// Codes is the app's condition code list; nil for an app with no conditions.
@@ -72,12 +75,15 @@ func CheckPromQL(t testing.TB, dir string, app PromQL) {
 		named:  map[string]bool{},
 		firing: map[int][]string{},
 	}
+	// Its series come with the lines, so what one Gather served says nothing.
+	delete(c.series, prefix+errorsLoggedSuffix)
 	var findings []string
 	findings = append(findings, c.conditionFamily(decls)...)
 	for i := range rules {
 		findings = append(findings, c.rule(i, &rules[i])...)
 	}
 	findings = append(findings, c.decided(app.NoRule)...)
+	findings = append(findings, c.errorsLogged(prefix, rules, app.QuietErrors)...)
 	if app.Codes != nil {
 		if readErr != nil {
 			t.Fatalf("alertrules: %v", readErr)

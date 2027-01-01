@@ -10,6 +10,8 @@ if len(os.Args) > 1 && os.Args[1] == "store" {
 
 `backupConfig` is the `backup.Config` your app makes its [nightly backups](nightly-backups.md) with. Leave `Open` empty: the command opens the store itself. If your program on the server has another name than your app, put it into `Program`, so that the command names the right one in what it says. In an image without a shell that is the whole line before `store`, such as `docker compose run --rm notes`. A sentence about your app, such as "Stop notes", has its name from `App`.
 
+Make the `sqlitestore.Config` in one function, for your server and for the command. A part that only the server names makes every backup look like one of a newer version, and nobody can take it back. `settings.New` needs a sealer where a section has secrets. For the command `sealed.NewEphemeral()` is enough, since it opens no secret. Leave `KeyID` empty then, or its backups have the name of a key that nobody has.
+
 It needs no shell in your image. With `docker compose run` it has the folders and the user of your app:
 
 ```sh
@@ -31,6 +33,8 @@ As another user the command changes nothing and says so. Files it made could not
 | `store help` | lists the commands and the names of the files |
 
 What `restore`, `back` and `reset` replace stays for 30 days, and `store back` returns to it. Your app reads in `Backups.Last` that a `restore` or `back` was done.
+
+Give your settings as `Settings` in the `backup.Config`. Then `restore` and `back` end with the settings that count from the next start on, one line for each section. So whoever brings back a backup from before they had switched something off sees it before the start. Of a secret the line has only whether it is there.
 
 | Option | When a person needs it |
 | --- | --- |
