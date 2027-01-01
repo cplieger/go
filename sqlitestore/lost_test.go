@@ -192,6 +192,47 @@ func TestReset_ofOneFileIsNoLoss(t *testing.T) {
 	}
 }
 
+// Somebody has mounted two folders below the one for backups, and the data is gone. What others
+// have there is no sign.
+func TestLeft(t *testing.T) {
+	c := config(t, file("app", people...))
+	s := create(t, c)
+	place := t.TempDir()
+	for _, dir := range []string{"nas", "stick", "others", "lost+found"} {
+		if err := os.Mkdir(filepath.Join(place, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"nas/notes-1.db", "nas/notes-2.db", "others/films-1.db", "lost+found/notes-3.db"} {
+		if err := db(t, s, "app").Backup(t.Context(), filepath.Join(place, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closed(t, s)
+	key := filepath.Join(place, "notes.key")
+	if err := errors.Join(os.WriteFile(key, []byte("x"), 0o600), os.WriteFile(filepath.Join(place, "others", "elsewhere"), []byte("/backups/films"), 0o600),
+		os.Mkdir(filepath.Join(place, "nas", "notes-0.db"), 0o700), // nobody can read it as a file
+		os.Symlink(filepath.Join(place, "gone"), filepath.Join(place, "link")), os.RemoveAll(c.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	star := filepath.Join(place, "*", "notes-*.db")
+	c.Signs = []string{key, filepath.Join(place, "notes-*.db"), star, filepath.Join(place, "nobody", "*", "notes-*.db")}
+	if at, err := sqlitestore.Left(t.Context(), c); err != nil || !slices.Equal(at, []string{key, filepath.Join(place, "nas")}) {
+		t.Errorf("Left() = %v, %v, want the key and the one folder with backups of the app", at, err)
+	}
+	c.Signs = []string{star}
+	if _, err := sqlitestore.Create(t.Context(), c); !errors.Is(err, sqlitestore.ErrLost) {
+		t.Errorf("Create() error = %v, want %v", err, sqlitestore.ErrLost)
+	}
+	if err := os.RemoveAll(filepath.Join(place, "nas")); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := sqlitestore.Left(t.Context(), c); err != nil || at != nil {
+		t.Errorf("Left() = %v, %v, want nothing", at, err)
+	}
+	closed(t, create(t, c))
+}
+
 // What cannot be read is no sign that nothing is there.
 func TestCreate_besideWhatNobodyCanRead(t *testing.T) {
 	c := config(t, file("app", people...))

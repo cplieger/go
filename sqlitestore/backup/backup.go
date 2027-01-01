@@ -69,8 +69,8 @@ type Config struct {
 	Open func() *sqlitestore.Set
 	// App is how the names of the files begin, "notes".
 	App string
-	// Program is what a person types before "store" where that is not App, "notesd". The
-	// command names it in what it says.
+	// Program is what a person types before "store" where that is not App: "notesd", or
+	// "docker compose run --rm notes". The command names it in each command it tells of.
 	Program string
 	// Dir is the app's own folder for backups, "backups" beside the live one when it is
 	// empty. It is made when it is missing.
