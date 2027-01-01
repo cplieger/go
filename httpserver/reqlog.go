@@ -470,7 +470,8 @@ func (c *logConfig) emitAccessLog(rec *StatusRecorder, r *http.Request, path, id
 	// Bounded here rather than inside each policy, so the raw default, a
 	// template, a caller's transform, and the fail-closed placeholders all pass
 	// through the same cap — and a policy added later cannot forget it.
-	path = boundLoggedPath(path, c.maxLoggedPath)
+	// So is a line break: slog's own handlers quote it, and an app's handler need not.
+	path = boundLoggedPath(strings.ReplaceAll(strings.ReplaceAll(path, "\n", `\n`), "\r", `\r`), c.maxLoggedPath)
 	args := []any{
 		"method", boundLoggedMethod(r.Method),
 		"path", path,
