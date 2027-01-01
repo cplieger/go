@@ -66,8 +66,8 @@ func TestState_conditions(t *testing.T) {
 	}
 	defer func() { _ = os.Rename(c.Dir+"-away", c.Dir) }()
 	gone, err := d.State(t.Context())
-	if err == nil || !reflect.DeepEqual(gone.Unasked, []string{sqlitestore.CondFull, sqlitestore.CondNearFull, sqlitestore.CondDiskLow}) {
-		t.Errorf("State() without its folder: %v and nothing told of %v, want an error and what goes by a size", err, gone.Unasked)
+	if err != nil || gone.Why == nil || !reflect.DeepEqual(gone.Unasked, []string{sqlitestore.CondFull, sqlitestore.CondNearFull, sqlitestore.CondDiskLow, sqlitestore.CondLogLong}) {
+		t.Errorf("State() without its folder: %v, %v and nothing told of %v, want no error, a reason and what goes by a size", err, gone.Why, gone.Unasked)
 	}
 	if got := codes(t, gone.Conditions); !slices.Equal(got, []string{sqlitestore.CondGone}) {
 		t.Errorf("State() without its folder has %v, want %s", got, sqlitestore.CondGone)
@@ -97,5 +97,25 @@ func TestState_unknownSize(t *testing.T) {
 	left = 100 << 20
 	if s, _ = d.State(ctx); !slices.Equal(codes(t, s.Conditions), []string{sqlitestore.CondDiskLow}) {
 		t.Errorf("State() has %v with 100 MB left, want %s for a file of any size", s.Conditions, sqlitestore.CondDiskLow)
+	}
+}
+
+// A store that is closed has no state, also when its last save has ended in doubt.
+func TestState_closed(t *testing.T) {
+	for name, doubt := range map[string]bool{"in order": false, "after a save whose end nobody knows": true} {
+		t.Run(name, func(t *testing.T) {
+			s := create(t, config(t, file("app", people...)))
+			d := db(t, s, "app")
+			if doubt {
+				defer testhook.Set(d, testhook.Hooks{Commit: func(func() error) error { return errors.New("the disk is gone") }})()
+				if err := add(d, "a"); !errors.Is(err, sqlitestore.ErrUnknown) {
+					t.Fatal(err)
+				}
+			}
+			closed(t, s)
+			if _, err := d.State(t.Context()); !errors.Is(err, sqlitestore.ErrClosed) {
+				t.Errorf("State() of a closed store error = %v, want %v", err, sqlitestore.ErrClosed)
+			}
+		})
 	}
 }

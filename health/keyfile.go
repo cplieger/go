@@ -24,7 +24,7 @@ func KeyFileForeign() Code {
 func KeyFileGone() Code {
 	c := keyFileCode("key_file_gone", "Where the key file has to be, as the app is set up.",
 		"The key file went away while the app runs. The app still has the key in memory, so write the file again before the app stops: after a restart the stored passwords and keys cannot be read any more. Until then no new one can be stored.")
-	c.Urgent = true
+	c.Urgent, c.unhealthy = true, false
 	return c
 }
 
@@ -57,6 +57,6 @@ func KeyFileUnusable() Code {
 func keyFileCode(name, path, meaning string) Code {
 	return Code{
 		Name: name, Level: LevelProblem, Meaning: meaning,
-		Facts: []FactSpec{{Name: "path", Kind: FactText, Meaning: path}},
+		Facts: []FactSpec{{Name: "path", Kind: FactText, Meaning: path}}, unhealthy: true,
 	}
 }
