@@ -34,7 +34,7 @@ As another user the command changes nothing and says so. Files it made could not
 
 What `restore`, `back` and `reset` replace stays for 30 days, and `store back` returns to it. Your app reads in `Backups.Last` that a `restore` or `back` was done.
 
-Give your settings as `Settings` in the `backup.Config`. Then `restore` and `back` end with the settings that count from the next start on, one line for each section. So whoever brings back a backup from before they had switched something off sees it before the start. Of a secret the line has only whether it is there.
+Give your settings as `Settings` in the `backup.Config`, by the name of the file that has them. An app whose sign-in keeps its settings in another file gives both: `{"notes": all, "accounts": signIn}`. Then `restore` and `back` end with the settings that count from the next start on, one line for each section. So whoever brings back a backup from before they had switched something off sees it before the start. Of a secret the line has only whether it is there.
 
 | Option | When a person needs it |
 | --- | --- |
