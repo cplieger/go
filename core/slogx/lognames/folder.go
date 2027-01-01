@@ -121,17 +121,18 @@ func (f *folder) keepType(t *ast.TypeSpec) {
 	if !ok {
 		return
 	}
-	f.embeds[of] = nil
+	embeds := f.embeds[of]
 	for _, field := range s.Fields.List {
 		typ := typeName(field.Type)
 		if field.Names == nil {
-			f.embeds[of] = append(f.embeds[of], typ)
+			embeds = append(embeds, typ)
 			f.keepField(typ, owner{of, typ})
 		}
 		for _, n := range field.Names {
 			f.keepField(n.Name, owner{of, typ})
 		}
 	}
+	f.embeds[of] = embeds
 }
 
 func (f *folder) keepField(name string, o owner) {
@@ -266,11 +267,14 @@ func (f *folder) each(do func(in []scope, n ast.Node)) {
 // place is where the message stands among the arguments, when the call is a log line.
 func (f *folder) place(in []scope, call *ast.CallExpr, fun *ast.SelectorExpr) (int, bool) {
 	i, ok := at[fun.Sel.Name]
-	if typ, _ := f.methodOf(in, fun); typ == limited {
-		i, ok = 4, fun.Sel.Name == "Log" // after the logger, the level and the key
-		return i, ok && len(call.Args) > i
+	if !ok {
+		return 0, false
 	}
-	return i, ok && len(call.Args) > i && f.isLine(in, call, fun, i)
+	if typ, _ := f.methodOf(in, fun); typ == limited {
+		i = 4 // after the logger, the level and the key
+		return i, len(call.Args) > i
+	}
+	return i, len(call.Args) > i && f.isLine(in, call, fun, i)
 }
 
 // isLine tells a log line from another method of the same name.
@@ -287,8 +291,9 @@ func (f *folder) isLine(in []scope, call *ast.CallExpr, fun *ast.SelectorExpr, i
 
 // isLogger goes by the type where the package says it, and else by the name.
 func (f *folder) isLogger(in []scope, fun *ast.SelectorExpr) bool {
-	if typ, known := f.methodOf(in, fun); known {
-		return logger.MatchString(typ)
+	if typ, known := f.typeOf(in, fun.X); known {
+		of, _ := f.methodOf(in, fun)
+		return logger.MatchString(typ) || logger.MatchString(of)
 	}
 	found := false
 	ast.Inspect(fun.X, func(n ast.Node) bool {
@@ -301,36 +306,37 @@ func (f *folder) isLogger(in []scope, fun *ast.SelectorExpr) bool {
 }
 
 // methodOf is the type that the method fun belongs to: that of fun.X, or one that it embeds.
-// Of the types of other packages only a logger is known to have it.
+// Of the types of other packages only the methods of a logger are known.
 func (f *folder) methodOf(in []scope, fun *ast.SelectorExpr) (string, bool) {
 	typ, known := f.typeOf(in, fun.X)
-	if !known {
-		return "", false
-	}
-	of, found := f.nearest(typ, func(of string) bool {
-		_, ours := f.embeds[of]
-		return slices.Contains(f.methods[fun.Sel.Name], of) || f.hasField(of, fun.Sel.Name) ||
-			!ours && (of == limited || logger.MatchString(of))
+	method := fun.Sel.Name
+	_, line := at[method]
+	of := f.nearest(typ, func(of string) bool {
+		embeds, ours := f.embeds[of]
+		ours = ours && !slices.Contains(embeds, of) // but for type Logger struct{ *slog.Logger }
+		return slices.Contains(f.methods[method], of) || f.hasField(of, method) ||
+			!ours && (of == limited && method == "Log" || line && logger.MatchString(of))
 	})
-	if !found {
-		return typ, true
-	}
-	return of, true
+	return cmp.Or(of, typ), known
 }
 
 func (f *folder) hasField(of, name string) bool {
-	return slices.ContainsFunc(f.owners[name], func(o owner) bool { return o.of == of })
+	owners := f.owners[name]
+	if _, ours := f.embeds[of]; ours {
+		owners = f.fields[name] // another package can have a type of the same name
+	}
+	return slices.ContainsFunc(owners, func(o owner) bool { return o.of == of })
 }
 
 // nearest is the first type that has what is asked for: typ itself, then those that it embeds,
-// then those that they embed, the order in which Go looks for x.name.
-func (f *folder) nearest(typ string, has func(of string) bool) (string, bool) {
+// then those that they embed, the order in which Go looks for x.name. It is "" for none.
+func (f *folder) nearest(typ string, has func(of string) bool) string {
 	seen := map[string]bool{}
 	for level := []string{typ}; len(level) > 0; {
 		var next []string
 		for _, of := range level {
 			if has(of) {
-				return of, true
+				return of
 			}
 			if !seen[of] {
 				seen[of] = true
@@ -339,7 +345,7 @@ func (f *folder) nearest(typ string, has func(of string) bool) (string, bool) {
 		}
 		level = next
 	}
-	return "", false
+	return ""
 }
 
 // typeOf is the type of a parameter, a receiver or a field, where the package names one.
@@ -359,7 +365,7 @@ func (f *folder) typeOf(in []scope, e ast.Expr) (string, bool) {
 	case *ast.SelectorExpr:
 		owners := f.fields[x.Sel.Name]
 		if typ, known := f.typeOf(in, x.X); known {
-			of, _ := f.nearest(typ, func(of string) bool { return f.hasField(of, x.Sel.Name) })
+			of := f.nearest(typ, func(of string) bool { return f.hasField(of, x.Sel.Name) })
 			owners = slices.DeleteFunc(slices.Clone(owners), func(o owner) bool { return o.of != of })
 		}
 		var types []string
@@ -474,7 +480,7 @@ func (f *folder) fromTable(in []scope, e ast.Expr) (table, bool) {
 		}
 	}
 	if typ, known := f.typeOf(in, x.X); known {
-		typ, _ = f.nearest(typ, func(of string) bool { return f.hasField(of, x.Sel.Name) })
+		typ = f.nearest(typ, func(of string) bool { return f.hasField(of, x.Sel.Name) })
 		return table{typ, x.Sel.Name}, slices.Contains(of, typ)
 	}
 	if len(of) != 1 {

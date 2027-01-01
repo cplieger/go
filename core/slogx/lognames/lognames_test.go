@@ -71,7 +71,11 @@ func TestLook(t *testing.T) {
 		"an embedded method that hides":   {"type a struct{ base }\ntype c struct{ base; warn func(string) }\nfunc (b base) warn(msg string) { log.Warn(msg) }\nfunc (x a) warn(text string) { show(text) }\nfunc (x a) f(y c) { x.warn(\"sure?\"); y.warn(\"sure?\"); x.base.warn(\"it is late\") }", []string{`"it is late"`}, 1},
 		"embedded in a type named a log":  {"type auditLog struct{ base }\nfunc (b base) warn(msg string) { log.Warn(msg) }\nfunc f(x *auditLog) { x.warn(\"it is late\") }", []string{`"it is late"`}, 1},
 		"an embedded logger":              {"type a struct{ *slog.Logger }\ntype c struct{ *slog.Logger }\nfunc (x *a) f(y *c) { x.Info(\"it began\"); x.Logger.Warn(\"it is late\"); y.Info(\"sure?\") }\nfunc (c *c) Info(text string) { show(text) }", []string{`"it began"`, `"it is late"`}, 2},
-		"an embedded limited logger":      {"type a struct{ *slogx.Limited }\nfunc (x *a) f() { x.Log(ctx, log, level, \"a key\", \"it failed\") }", []string{`"it failed"`}, 1},
+		"an embedded limited logger":      {"type a struct{ *slogx.Limited }\ntype auditLog struct{ *slogx.Limited }\nfunc (x *a) f(y *auditLog) { x.Log(ctx, log, level, \"a key\", \"it failed\"); y.Log(ctx, log, level, key, \"store.opened\") }", []string{`"it failed"`}, 2},
+		"embedded beside a logger":        {"type a struct{ *slogx.Limited; *slog.Logger; base }\nfunc (b base) warn(msg string) { log.Warn(msg) }\nfunc (x a) f() { x.Info(\"it began\"); x.InfoContext(ctx, \"it went on\"); x.warn(\"it is late\") }", []string{`"it began"`, `"it went on"`, `"it is late"`}, 3},
+		"embedded under its own name":     {"type Logger struct{ *slog.Logger }\ntype a struct{ *Logger }\nfunc (x *a) f() { x.Info(\"it began\") }", []string{`"it began"`}, 1},
+		"a log with an embedded method":   {"type auditLog struct{ sink }\nfunc (s sink) Info(msg string) { s.write(msg) }\nfunc f(x *auditLog) { x.Info(\"it began\") }", []string{`"it began"`}, 1},
+		"a type of a function as well":    {"type a struct{ base }\nfunc (b base) warn(msg string) { log.Warn(msg) }\nfunc (x *a) f() { x.warn(\"it is late\") }\nfunc g() { type a struct{ n int } }", []string{`"it is late"`}, 1},
 		"a field of what is embedded":     {"type a struct{ base }\ntype base struct{ out *slog.Logger }\ntype c struct{ out *Writer }\nfunc (x *a) f(c *c) { x.out.Info(\"it began\"); c.out.Info(\"it began\") }", []string{`"it began"`}, 1},
 		"a table in what is embedded":     {"type warning struct{ base; n int }\ntype base struct{ msg string }\ntype other struct{ msg string }\nfunc f(w warning) { log.Warn(w.msg) }\nvar one, two = warning{base: base{msg: \"it is late\"}}, other{msg: \"no\"}", []string{`"it is late"`}, 1},
 		"of no name":                      {`func f() { all(func(event string) { log.Info(event) }) }`, []string{runtime}, 1},
@@ -127,6 +131,19 @@ func TestLook_constantOfAnotherPackage(t *testing.T) {
 	}
 	if p.names["store.export.failed"] == "" {
 		t.Errorf("names %v, want the one of events", p.names)
+	}
+}
+
+func TestLook_typeOfTheSameNameElsewhere(t *testing.T) {
+	p, err := look(write(t, map[string]string{
+		"app/app.go": "package app\n\ntype event struct{ base }\ntype base struct{ msg string; out *slog.Logger }\n\nvar late = base{msg: \"it is late\"}\n\nfunc f(e event) { e.out.Info(\"it began\"); log.Info(e.msg) }\n",
+		"web/web.go": "package web\n\ntype event struct{ msg string; out *Writer }\n\nvar shown = event{msg: \"for the page\"}\n",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(p.found, "\n"); len(p.found) != 2 || !strings.Contains(got, `"it is late"`) || !strings.Contains(got, `"it began"`) {
+		t.Errorf("found %q, want the two sentences of app", p.found)
 	}
 }
 
