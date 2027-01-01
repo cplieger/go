@@ -99,7 +99,7 @@ describe("a word", () => {
   });
 });
 
-it("a call is no use of the page, is never answered from a cache, and follows no redirect", async () => {
+it("a call is no use of the page, is never answered from a cache, and asks no other server", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(new Response()));
   vi.stubGlobal("fetch", fetch);
   await request(
@@ -109,7 +109,7 @@ it("a call is no use of the page, is never answered from a cache, and follows no
   );
   vi.unstubAllGlobals();
   const [url, init] = fetch.mock.calls[0] ?? [];
-  expect(url).toEqual(new URL("https://app.example/api/lists/now?kind=inbox&kind=tasks"));
+  expect(url).toBe(`${location.origin}/api/lists/now?kind=inbox&kind=tasks`);
   expect(init).toMatchObject({
     cache: "no-store",
     redirect: "error",
