@@ -20,6 +20,8 @@ backups, err := backup.New(backup.Config{
 	Open:    func() *sqlitestore.Set { return app.store() },
 	Changed: func() { calls.Changed() },              // tells the open pages
 	KeepAll: app.nobodyCanSignIn,                     // then none is removed
+	// The command "store restore" ends with the settings that count then.
+	Settings: map[string]*settings.Settings{"app": sections},
 })
 calls, err = backupapi.New(backupapi.Config{
 	Backups: backups, Store: config, Open: func() *sqlitestore.Set { return app.store() },
