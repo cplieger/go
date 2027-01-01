@@ -25,7 +25,7 @@ As another user the command changes nothing and says so. Files it made could not
 | --- | --- |
 | `store check` | reads every file and says what is wrong. It runs no update |
 | `store backup` | makes a backup of every file, and removes none |
-| `store backups` | lists the backups, and what was replaced and can come back |
+| `store backups` | lists the backups, and what was replaced and can come back. When the folder of your app has none, it lists those in the other folders that `Config.Signs` names |
 | `store restore NAME...` | takes backups back, one for each file, all of them or none |
 | `store back [NAME]` | returns to how the store was before the last update, restore or reset, or to an older state from the list |
 | `store confirm FILE` | takes a file that a person has moved here together with its log |
@@ -39,7 +39,7 @@ Give your settings as `Settings` in the `backup.Config`, by the name of the file
 | Option | When a person needs it |
 | --- | --- |
 | `--without-today=FILE` | this version cannot read today's file. With `restore`, what only that has is lost. With `back`, what was removed since is there again |
-| `--from=FOLDER` | the backups are in another folder. It works for `backups` and `restore` |
+| `--from=FOLDER` | the backups are in another folder, as `store backups` says it. It works for `backups` and `restore` |
 | `--without-log` | a person has opened the file with another SQLite program, which carries the log into it. It works for `confirm` |
 
 `store backup` removes no older backup, because it does not know how many your app keeps by its settings. Your app removes those beyond that number in the next night.
