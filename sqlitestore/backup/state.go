@@ -100,6 +100,8 @@ func (b *Backups) wrong(now time.Time) (all []health.Condition) {
 		}
 		b.since[code.Name] = cmp.Or(b.since[code.Name], now)
 		c := health.Condition{Code: code.Name, Level: code.Level, Since: b.since[code.Name].UTC().Truncate(time.Second)}
+		// A folder that a look has not found can be a NAS that sleeps. One that took no backup is a fault.
+		c.Unhealthy = failed && (code.Name == CondFailed || code.Name == CondFolderGone)
 		if good := b.lastGood(); len(code.Facts) > 0 && !good.IsZero() {
 			c.Facts.SetInstant("last_good_at", good)
 		}

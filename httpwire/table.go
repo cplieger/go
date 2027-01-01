@@ -355,7 +355,7 @@ const (
 // PersonOnlyDescription is the reach of every person-only action, one
 // sentence a generated document writes beside each.
 const PersonOnlyDescription = "Reachable only by a person's own session, stepped up where the row requires recent authentication, " +
-	"or by the owner's admin principal; never by an API key."
+	"or by the owner's admin principal; by an API key only where the row takes keys and the app lets this one do it."
 
 // Derived reports whether t is a table Derive returned, so a generator that
 // requires one need not repeat Derive's checks. A copy of that table is not,

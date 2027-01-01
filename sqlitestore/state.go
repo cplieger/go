@@ -21,7 +21,8 @@ const (
 // State is how a file is. The counts are those since it was opened.
 type State struct {
 	// Bytes is the size of the data with what is still in the log, FreeBytes what
-	// of it is unused and will be used again, LogBytes the size of the log.
+	// of it is unused and will be used again, LogBytes the size of the log. While Why is set
+	// one of these or DiskBytes can be 0 because nobody could ask, so show none then.
 	Bytes, FreeBytes, LogBytes int64
 	// MaxBytes is the limit, the smaller one of [DB.Limit] and [DB.SoftLimit], or [NoLimit].
 	MaxBytes int64

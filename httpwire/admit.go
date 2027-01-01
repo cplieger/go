@@ -70,7 +70,7 @@ func (s *scope) wholeRow(ctx context.Context) (*Error, errcode.Code) {
 		return nil, ""
 	}
 	for _, action := range s.ep.PersonActions {
-		if e, refused := s.person(ctx, action); e != nil {
+		if e, refused := s.person(ctx, action, false); e != nil {
 			return e, refused
 		}
 	}

@@ -10,6 +10,9 @@ import (
 
 // The codes of [State.Conditions].
 const (
+	// CondLost: the data that was here is gone, and nobody has chosen how to go on, as
+	// [Set.Lost] has it.
+	CondLost = "store_lost"
 	// CondUnknown: nobody knows how a save ended, and the file takes no more.
 	CondUnknown = "store_end_unknown"
 	// CondGone: the file or its log was deleted or replaced while it was open, or its disk
@@ -31,6 +34,10 @@ const (
 	CondLogLong = "store_log_long"
 )
 
+// red are the codes that turn the health of the app red: it cannot write where it has to, or its
+// data is not where it was.
+var red = []string{CondLost, CondUnknown, CondGone, CondFailing}
+
 // ConditionCodes are the codes of [State.Conditions], for the list of the app. The ID of a
 // condition is the name of its file.
 func ConditionCodes() health.Codes {
@@ -40,6 +47,7 @@ func ConditionCodes() health.Codes {
 	}
 	const file = "store_file"
 	return health.Codes{
+		{Name: CondLost, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "The data that was here is gone, and nobody has chosen yet between a backup and a fresh start."},
 		{Name: CondUnknown, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "Nobody knows whether the last save is on the disk, and the file takes no more saves and reads until it is opened anew."},
 		{Name: CondGone, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "The file is no longer in its place, so nothing can be saved. Bring the disk or the folder back."},
 		{Name: CondDamaged, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "The last check has found damage in the data. A backup brings it back."},
@@ -66,6 +74,9 @@ func (d *DB) wrong(s *State) {
 			is[code] = since
 		}
 	}
+	if at := d.set.lost.Load(); at != 0 {
+		add(true, CondLost, time.UnixMilli(at))
+	}
 	add(s.Unknown, CondUnknown, time.Time{})
 	add(s.Gone, CondGone, time.Time{})
 	add(!s.DamagedSince.IsZero(), CondDamaged, s.DamagedSince)
@@ -89,7 +100,7 @@ func (d *DB) wrong(s *State) {
 		}
 		since = cmp.Or(since, d.since[code.Name], time.Now())
 		d.since[code.Name] = since
-		c := health.Condition{Code: code.Name, ID: d.name, Level: code.Level, Since: since.UTC().Truncate(time.Second)}
+		c := health.Condition{Code: code.Name, ID: d.name, Level: code.Level, Since: since.UTC().Truncate(time.Second), Unhealthy: slices.Contains(red, code.Name)}
 		for _, f := range code.Facts {
 			c.Facts.SetNumber(f.Name, facts[f.Name])
 		}

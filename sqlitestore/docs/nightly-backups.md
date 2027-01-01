@@ -114,6 +114,8 @@ Make the key of a first start after `Create`, as [The key of your app](key.md) h
 
 End the start with that error, and log `storecmd.Explain`. It names the commands to take a backup back and to begin with nothing. An app whose setup shows the backups to whoever sets it up goes on with `CreateAnew`.
 
+The store remembers that then, so the next start knows it too. `Set.Lost` says so, each file has the condition `store_lost`, and no backup is made or late. A restore ends it, also for a file that had no backup. When the person chooses to begin with nothing, call `Set.StartFresh`.
+
 ## The settings of a backup alone
 
 A person can bring back the settings of a backup and keep the data of today. `Settings` reads them out of a backup as a file, and `Import` of [settings](settings.md) takes it into your app while it runs:

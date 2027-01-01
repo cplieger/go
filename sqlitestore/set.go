@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/go/core/filesafe"
@@ -69,6 +70,7 @@ type Set struct {
 	goes    map[string]bool  // those it takes away
 	left    map[string]error // the files an update had to leave out, and why
 	wrote   time.Time        // the newest write to the live files, by whatever clock
+	lost    atomic.Int64     // since when that is so and nobody has chosen how to go on, or 0
 
 	mu      sync.Mutex
 	dbs     map[string]*DB
@@ -144,8 +146,9 @@ func leftAt(p string) (bool, error) {
 		p, ours = dir, func(name string) bool { is, _ := filepath.Match(names, name); return is }
 	}
 	st, err := os.Stat(p)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+	if errors.Is(err, fs.ErrNotExist) { // a link to a disk that is away is left, too
+		_, err = os.Lstat(p)
+		return err == nil, nil
 	}
 	if err != nil || !st.IsDir() {
 		return err == nil, plain(err)
@@ -273,8 +276,8 @@ func (f *File) valid() error {
 func Create(ctx context.Context, c Config) (*Set, error) { return create(ctx, c, false) }
 
 // CreateAnew is [Create] beside a backup or a key of a store that is gone: for an app whose
-// setup shows the backups first to whoever sets it up, or that a person has told to begin
-// with nothing.
+// setup shows the backups first to whoever sets it up. [Set.Lost] says so then, until that
+// person has chosen.
 func CreateAnew(ctx context.Context, c Config) (*Set, error) { return create(ctx, c, true) }
 
 func create(ctx context.Context, c Config, anew bool) (*Set, error) {
@@ -287,11 +290,12 @@ func create(ctx context.Context, c Config, anew bool) (*Set, error) {
 		s.release()
 		return nil, cmp.Or(err, ErrExists)
 	}
-	if !anew { // take has undone what a power cut left of a restore
-		if err = c.lost(ctx); err != nil {
-			s.release()
-			return nil, err
-		}
+	if err = c.lost(ctx); err != nil && !anew { // take has undone what a power cut left of a restore
+		s.release()
+		return nil, err
+	}
+	if err != nil { // also when a sign cannot be read
+		s.lost.Store(time.Now().UnixMilli())
 	}
 	files := make([]changed, len(c.Files))
 	for i, f := range c.Files {
@@ -300,6 +304,9 @@ func create(ctx context.Context, c Config, anew bool) (*Set, error) {
 	err = s.change(change{By: byBirth, Files: files}, func(string) error { return s.build(ctx, files) })
 	if err == nil {
 		err = s.openAll(ctx)
+	}
+	if err == nil {
+		err = s.learnLost(ctx)
 	}
 	return s.orClose(ctx, err)
 }
@@ -319,7 +326,13 @@ func Open(ctx context.Context, c Config) (*Set, error) {
 		err = orNotMounted(c.Dir, s.nothing())
 	}
 	if err == nil {
+		err = s.learnLost(ctx)
+	}
+	if err == nil {
 		err = s.update(ctx)
+	}
+	if err == nil {
+		err = s.learnLost(ctx)
 	}
 	return s.orClose(ctx, err)
 }
