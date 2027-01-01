@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -349,6 +350,52 @@ func TestOpen_oldFilesGo(t *testing.T) {
 			t.Errorf("after %v the old file is there: %v, want %v", tt.age, err == nil, tt.here)
 		}
 	}
+}
+
+// Somebody's file is gone, or has gone bad, and what the last update has replaced is older than it
+// is kept. The start that finds it out leaves that there: it is the last copy.
+func TestOpen_oldFilesStayWhileOneIsMissing(t *testing.T) {
+	one := config(t, file("app", people...), file("chats", people...))
+	closed(t, create(t, one))
+	two := one
+	more := sqlitestore.Step{SQL: "create table more(x int) strict"}
+	two.Files = []sqlitestore.File{file("app", append(slices.Clone(people), more)...), file("chats", append(slices.Clone(people), more)...)}
+	closed(t, open(t, two))
+	then := time.Now().Add(-60 * 24 * time.Hour)
+	if err := os.Chtimes(filepath.Join(one.Dir, "before-1", "files"), then, then); err != nil {
+		t.Fatal(err)
+	}
+	there := func(when string, want bool) {
+		t.Helper()
+		_, err := os.Stat(filepath.Join(one.Dir, "before-1", "app.db"))
+		if listed := earlier(t, two); (err == nil) != want || (len(listed) == 1) != want {
+			t.Errorf("%s: the old file: %v, listed: %v, want it there %t", when, err, listed, want)
+		}
+	}
+	app, chats, aside := filepath.Join(one.Dir, "app.db"), filepath.Join(one.Dir, "chats.db"), t.TempDir()
+	move := func(from, to string) {
+		t.Helper()
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	move(app, filepath.Join(aside, "app.db"))
+	closed(t, open(t, two))
+	there("one of two is gone", true)
+	move(chats, filepath.Join(aside, "chats.db"))
+	if _, err := sqlitestore.Open(t.Context(), two); !errors.Is(err, sqlitestore.ErrMissing) {
+		t.Errorf("Open() without a file error = %v, want %v", err, sqlitestore.ErrMissing)
+	}
+	there("both are gone", true)
+	move(filepath.Join(aside, "chats.db"), chats)
+	if err := os.WriteFile(app, bytes.Repeat([]byte("bad "), 4096), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, open(t, two))
+	there("one of two is damaged", true)
+	move(filepath.Join(aside, "app.db"), app)
+	closed(t, open(t, two))
+	there("both are back", false)
 }
 
 func TestOpen_partGivenUp(t *testing.T) {

@@ -31,8 +31,8 @@ type Config struct {
 	Files []File
 	// KeepOld is how long the files stay that an update, a restore, [Back] or a reset
 	// has replaced, with everything that was deleted since. They go at the first start
-	// or change after that. Those of an older update go before when the room is
-	// needed. The zero value is 30 days.
+	// after that at which every file opens. Those of an older update go before when the
+	// room is needed. The zero value is 30 days.
 	KeepOld time.Duration
 	// Signs are what only an app that has run before leaves behind, absolute: the file with
 	// its key, and its backups where they are not in "backups" beside the live folder. For
@@ -379,6 +379,9 @@ func Open(ctx context.Context, c Config) (*Set, error) {
 	}
 	if err == nil {
 		err = s.learnLost(ctx)
+	}
+	if err == nil {
+		s.dropOld()
 	}
 	return s.orClose(ctx, err)
 }

@@ -51,9 +51,9 @@ What a person has confirmed for the state of then holds for its data on that day
 
 The files that a change replaces stay in the live folder, in `before-1`, `before-2` and so on. A name never changes and is never given twice while the state is there. `Earlier` lists them, the newest first, and `Back` returns to one by its name. `Past.Fits` is nil for those this version can go back to, so your page offers no other. With `ErrDamaged` a file in it was damaged already when it was replaced. `Back` still returns to it, for a person who wants to rescue that file, but your app cannot open it.
 
-- They stay for 30 days, or for `Config.KeepOld`, and go at the first start or change after that. So a person who took back the wrong backup, and then another one, still gets to where they began.
+- They stay for 30 days, or for `Config.KeepOld`, and go at the first start after that. While a file is missing or damaged they all stay, since one of them can have the last copy. So a person who took back the wrong backup, and then another one, still gets to where they began.
 - An update that damages something, and the one that repairs it the next day, leave you both states from before.
-- When an update or a restore needs room, copies of older updates go first, the oldest before the others. What a person has replaced never goes for that.
+- When an update or a restore needs room, copies of older updates go first, and what is older than its time, the oldest before the others. What has a copy of a file that is missing or damaged today stays. What a person has replaced within its time never goes for that.
 - A change that only brings files, such as a restore on an empty server, has replaced nothing.
 - An older state goes through the steps it lacks, as a backup does.
 - When the clock of the machine was behind while something was replaced, the 30 days begin once it is right.

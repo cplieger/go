@@ -246,6 +246,9 @@ func (r *run) list(ctx context.Context) error {
 	past, e := sqlitestore.Earlier(ctx, r.c.Store)
 	for _, x := range past {
 		until := x.Until.Format(time.DateOnly)
+		if time.Until(x.Until) < 0 {
+			until = "the next start at which every file opens"
+		}
 		if x.By == "update" {
 			until += ", or until the room is needed"
 		}
