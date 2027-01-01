@@ -76,7 +76,7 @@ settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.App
 
 `Read` and `Make` are what you like, and an API key may make a backup, for a script that does so before an update. It makes one in five minutes. A person is not held back. While the nightly run is at work the call may refuse with `backup_running`. After a 202 the attempt waits for its turn, up to an hour. `backups.attempts.get` says how it went.
 
-`Settings` chooses the folder. Give it the `Save` of your settings, an API key among them: the hour and how many backups stay are a section there, so an agent can set all of it up. **Fewer backups take a person.** A day after such a save the next run removes the older ones, so with a stolen key somebody could spoil the data and have every good backup pushed out by a bad one. The same goes for a kind that is switched off or on again: while none is made, the old ones stay, and the first run a day after it is on again removes all but the number it is told. Such a save by a key is refused with `person_required` and the reason `keep_fewer_backups` at each number that is too low, and changes nothing. A person needs the right of `Restore` for it and a full sign-in of a moment ago, as for deleting a backup. Your guard's `Person` answers that for the action `keep_fewer_backups`.
+`Settings` chooses the folder. Give it the `Save` of your settings, an API key among them: the hour and how many backups stay are a section there, so an agent can set all of it up. **Fewer backups take the right of `Restore`.** A day after such a save the next run removes the older ones, so whoever may only save the settings could spoil the data and have every good backup pushed out by a bad one. The same goes for a kind that is switched off or on again: while none is made, the old ones stay, and the first run a day after it is on again removes all but the number it is told. Without the right such a save is refused with `right_missing` at each number that is too low, and changes nothing. A person also needs a full sign-in of a moment ago for it, as for deleting a backup. Your guard's `Person` answers that for the action `keep_fewer_backups`.
 
 Another folder can have backups of this app from before, more than the numbers of now allow. The next run there keeps the newest ones and removes the rest, as in every folder.
 
@@ -88,7 +88,16 @@ No backup is removed either before somebody has [confirmed the settings](setting
 
 Give `Settings` to everybody who has `Restore`, or somebody who brings a backup back cannot choose the folder it lies in.
 
-`Restore` brings a backup back and deletes one. It replaces everything people have made, so `New` refuses an access that an API key could use, that does not ask for a full sign-in of a moment ago (`RecentFullSignIn`), or that names no right.
+`Restore` brings a backup back and deletes one. It replaces everything people have made, so `New` refuses an access that names no right of its own, or that does not ask for a full sign-in of a moment ago (`RecentFullSignIn`). That sign-in is asked of a person alone. An API key that somebody has given the right does the same as they could, without it:
+
+```go
+Restore: httpwire.Access{
+	Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "backups",
+	RecentAuth: httpwire.RecentFullSignIn,
+},
+```
+
+**Name a right that nothing else asks for.** A key that somebody has made for a script that makes backups could bring one back otherwise. `New` refuses a right that `Read`, `Make` or `Settings` has too. If no key is to do any of this, make it a `Session` with `PersonOnly`. A key that saves fewer backups is then refused with `person_required` and the reason `keep_fewer_backups`.
 
 **Write down who did it.** `Before` in the `Config` runs before somebody brings a backup, its settings or an earlier state back, takes that back, deletes a backup or chooses another folder. An error in it stops the call, and nothing is done.
 

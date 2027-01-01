@@ -30,6 +30,7 @@ import (
 	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/internal/silent"
+	"github.com/cplieger/go/sqlitestore/settings"
 )
 
 // Reason is why a backup was made.
@@ -84,6 +85,9 @@ type Config struct {
 	// KeyID names the key that seals the app's secrets, and never is that key. It
 	// is nil when the app seals nothing.
 	KeyID func() string
+	// Settings are those of the app, when it has any. The commands "restore" and "back" end
+	// with them, for a person who brings something back that was switched off since.
+	Settings *settings.Settings
 	// Before is called before each run that has a backup to make, while the store is open,
 	// for what the app puts into the store for it, such as a file that another program
 	// writes. An error makes the run a failed one: such a backup would look like a whole
@@ -670,9 +674,6 @@ func contents(ctx context.Context, db *sqlitestore.DB, q sqlitestore.Queryer) (w
 // count: a new one in the place of a lost one must not push out what is left of
 // that, nor one machine the backups of another.
 func (b *Backups) thin(dir string, x Backup, have []Backup, most int) (err error) {
-	if b.c.KeepAll() {
-		return nil
-	}
 	kept := 1
 	for _, o := range inOrder(have) {
 		if o.Fits == StoreDamaged || o.File != x.File || o.Store != x.Store || o.Why != x.Why {
@@ -682,6 +683,9 @@ func (b *Backups) thin(dir string, x Backup, have []Backup, most int) (err error
 		if !same && kept < most {
 			kept++
 			continue
+		}
+		if b.c.KeepAll() {
+			return err
 		}
 		if e := os.Remove(filepath.Join(dir, o.Name)); e != nil && !errors.Is(e, fs.ErrNotExist) {
 			err = errors.Join(err, filesafe.ReduceOSError(e))
