@@ -55,7 +55,7 @@ func codeSpecs() map[errcode.Code]httpwire.Spec {
 		},
 		CodeRightMissing: {
 			Status: http.StatusForbidden, NoEffect: true,
-			Remediation: "Ask an administrator for the right that the message names.",
+			Remediation: "Use a key that has the right which the message names, or make the call as somebody who has it. An owner can give it.",
 		},
 		CodeNoKey: {
 			Status: http.StatusServiceUnavailable, NoEffect: true,
