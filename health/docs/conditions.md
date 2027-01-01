@@ -255,9 +255,10 @@ There is one check for each code of your list. Its reason is the name of the cod
 - **A library can set the mark** in the conditions it gives you.
 - **In an app without a port,** give the `Signal` of each check to `LoopsOptions.Also`.
 
-Two things to tell the people who run your app:
+Three things to tell the people who run your app:
 
 - Traefik's Docker provider sends nobody to a container that is unhealthy. While the app is red, its page opens by its own port.
+- On Kubernetes, `/healthz` is no address for a liveness probe, since that one restarts the app, and a full disk is no reason for it. A `tcpSocket` probe on the port is enough there. `GET /readyz` is for the readiness probe.
 - A tool that restarts each red container ends an app which could have gone on. When the key file went away together with the folder, such a restart loses the key for good.
 
 ## The metric family
