@@ -168,6 +168,7 @@ type Error struct {
 	cause  *cause // behind Unwrap, so no rendering of this struct carries it
 	File   string // "key file", "lock file", "key directory" or "rotation directory"
 	detail string
+	owner  bool // the file belongs to another user than the app's
 }
 
 func (e *Error) Error() string {
