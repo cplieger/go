@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -19,6 +20,17 @@ func app(files map[string]string) fstest.MapFS {
 // called is small under another name, so a test sees which of two files it has.
 func called(name string) string { return strings.Replace(small, `"Mine"`, `"`+name+`"`, 1) }
 
+// namesBut are the names of ts by their IDs, without one and with another.
+func namesBut(ts *Templates, without, id, name string) map[string]string {
+	out := map[string]string{id: name}
+	for _, x := range ts.All() {
+		if x.ID != without {
+			out[x.ID] = x.Name
+		}
+	}
+	return out
+}
+
 func TestLoad_whatComesWithTheApp(t *testing.T) {
 	all, _ := Load(t.Context(), "")
 	twelve := slices.Sorted(maps.Keys(all.byID))
@@ -31,6 +43,11 @@ func TestLoad_whatComesWithTheApp(t *testing.T) {
 		"the app's beside two of the package": {
 			opts: []LoadOption{WithShipped("ntfy", "generic"), WithTemplates(app(map[string]string{"wake.json": called("Wake"), "readme.md": "x", "sub/other.json": small}))},
 			want: map[string]string{"ntfy": "ntfy", "generic": "Generic", "wake": "Wake"},
+		},
+		"the app's beside all of the package, and one that cannot be read in the place of its own": {
+			opts: []LoadOption{WithTemplates(fstest.MapFS{"wake.json": {Data: []byte(called("Wake"))}, "ntfy.json": {Mode: fs.ModeDir}})},
+			want: namesBut(all, "ntfy", "wake", "Wake"),
+			bad:  []Problem{{File: "ntfy.json", Reason: ProblemUnreadable}},
 		},
 		"the app's alone": {
 			opts: []LoadOption{nil, WithShipped(), WithTemplates(app(map[string]string{"wake.json": called("Wake")}))},

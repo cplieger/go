@@ -78,7 +78,7 @@ func WithShipped(ids ...string) LoadOption {
 // Load reads the templates that come with the package, those of the app and those
 // of the folder dir, one file each. A file of the folder named like one that comes along
 // replaces it. When that file is broken, neither is there, and when the folder cannot be read or
-// holds more than 100 files, no template is: nothing is sent in a form nobody
+// holds more than 100 template files, no template is: nothing is sent in a form nobody
 // meant. A dir that is "" or does not exist holds none.
 func Load(ctx context.Context, dir string, opts ...LoadOption) (*Templates, []Problem) {
 	var l loading
@@ -123,26 +123,50 @@ func (t *Templates) loadAlong(files fs.FS) []Problem {
 	if err != nil {
 		return []Problem{{Reason: ProblemUnreadable}}
 	}
-	var bad []Problem
+	var names []string
 	for _, e := range list {
-		name := e.Name()
-		if !strings.HasSuffix(name, ending) {
-			continue
+		if strings.HasSuffix(e.Name(), ending) {
+			names = append(names, e.Name())
 		}
+	}
+	return t.take(names, false, func(name string) ([]byte, ProblemReason) {
 		b, err := fs.ReadFile(files, name)
 		if err != nil {
-			bad = append(bad, Problem{File: name, Reason: ProblemUnreadable})
-			continue
+			return nil, ProblemUnreadable
 		}
-		x, p := parseFile(name, b)
+		return b, ""
+	})
+}
+
+// take puts each of these files in the place of a template of that name. One that is broken
+// leaves neither.
+func (t *Templates) take(names []string, own bool, read func(name string) ([]byte, ProblemReason)) []Problem {
+	var bad []Problem
+	for _, name := range names {
+		x, p := parseFile(name, read)
 		if p != nil {
 			delete(t.byID, strings.TrimSuffix(name, ending))
 			bad = append(bad, *p)
 			continue
 		}
-		t.put(name, x, false)
+		t.put(name, x, own)
 	}
 	return bad
+}
+
+func parseFile(name string, read func(name string) ([]byte, ProblemReason)) (*Template, *Problem) {
+	if !filePattern.MatchString(name) {
+		return nil, &Problem{File: line(name), Reason: ProblemFileName}
+	}
+	b, why := read(name)
+	if why != "" {
+		return nil, &Problem{File: name, Reason: why}
+	}
+	t, bad := parseTemplate(b)
+	if bad != nil {
+		return nil, &Problem{File: name, Place: bad.at, Reason: bad.why}
+	}
+	return t, nil
 }
 
 func (t *Templates) put(file string, x *Template, own bool) {
@@ -171,17 +195,7 @@ func (t *Templates) loadOwn(ctx context.Context, dir string) []Problem {
 		}
 		return []Problem{{Reason: ProblemUnreadable}}
 	}
-	var bad []Problem
-	for _, name := range names {
-		x, p := readOwn(ctx, root, name)
-		if p != nil {
-			delete(t.byID, strings.TrimSuffix(name, ending))
-			bad = append(bad, *p)
-			continue
-		}
-		t.put(name, x, true)
-	}
-	return bad
+	return t.take(names, true, func(name string) ([]byte, ProblemReason) { return readOwn(ctx, root, name) })
 }
 
 // jsonFiles are the names in the folder that end in .json, sorted.
@@ -200,32 +214,18 @@ func jsonFiles(root *os.Root) ([]string, error) {
 	return all, nil
 }
 
-func readOwn(ctx context.Context, root *os.Root, name string) (*Template, *Problem) {
-	if !filePattern.MatchString(name) { // before the file is opened
-		return nil, &Problem{File: line(name), Reason: ProblemFileName}
-	}
+func readOwn(ctx context.Context, root *os.Root, name string) ([]byte, ProblemReason) {
 	f, _, err := filesafe.OpenRegularInRoot(root, name)
 	if err != nil {
-		return nil, &Problem{File: name, Reason: ProblemUnreadable}
+		return nil, ProblemUnreadable
 	}
 	defer f.Close()
 	b, err := filesafe.ReadBoundedFile(ctx, f, maxFile)
 	switch {
 	case errors.Is(err, filesafe.ErrFileTooLarge):
-		return nil, &Problem{File: name, Reason: ProblemTooLarge}
+		return nil, ProblemTooLarge
 	case err != nil:
-		return nil, &Problem{File: name, Reason: ProblemUnreadable}
+		return nil, ProblemUnreadable
 	}
-	return parseFile(name, b)
-}
-
-func parseFile(name string, b []byte) (*Template, *Problem) {
-	if !filePattern.MatchString(name) {
-		return nil, &Problem{File: line(name), Reason: ProblemFileName}
-	}
-	t, bad := parseTemplate(b)
-	if bad != nil {
-		return nil, &Problem{File: name, Place: bad.at, Reason: bad.why}
-	}
-	return t, nil
+	return b, ""
 }
