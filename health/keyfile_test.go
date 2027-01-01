@@ -12,13 +12,18 @@ func TestKeyFileCodes(t *testing.T) {
 		"key_file_missing":  health.KeyFileMissing,
 		"key_file_foreign":  health.KeyFileForeign,
 		"key_file_gone":     health.KeyFileGone,
+		"key_file_older":    health.KeyFileOlder,
 		"key_file_unusable": health.KeyFileUnusable,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			got := code()
-			urgent, facts := name == "key_file_gone" || name == "key_file_unusable", 1
-			if name == "key_file_unusable" {
+			more := map[string]func(*health.Facts){ // the fact beside the path
+				"key_file_older":    func(f *health.Facts) { f.SetInstant("later_key_at", since) },
+				"key_file_unusable": func(f *health.Facts) { f.SetText("reason", "wrong_owner") },
+			}[name]
+			urgent, facts := more != nil || name == "key_file_gone", 1
+			if more != nil {
 				facts = 2
 			}
 			if got.Subject != "" || got.Urgent != urgent || got.Seen || len(got.Facts) != facts || got.Facts[0].Optional || got.Facts[0].Reading {
@@ -33,11 +38,11 @@ func TestKeyFileCodes(t *testing.T) {
 				t.Error("Check takes a condition that does not say where the file is")
 			}
 			c.Facts.SetText("path", "/data/key/secret.key")
-			if facts == 2 {
+			if more != nil {
 				if err := codes.Check(c); err == nil {
-					t.Error("Check takes a condition that does not say why")
+					t.Error("Check takes a condition without its second fact")
 				}
-				c.Facts.SetText("reason", "wrong_owner")
+				more(&c.Facts)
 			}
 			if err := codes.Check(c); err != nil {
 				t.Errorf("Check: %v", err)
