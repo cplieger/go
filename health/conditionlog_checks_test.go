@@ -13,7 +13,11 @@ func answerOf(t *testing.T, l *ConditionLog) string {
 	t.Helper()
 	w := httptest.NewRecorder()
 	CheckHandler(l.Checks()...).ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", http.NoBody))
-	return strings.TrimSpace(w.Body.String())
+	body := strings.TrimSpace(w.Body.String())
+	if name := w.Header().Get("Health-Failing"); body != fine && !strings.Contains(body, `"`+name+`"`) {
+		t.Errorf("Docker's log would say %q for %s", name, body)
+	}
+	return body
 }
 
 const fine = `{"status":"ok"}`
@@ -60,6 +64,18 @@ func TestConditionLogChecks_oneOfTwo(t *testing.T) {
 	if got := answerOf(t, l); got != fine {
 		t.Errorf("once the marked one is over: %s", got)
 	}
+	red := full(9, 10) // a code without a subject, so both have the id ""
+	red.Unhealthy = true
+	for _, both := range [][]Condition{{full(9, 10), red}, {red, full(9, 10)}} {
+		l.Record(both)
+		if got, want := answerOf(t, l), `{"status":"unhealthy","reasons":["store_full"]}`; got != want {
+			t.Errorf("two alike: %s, want %s", got, want)
+		}
+		l.Record([]Condition{full(9, 10)})
+		if got := answerOf(t, l); got != fine {
+			t.Errorf("once the mark is gone: %s", got)
+		}
+	}
 }
 
 // The codes of the key file know by themselves, since each app makes their conditions itself.
@@ -88,16 +104,21 @@ func TestConditionLogChecks_keyFile(t *testing.T) {
 // /healthz is asked while the app looks at its conditions.
 func TestConditionLogChecks_Concurrent(t *testing.T) {
 	l, _ := newConditionLog(t, ConditionLogOptions{Logger: discard})
+	red := full(9, 10)
+	red.Unhealthy = true
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for range 200 {
-			l.Record([]Condition{full(9, 10)})
 			l.Record(nil)
+			l.Record([]Condition{red})
 		}
 	}()
 	for range 200 {
 		answerOf(t, l)
 	}
 	<-done
+	if got := answerOf(t, l); got == fine {
+		t.Error("the last look was red, and the answer is not")
+	}
 }

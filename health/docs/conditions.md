@@ -231,26 +231,31 @@ Docker shows one thing of an app, healthy or not. Keep it for the machine the ap
 | A work loop has stopped | 503, by [`Loops`](status.md#several-work-loops) |
 | Another service is away or refuses a key, a setting is wrong | 200. The page of the app, its log and its alerts say it |
 
-Set `Unhealthy` in each condition of the second kind where you make it, and add the checks of your [`ConditionLog`](#the-log) to those you have:
+Set `Unhealthy` in each condition of the first two rows where you make it. Then add the checks of your [`ConditionLog`](#the-log), here `said`, to those you have:
 
 ```go
-storeGone := health.Condition{Code: "store_gone", Level: health.LevelProblem, Since: since, Unhealthy: true}
+// In the loop that looks at your conditions:
+if !folderIsThere() {
+	active = append(active, health.Condition{Code: "store_gone", Level: health.LevelProblem, Since: since, Unhealthy: true})
+}
+said.Record(active)
 
+// Where you wire /healthz:
 checks := []health.Check{
 	{Signal: st, Reason: "the app is starting or stopping"},
 }
 mux.Handle("GET /healthz", health.CheckHandler(append(checks, said.Checks()...)...))
 ```
 
-There is one check for each code of your list, and the name of the code is the reason: `503 {"status":"unhealthy","reasons":["store_gone"]}`. The name holds no path and nobody's name, which matters, since `/healthz` answers everybody.
+There is one check for each code of your list, and the name of the code is the reason: `503 {"status":"unhealthy","reasons":["store_gone"]}`. Docker's health log names it too. The name holds no path and nobody's name, which matters, since `/healthz` answers everybody.
 
-- **The checks read memory alone,** what the last `Record` saw. Before the first one all of them pass. A condition that [nobody can judge now](#what-nobody-can-judge-now) keeps its mark.
+- **The checks read memory alone,** what the last `Record` saw. Before the first one all of them pass. A condition that [nobody can judge now](#what-nobody-can-judge-now) keeps its mark. Give the loop that calls `Record` a place in [`Loops`](status.md#several-work-loops): when it hangs, these checks keep their last answer, and only the loop is late.
 - **The mark is on the condition and not on its code,** since one code can be both. A backup folder that is away at night is no fault while no backup is due. It is one when a backup could not be written.
-- **Four codes of the key file need no mark:** `key_file_missing`, `key_file_foreign`, `key_file_older` and `key_file_unusable`. With `key_file_gone` the app still has the key and can do everything, and a restart would lose it, so it stays 200.
-- **A library can set the mark** in the conditions it gives you, as [sqlitestore](https://github.com/cplieger/go/tree/dev/sqlitestore) does.
+- **Four codes of the key file need no mark:** `key_file_missing`, `key_file_foreign`, `key_file_older` and `key_file_unusable`. With `key_file_gone` the app still has the key and reads all it has stored. A restart would lose the key, so this one stays 200.
+- **A library can set the mark** in the conditions it gives you.
 - **In an app without a port,** give the `Signal` of each check to `LoopsOptions.Also`.
 
-Some people let a tool restart each container that turns red. That ends an app which could have gone on, and it is their choice.
+Some people let a tool restart each container that turns red. That ends an app which could have gone on, and it is their choice. When the key file went away together with the folder, such a restart loses the key for good.
 
 ## The metric family
 

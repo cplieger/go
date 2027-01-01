@@ -116,10 +116,11 @@ func NewConditionLog(codes Codes, o ConditionLogOptions) (*ConditionLog, error) 
 func (l *ConditionLog) Record(active []Condition, unknown ...string) {
 	lines := l.compare(active, unknown)
 	red := map[string]bool{}
+	for i := range active { // also the second of two alike, of which compare keeps the first
+		red[active[i].Code] = red[active[i].Code] || active[i].Unhealthy
+	}
 	for key, is := range l.standing {
-		if is.unhealthy {
-			red[key.code] = true
-		}
+		red[key.code] = red[key.code] || is.unhealthy
 	}
 	l.red.Store(&red)
 	for _, line := range lines {
@@ -127,15 +128,16 @@ func (l *ConditionLog) Record(active []Condition, unknown ...string) {
 	}
 }
 
-// Checks are the checks of /healthz on the conditions, one for each code of the list with the
-// name of the code as its reason. A check fails while a condition of its code stands that is
+// Checks are the checks of /healthz on the conditions, one for each code of the list, with the
+// name of the code as its name and its reason. A check fails while a condition of its code stands that is
 // Unhealthy, as the last Record saw it. So it asks no store, and before the first Record all of
 // them pass. The conditions KeyFileMissing, KeyFileForeign, KeyFileOlder and KeyFileUnusable are
-// Unhealthy by themselves. Any goroutine may ask.
+// Unhealthy by themselves. Any goroutine may ask; each check reads for itself, so an answer given
+// during a Record can mix two looks.
 func (l *ConditionLog) Checks() []Check {
 	checks := make([]Check, len(l.names))
 	for i, name := range l.names {
-		checks[i] = Check{Reason: name, Signal: SignalFunc(func() bool {
+		checks[i] = Check{Name: name, Reason: name, Signal: SignalFunc(func() bool {
 			red := l.red.Load()
 			return red == nil || !(*red)[name]
 		})}
