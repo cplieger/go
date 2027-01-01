@@ -192,10 +192,11 @@ func (d *DB) asStore(ctx context.Context, do func(asks) error) error {
 		}
 		return do(tx)
 	}
-	if err := d.enter(); err != nil {
+	u, err := d.enter("look of the store")
+	if err != nil {
 		return err
 	}
-	defer d.leave()
+	defer d.leave(u)
 	r, err := d.reader(ctx)
 	if err != nil {
 		return err
@@ -260,11 +261,12 @@ func (d *DB) inTurn(ctx context.Context, do func() error) error {
 	if ctx.Value(saving{}) != nil {
 		return ErrNested
 	}
-	if err := d.enter(); err != nil {
+	u, err := d.enter("save")
+	if err != nil {
 		return err
 	}
 	defer d.say() // after the two below
-	defer d.leave()
+	defer d.leave(u)
 	return d.atTurn(ctx, do)
 }
 
