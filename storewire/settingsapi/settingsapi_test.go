@@ -79,6 +79,8 @@ type app struct {
 	later []sqlitestore.Step
 	// key says that an API key makes the call, and old that the person has signed in long ago.
 	key, old bool
+	// keyMay says that the guard lets a key take an action.
+	keyMay bool
 	// last is the context of the last call in which a right was asked for.
 	last context.Context //nolint:containedctx // a test goes on with it after the call
 	// saved are the calls of Saved.
@@ -102,6 +104,8 @@ func (a *app) Person(context.Context, string) error {
 	}
 	return nil
 }
+
+func (a *app) KeyMay(context.Context, string) bool { return a.keyMay }
 
 func (*app) Codes(httpwire.Access) []errcode.Code { return []errcode.Code{"auth_forbidden"} }
 

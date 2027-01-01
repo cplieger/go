@@ -48,7 +48,7 @@ catalog, err := httpwire.NewCatalog(reachapi.Specs(), yourSpecs)
 
 The calls are `signin.reach.get`, `signin.reach.save` and `signin.reach.save.check`, the same in every app. `Landed` runs after a save of the app's address too, so the ports know the new name before the answer goes out.
 
-`Save` is an owner after a recent full sign-in, and an API key that an owner has given the right for it. `New` refuses an access without a right or without that sign-in. The section decides whom your app believes and which certificate every browser gets, and its answers tell which files the machine has. If no key is to save it, make it a `Session` with `PersonOnly`.
+`Save` is an owner after a recent full sign-in, and an API key that an owner has given the right for it. `New` refuses an access without a right or without that sign-in. Name a right that nothing else in your app asks for, or a key from before could save the section too. It decides whom your app believes and which certificate every browser gets, and its answers tell which files the machine has. If no key is to save it, make it a `Session` with `PersonOnly`.
 
 `reach.OpenPorts` is `httpserver.OpenPorts` with what is saved. Call it once the file of the accounts is open and `signIn.Open` has run, or the ports open without what is saved:
 

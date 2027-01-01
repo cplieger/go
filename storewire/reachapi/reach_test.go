@@ -116,14 +116,15 @@ func (h *home) file() (*sqlitestore.DB, error) {
 // ownerAlone is what accesswire/signin asks for a save.
 var ownerAlone = httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "owner", PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}
 
-func newHome(t *testing.T) *home {
+func newHome(t *testing.T, save ...httpwire.Access) *home {
 	t.Helper()
 	h := &home{t: t}
+	save = append(save, ownerAlone)
 	quiet := slog.New(slog.DiscardHandler)
 	log, rec := capture.New()
 	h.log = rec
 	var err error
-	h.section, err = reachapi.New(&reachapi.Config{File: h.file, Names: h.names, Save: ownerAlone, Logger: log})
+	h.section, err = reachapi.New(&reachapi.Config{File: h.file, Names: h.names, Save: save[0], Logger: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -539,9 +540,15 @@ func TestNew_whoMaySaveTheSection(t *testing.T) {
 			t.Errorf("New takes a section that %s may save", about)
 		}
 	}
-	withKeys := httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "sign_in", RecentAuth: httpwire.RecentFullSignIn}
-	if _, err := reachapi.New(&reachapi.Config{File: h.file, Save: withKeys}); err != nil {
-		t.Errorf("an app whose keys can have the right: %v", err)
+	// An app whose keys can have the right asks for it, and a person for the sign-in as well.
+	withKeys := httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "owner", RecentAuth: httpwire.RecentFullSignIn}
+	h = newHome(t, withKeys)
+	if bad := h.save(false, nil); bad != nil {
+		t.Errorf("refused at %v", bad)
+	}
+	got, _ = h.asked.Load("settings.reach.save")
+	if a, _ := got.(httpwire.Access); a.Class != httpwire.Scoped || a.PersonOnly || a.RecentAuth != httpwire.RecentFullSignIn || a.Scope != "owner" {
+		t.Errorf("the guard is asked for %+v, want %+v", got, withKeys)
 	}
 	if _, err := reachapi.New(&reachapi.Config{Save: ownerAlone}); err == nil {
 		t.Error("New takes a section without a file")

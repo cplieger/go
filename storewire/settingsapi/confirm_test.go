@@ -678,6 +678,7 @@ func TestWhoMayConfirm(t *testing.T) {
 		code       errcode.Code
 		key, old   bool
 		byKey      bool
+		keyMay     bool
 		wantReason string
 	}{
 		"a person who has just signed in":         {},
@@ -686,12 +687,14 @@ func TestWhoMayConfirm(t *testing.T) {
 		"without the right to delete":             {lacks: "history.delete", code: settingsapi.CodeRightMissing, wantReason: "history.delete"},
 		"a key where only a person deletes":       {key: true, code: httpwire.CodePersonRequired},
 		"a key that may delete":                   {key: true, byKey: true},
+		"a key that the guard lets":               {key: true, keyMay: true},
+		"a key that the guard lets, no right":     {key: true, keyMay: true, lacks: "history.delete", code: settingsapi.CodeRightMissing, wantReason: "history.delete"},
 		"without the right to read one section":   {lacks: "site_read", code: settingsapi.CodeRightMissing, wantReason: "site_read"},
 		"a key without the right that this takes": {key: true, byKey: true, lacks: "history.delete", code: settingsapi.CodeRightMissing, wantReason: "history.delete"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := anew(t, deletes(tc.byKey))
-			a.key, a.old, a.lacks = tc.key, tc.old, "nothing"
+			a.key, a.keyMay, a.old, a.lacks = tc.key, tc.keyMay, tc.old, "nothing"
 			if tc.lacks != "" {
 				a.lacks = tc.lacks
 			}

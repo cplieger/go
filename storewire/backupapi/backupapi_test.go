@@ -1498,8 +1498,11 @@ func TestWhoMayDoWhat(t *testing.T) {
 		},
 		"a key and an old sign-in": func(r *httpwire.Access) { *r = keys; r.RecentAuth = 0 },
 		"any key":                  func(r *httpwire.Access) { *r = keys; r.Scope = "" },
+		"a key for the settings":   func(r *httpwire.Access) { *r = keys; r.Scope = maySet.Scope },
+		"a key that makes one":     func(r *httpwire.Access) { *r = keys; r.Scope = mayMake.Scope },
+		"a key that reads":         func(r *httpwire.Access) { *r = keys; r.Scope = mayRead.Scope },
 	} {
-		c := backupapi.Config{Backups: a.b, Open: func() *sqlitestore.Set { return a.set }, Section: backupapi.Section(), SettingsFile: "app", Dir: "/x", Who: func(context.Context) string { return "" }, Restart: func() {}, Settings: maySet, Restore: admin}
+		c := backupapi.Config{Backups: a.b, Open: func() *sqlitestore.Set { return a.set }, Section: backupapi.Section(), SettingsFile: "app", Dir: "/x", Who: func(context.Context) string { return "" }, Restart: func() {}, Read: mayRead, Make: mayMake, Settings: maySet, Restore: admin}
 		if _, err := backupapi.New(c); err != nil {
 			t.Fatal(err)
 		}

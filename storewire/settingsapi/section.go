@@ -465,7 +465,9 @@ func sayable(path string) string {
 func (s *Section[T, S]) lacks(ctx context.Context, set *Set, ask askPerson) error {
 	person, key := s.RemoveAction != "", isKey(ctx)
 	if person && key && !s.RemoveByKey { // whatever its rights are
-		return ask(ctx, s.RemoveAction)
+		if err := ask(ctx, s.RemoveAction); err != nil {
+			return err
+		}
 	}
 	if s.RemoveRight != "" && !set.may(ctx, s.RemoveRight) {
 		return rightMissing("this deletes something, for which you need the right ", s.RemoveRight)

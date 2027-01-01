@@ -97,7 +97,7 @@ Restore: httpwire.Access{
 },
 ```
 
-If no key is to do any of this, make it a `Session` with `PersonOnly`. A key that saves fewer backups is then refused with `person_required` and the reason `keep_fewer_backups`.
+**Name a right that nothing else asks for.** A key that somebody has made for a script that makes backups could bring one back otherwise. `New` refuses a right that `Read`, `Make` or `Settings` has too. If no key is to do any of this, make it a `Session` with `PersonOnly`. A key that saves fewer backups is then refused with `person_required` and the reason `keep_fewer_backups`.
 
 **Write down who did it.** `Before` in the `Config` runs before somebody brings a backup, its settings or an earlier state back, takes that back, deletes a backup or chooses another folder. An error in it stops the call, and nothing is done.
 
