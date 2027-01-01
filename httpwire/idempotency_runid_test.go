@@ -100,9 +100,12 @@ func TestAKeyedRunMintsItsRequestID(t *testing.T) {
 	})
 	t.Run("a row that is not Keyed", func(t *testing.T) {
 		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
-		rec := kf.do(http.MethodGet, "/api/users", "", "", httpserver.HeaderRequestID, inbound)
-		if got := rec.Header().Get(httpserver.HeaderRequestID); got != inbound {
-			t.Errorf("answered %d with X-Request-Id %q, want the inbound %q", rec.Code, got, inbound)
+		// The second has each sign that an id may have.
+		for _, sent := range []string{inbound, "zyxwvutsrqponmlkjihgfedcba-9876543210_ZYXWVUTSRQPONMLKJIHGFEDCBA"} {
+			rec := kf.do(http.MethodGet, "/api/users", "", "", httpserver.HeaderRequestID, sent)
+			if got := rec.Header().Get(httpserver.HeaderRequestID); got != sent {
+				t.Errorf("answered %d with X-Request-Id %q, want the inbound %q", rec.Code, got, sent)
+			}
 		}
 	})
 }

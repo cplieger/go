@@ -86,19 +86,19 @@ func TestWriterFields(t *testing.T) {
 		},
 		"a path out of errcode's grammar": {
 			fields:  []errcode.Field{{Path: "user-name", Code: errcode.FieldRequired}},
-			problem: []string{"breaks errcode's rules", "row=job.get", "code=settings_invalid", "field=0", "problem=invalid"},
+			problem: []string{"httpwire.refusal.field_invalid", "row=job.get", "code=settings_invalid", "field=0", "problem=invalid"},
 		},
 		"a path over 4096 bytes": {
 			fields:  []errcode.Field{{Path: "theme", Code: errcode.FieldRequired}, {Path: long, Code: errcode.FieldRequired}},
-			problem: []string{"field path is over the envelope's string bound", "row=job.get", "field=1", "problem=path over 4096 bytes"},
+			problem: []string{"httpwire.refusal.field_path_too_long", "row=job.get", "field=1", "problem=path over 4096 bytes"},
 		},
 		"a range on another code": {
 			fields:  []errcode.Field{{Path: "theme", Code: errcode.FieldRequired, Range: &errcode.Range{Of: errcode.RangeValue}}},
-			problem: []string{"breaks errcode's rules", "row=job.get", "field=0", "problem=invalid"},
+			problem: []string{"httpwire.refusal.field_invalid", "row=job.get", "field=0", "problem=invalid"},
 		},
 		"a code outside the row's union": {
 			fields:  []errcode.Field{{Path: "theme", Code: "job_running"}},
-			problem: []string{"neither a field code nor in the row's union", "row=job.get", "code=settings_invalid", "field=0", "field_code=job_running"},
+			problem: []string{"httpwire.refusal.field_code_undeclared", "row=job.get", "code=settings_invalid", "field=0", "field_code=job_running"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -77,6 +77,10 @@ type Config struct {
 	// Keep says how many stay, by the name of the file, where it is not the default. A
 	// person can change it with [Backups.SetKeep].
 	Keep map[string]Keep
+	// KeepAll is asked each time before a backup is removed, and with true all stay. It is for
+	// a moment in which nobody could take back what they have chosen, such as while the accounts
+	// do not open. Nil is never.
+	KeepAll func() bool
 	// KeyID names the key that seals the app's secrets, and never is that key. It
 	// is nil when the app seals nothing.
 	KeyID func() string
@@ -149,6 +153,9 @@ var (
 
 // New lists nothing yet, so a share that hangs keeps the app from starting for a minute at most.
 func New(c Config) (*Backups, error) {
+	if c.KeepAll == nil {
+		c.KeepAll = func() bool { return false }
+	}
 	c.Dir = cmp.Or(c.Dir, filepath.Join(filepath.Dir(filepath.Clean(c.Store.Dir)), "backups"))
 	if c.Open == nil || c.App == "" || strings.Trim(c.App, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" || !filepath.IsAbs(c.Dir) {
 		return nil, fmt.Errorf("%w: it needs the open store, the name of the app, of lower case letters, digits, - and _, and an absolute folder", ErrConfig)
@@ -318,7 +325,8 @@ type record struct {
 // [ErrRunning] beside one. When the context ends, no half file stays, and it returns within
 // seconds: what a share that has gone silent still holds is left behind, and the next run
 // removes it. An error of one file does not keep the others from being saved. A nightly run
-// gives the room of deleted rows back at its end and checks the live files with
+// removes at its end what is beyond the number of the other kinds too, gives the room of deleted
+// rows back and checks the live files with
 // [sqlitestore.DB.Check], also when it had no backup to make.
 func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backup, all error) {
 	if len(b.keeps(why)) == 0 && why != Nightly {
@@ -332,6 +340,7 @@ func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backu
 		defer func() { <-b.turn }()
 		if why == Nightly {
 			defer b.giveRoom(ctx)
+			defer b.thinOthers(ctx)
 		}
 		most := b.keeps(why) // it has waited
 		if len(most) == 0 {
@@ -661,6 +670,9 @@ func contents(ctx context.Context, db *sqlitestore.DB, q sqlitestore.Queryer) (w
 // count: a new one in the place of a lost one must not push out what is left of
 // that, nor one machine the backups of another.
 func (b *Backups) thin(dir string, x Backup, have []Backup, most int) (err error) {
+	if b.c.KeepAll() {
+		return nil
+	}
 	kept := 1
 	for _, o := range inOrder(have) {
 		if o.Fits == StoreDamaged || o.File != x.File || o.Store != x.Store || o.Why != x.Why {
@@ -682,6 +694,32 @@ func (b *Backups) thin(dir string, x Backup, have []Backup, most int) (err error
 		b.c.log().Info("backup.removed", "name", o.Name)
 	}
 	return err
+}
+
+// thinOthers removes what is beyond the number of the kinds that no night makes. Else those that
+// the command on the server makes would pile up in an app in which nobody makes one by hand.
+func (b *Backups) thinOthers(ctx context.Context) {
+	b.mu.Lock()
+	gone := b.gone
+	b.mu.Unlock()
+	if gone {
+		return
+	}
+	s, err := b.see(ctx, false)
+	if err != nil { // the next look says so
+		return
+	}
+	for _, why := range []Reason{ByHand, ByKey} {
+		for file, most := range b.keeps(why) {
+			db, err := b.db(file)
+			if err != nil {
+				continue
+			}
+			if i := newest(s.Backups, file, db.Identity(), why); i >= 0 {
+				_ = b.thin(s.Dir, s.Backups[i], slices.Delete(slices.Clone(s.Backups), i, i+1), most) // it logs what it cannot remove
+			}
+		}
+	}
 }
 
 // oneNight says that two nightly backups have the same date in their names. The later one

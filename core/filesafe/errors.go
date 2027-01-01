@@ -40,7 +40,7 @@ var (
 	// longer at the name, instead of ErrLeaseHeld for one), OpenRootNoFollow,
 	// OpenParentInRoot (so RemoveFileInRoot), and a write or probe whose mkdir-made level was
 	// then gone, not a directory, another one or, under WithMkdirMode, not
-	// empty. A retry is the sane response, unlike ErrSymlinkTarget, a permanent
+	// empty, and a write WithExpected whose name held another file. A retry is the sane response, unlike ErrSymlinkTarget, a permanent
 	// verdict about what is at the name. Match with errors.Is.
 	ErrRaced = errors.New("filesafe: path changed between the check and the open")
 	// ErrNotRegular is returned when a name resolves to something other than a

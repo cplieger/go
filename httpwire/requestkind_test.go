@@ -262,7 +262,7 @@ func TestRequestKinds(t *testing.T) {
 			if rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != "upload_over_cap" {
 				t.Errorf("answer %d %s, want 413 upload_over_cap", rec.Code, rec.Body)
 			}
-			if lines := f.log.all(); len(lines) != 1 || !f.log.has("ERROR", "a row's handler panicked after reading past its upload cap", "code=upload_over_cap") {
+			if lines := f.log.all(); len(lines) != 1 || !f.log.has("ERROR", "httpwire.handler.panicked_over_cap", "code=upload_over_cap") {
 				t.Errorf("log %q, want the one panic past the cap", lines)
 			}
 		})

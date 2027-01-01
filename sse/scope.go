@@ -222,7 +222,7 @@ func (h *Hub) ScopeHandler(authorize func(r *http.Request, owner any) error) (ht
 			return
 		}
 		if authErr := authorize(r, owner); authErr != nil {
-			h.log().Debug("sse: scope caller refused")
+			h.log().Debug("sse.scope.caller_refused")
 			h.cfg.errs(w, r, http.StatusForbidden, "scope_forbidden", "not this connection's owner")
 			return
 		}
@@ -265,7 +265,7 @@ func (h *Hub) decodeScopeRequest(w http.ResponseWriter, r *http.Request) (req sc
 	}
 	s, err := parseScope(req.Topics)
 	if err != nil {
-		h.log().Debug("sse: scope refused", "error", err)
+		h.log().Debug("sse.scope.refused", "error", err)
 		h.cfg.errs(w, r, http.StatusBadRequest, "sse_scope", "scope outside the topic grammar or bound")
 		return req, s, false
 	}

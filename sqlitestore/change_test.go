@@ -374,6 +374,51 @@ func TestBack_eachPartHasTodayByItsOwnSteps(t *testing.T) {
 	}
 }
 
+// A person said yes to a deletion, for the data of then. Weeks later it comes back, and has grown
+// old: nobody has said yes to that.
+func TestNotBack_asksAgain(t *testing.T) {
+	yes := sqlitestore.Part{Name: "yes", Steps: []sqlitestore.Step{{SQL: "create table confirmed(what text primary key) strict"}}, NoBackup: []string{"confirmed"}, NotBack: []string{"confirmed"}}
+	f := file("app", people...)
+	f.Parts = append(f.Parts, yes)
+	c := config(t, f)
+	confirmed := func(when, want string) {
+		t.Helper()
+		s := open(t, c)
+		defer closed(t, s)
+		if got := ask(t, db(t, s, "app"), "select (select count(*) from confirmed) || ' ' || (select count(*) from people)"); got != want {
+			t.Errorf("%s: confirmed and people = %s, want %s", when, got, want)
+		}
+	}
+	s := create(t, c)
+	if err := add(db(t, s, "app"), "a"); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	b := backupOf(t, c, "b")
+	s = open(t, c)
+	run(t, db(t, s, "app"), "insert into confirmed values('delete after 60 days')")
+	closed(t, s)
+	confirmed("before", "1 2")
+
+	restore(t, c, b)
+	c.Files[0].Parts[1].Steps = append(c.Files[0].Parts[1].Steps, sqlitestore.Step{SQL: "create table waits(what text primary key) strict"})
+	confirmed("after an update of the part", "0 2")
+	if err := sqlitestore.Back(t.Context(), c, "before-1"); err != nil {
+		t.Fatalf("Back() error = %v", err)
+	}
+	confirmed("after going back", "0 2")
+
+	s = open(t, c)
+	run(t, db(t, s, "app"), "insert into confirmed values('delete after 60 days')")
+	moved := copyRunning(t, c, "app.db", "app.db-wal")
+	closed(t, s)
+	c.Dir = moved.Dir
+	if err := sqlitestore.Confirm(t.Context(), c, "app", false); err != nil {
+		t.Fatalf("Confirm() error = %v", err)
+	}
+	confirmed("after a person has confirmed the file", "0 2")
+}
+
 func TestConfirm_leavesADamagedFileAsItIs(t *testing.T) {
 	c := config(t, file("app", people...))
 	s := create(t, c)

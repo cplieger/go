@@ -208,10 +208,12 @@ func (s *Section[T]) read(ctx context.Context, q sqlitestore.Queryer, r row) (st
 	if st.Value, st.Invalid, err = s.decode(r.body); err != nil {
 		return st, err
 	}
+	if st.whole = s.broken(r.body, st.Invalid); st.whole && len(st.Invalid) == 0 { // null in the place of all of it
+		st.Invalid = errcode.FieldErrors{{Path: wholeBody, Code: errcode.FieldMalformed}}
+	}
 	for _, f := range st.Invalid {
 		st.Unread = append(st.Unread, f.Path)
 	}
-	st.whole = s.broken(r.body, st.Invalid)
 	if st.Secrets, err = s.states(ctx, q); err != nil {
 		return st, err
 	}
@@ -333,7 +335,7 @@ func (s *Section[T]) Set(ctx context.Context, tx *sqlitestore.Tx, who string, in
 		return old, bad
 	}
 	next := row{tag: newTag(), was: r.tag, mark: in.Mark, who: who, at: now()}
-	if !news(r, diff, todo) {
+	if len(old.Unread) == 0 && !news(r, diff, todo) { // what nobody could read has its default from now on
 		next.who, next.at = r.who, r.at
 	}
 	body, err := json.Marshal(in.Value)
@@ -349,7 +351,7 @@ func (s *Section[T]) Set(ctx context.Context, tx *sqlitestore.Tx, who string, in
 // in [Stored.Invalid], unless do has changed it or it lies in seen: the paths that a
 // person has had on the page, such as "[a]" for one machine of a map. There the value that
 // was shown counts from now on, also when it is the default. A section that nobody can read
-// any of is [ErrInvalid]: only a Set of all of it repairs that.
+// any of is [ErrInvalid]: a Set of all of it repairs that, and [Section.Repair] on the server.
 func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who string, do func(*T) error, seen ...string) (Stored[T], error) {
 	r, err := s.stored(ctx, tx)
 	if err != nil {
@@ -387,6 +389,23 @@ func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who string,
 	}
 	body = asStored(reflect.TypeFor[T](), body, []byte(r.body), "", old.Unread, diff)
 	return s.replace(ctx, tx, who, r, old, next, body, diff, nil)
+}
+
+// Repair is [Section.Change] for a command on the server. Where nobody can read any of the
+// section, do begins with the defaults, and all of them are saved: whoever has shut themselves
+// out needs it then most, and there is no page on which they could see the rest.
+// [Stored.Changed] has "body" then, for all of the section. seen are the paths that the command
+// is about: one that nobody can read counts as changed also when do gives it its default.
+func (s *Section[T]) Repair(ctx context.Context, tx *sqlitestore.Tx, who string, do func(*T) error, seen ...string) (Stored[T], error) {
+	st, err := s.Change(ctx, tx, who, do, seen...)
+	if !st.whole || !errors.Is(err, ErrInvalid) {
+		return st, err
+	}
+	v := s.fresh()
+	if err := do(&v); err != nil {
+		return st, err
+	}
+	return s.Set(ctx, tx, who, Input[T]{Tag: st.Tag, Value: v})
 }
 
 // refused is what Check has against a value, but for what was wrong before and is

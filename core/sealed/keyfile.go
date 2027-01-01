@@ -361,15 +361,26 @@ func openDirRoot(dir string) (*os.Root, error) {
 // then written again, each reach logged to l once. No sync of the file
 // found can prove it durable (fsync(2) reports a writeback error only to
 // the descriptors open when it was recorded), so a new write's verdict
-// does, or confirmFound's where the disk had no room for one. A nil ring with
+// does, or confirmFound's where the disk had no room for one. A file that
+// somebody puts there meanwhile stays, and is read in its turn. A nil ring with
 // no error is a key file gone; at is the identity of the file served.
 func openRing(ctx context.Context, root *os.Root, path string, l *slog.Logger) (r *ring, at os.FileInfo, err error) {
+	for range readTries {
+		r, at, err = openRingOnce(ctx, root, path, l)
+		if !errors.Is(err, ErrKeyFileChanged) || !errors.Is(err, filesafe.ErrRaced) {
+			break
+		}
+	}
+	return r, at, err
+}
+
+func openRingOnce(ctx context.Context, root *os.Root, path string, l *slog.Logger) (r *ring, at os.FileInfo, err error) {
 	r, b, err := readRing(ctx, root, path)
 	logReach(l, reachKeyFile, b.reach)
 	if err != nil || r == nil {
 		return nil, nil, err
 	}
-	written, at, reach, err := publish(ctx, root, path, b.data, b.mode(), true, discardFS)
+	written, at, reach, err := publish(ctx, root, path, b.data, b.mode(), &b, true, discardFS)
 	if !written && noRoom(err) {
 		if cerr := confirmFound(ctx, root, path, &b, err); cerr != nil {
 			return nil, nil, cerr
@@ -713,14 +724,20 @@ func (b *keyBytes) mode() os.FileMode {
 
 // publish writes data at path through root at mode, logging through fsLog,
 // and answers nil once filesafe reports it durable and path's directory
-// still names root. written says the file may be at the path (a failed
+// still names root. It replaces over alone, or nothing where over is nil, and
+// answers ErrKeyFileChanged where another file lies there by then, since that
+// can be the only copy of a key. written says the file may be at the path (a failed
 // rename(2) can have taken effect), with at the Lstat found there and reach
 // filesafe's verdict on the published file. A failure before the rename is
 // the write's own error, or ErrNotDurable when again says data is what the
 // path already holds.
-func publish(ctx context.Context, root *os.Root, path string, data []byte, mode os.FileMode, again bool, fsLog filesafe.Option) (written bool, at os.FileInfo, reach *filesafe.Reach, err error) {
+func publish(ctx context.Context, root *os.Root, path string, data []byte, mode os.FileMode, over *keyBytes, again bool, fsLog filesafe.Option) (written bool, at os.FileInfo, reach *filesafe.Reach, err error) {
 	name := filepath.Base(path)
-	res, err := writeFileInRoot(ctx, root, name, data, filesafe.WithMode(mode), fsLog)
+	var seen os.FileInfo
+	if over != nil {
+		seen = over.fi
+	}
+	res, err := writeFileInRoot(ctx, root, name, data, filesafe.WithMode(mode), filesafe.WithExpected(seen), fsLog)
 	// A *WriteError is the staging's or the rename's, whose causes name the
 	// temporary file; a check of the key file before them names only it.
 	w := keyFileAt(path)
@@ -729,6 +746,8 @@ func publish(ctx context.Context, root *os.Root, path string, data []byte, mode 
 		w = keyWriteAt(path)
 	}
 	switch {
+	case we == nil && errors.Is(err, filesafe.ErrRaced):
+		return false, nil, nil, w.err(ErrKeyFileChanged, "replaced before the write", err)
 	case we != nil && we.Phase == filesafe.PhaseRename:
 		err = w.err(ErrNotDurable, "", err)
 	case err != nil && again:
@@ -898,6 +917,10 @@ func (f *KeyFile) Create(ctx context.Context) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	err := f.create(ctx)
+	if errors.Is(err, ErrKeyFileChanged) && errors.Is(err, filesafe.ErrRaced) { // a file came before the write
+		err = fmt.Errorf("%w: %w", ErrKeyExists, err)
+		st.pending = pendingWrite{} // f's own file is not there any more, so the lease goes too
+	}
 	// A keyless holder would keep every other KeyFile off the path, so the
 	// lease stays only beside a key or f's own pending write.
 	if st.src.lease != nil && st.src.load() == nil && !st.pending.set() {
@@ -963,7 +986,7 @@ func (f *KeyFile) createAgain(ctx context.Context) (done bool, err error) {
 		st.pending = pendingWrite{}
 		return true, f.writeNew(ctx)
 	case st.pending.holds(r, b.fi):
-		return true, f.write(ctx, opCreate, r, &b)
+		return true, f.write(ctx, opCreate, r, &b, true)
 	case rerr == nil:
 		st.pending = pendingWrite{}
 		return true, f.unlessClosing(fmt.Errorf("%w: %w", ErrKeyFileChanged, keyFileAt(f.path).err(ErrKeyExists, "", nil)))
@@ -980,7 +1003,7 @@ func (f *KeyFile) writeNew(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("sealed: %w", err)
 	}
-	return f.write(ctx, opCreate, &ring{keys: [2]ringKey{rk}, n: 1}, nil)
+	return f.write(ctx, opCreate, &ring{keys: [2]ringKey{rk}, n: 1}, nil, false)
 }
 
 // takeKeyDir takes the lease in the key directory dir, open as root, and makes
@@ -1148,13 +1171,13 @@ func (f *KeyFile) rewrite(ctx context.Context, op writeOp, next func(*ring) (*ri
 			return f.unlessClosing(keyFileAt(f.path).err(ErrNotDurable, "holds a write of another call this KeyFile did not install", nil))
 		}
 		r, _ := b.ring() // checkInstalled has shown b holds the pending ring
-		return f.write(ctx, op, r, &b)
+		return f.write(ctx, op, r, &b, true)
 	}
 	r, err := next(installed)
 	if r == nil {
 		return f.unlessClosing(err)
 	}
-	return f.write(ctx, op, r, nil)
+	return f.write(ctx, op, r, &b, false)
 }
 
 // checkInstalled answers nil when b, what look found, is the file f
@@ -1188,20 +1211,21 @@ func (f *KeyFile) checkInstalled(b *keyBytes, lost bool, installed *ring) error 
 }
 
 // write publishes r at f's path and installs it once filesafe reports the
-// file durable and the path still names f's key directory. found, where
-// not nil, is what the path holds, r's file, written again at its mode. A
+// file durable and the path still names f's key directory. found is what the
+// path holds, nil for nothing, and the only file that is replaced. With again it
+// is r's file, written once more at its mode. A
 // file that may be at the path unproven is kept as op's pending write, with
 // the lease; any other failure leaves f as it was.
-func (f *KeyFile) write(ctx context.Context, op writeOp, r *ring, found *keyBytes) error {
+func (f *KeyFile) write(ctx context.Context, op writeOp, r *ring, found *keyBytes, again bool) error {
 	if f.closingBegun() {
 		return f.closedErr()
 	}
 	st := f.st
 	data, mode := encodeKeyFile(r), os.FileMode(0o600)
-	if found != nil {
+	if again {
 		data, mode = found.data, found.mode()
 	}
-	written, at, _, err := publish(ctx, st.root, f.path, data, mode, found != nil, filesafe.WithLogger(st.log))
+	written, at, _, err := publish(ctx, st.root, f.path, data, mode, found, again, filesafe.WithLogger(st.log))
 	switch {
 	case err == nil:
 		st.pending, st.installed = pendingWrite{}, at
@@ -1262,7 +1286,9 @@ func ownerErr(p place, fi fs.FileInfo, cause error) error {
 		return p.err(ErrUnsafeKeyFile, "its owner could not be read", cause)
 	}
 	if detail := ownerDetail(st.Uid); detail != "" {
-		return p.err(ErrUnsafeKeyFile, detail, cause)
+		e := p.err(ErrUnsafeKeyFile, detail, cause)
+		e.owner = true
+		return e
 	}
 	return nil
 }

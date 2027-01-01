@@ -704,6 +704,8 @@ func (s *Set) bringOne(ctx context.Context, f File, today string, updated, agree
 			func() error { return raise(ctx, c, before) }, // a step can add rows
 			func() error { return s.run(ctx, c, f, h, false) },
 			func() error { return raise(ctx, c, before) }, // and tables
+			func() error { return carryKeys(ctx, c, today, f.Parts) },
+			func() error { return f.forget(ctx, c) },
 			func() error {
 				err := s.hooks(ctx, c, f, today, of, !agreed)
 				if agreed && errors.Is(err, ErrToday) { // damaged further in
@@ -714,6 +716,22 @@ func (s *Set) bringOne(ctx context.Context, f File, today string, updated, agree
 			func() error { return c.settle(ctx) },
 		)
 	})
+}
+
+// forget empties the tables of [Part.NotBack], as far as the file has them.
+func (f *File) forget(ctx context.Context, c *conn) error {
+	for _, p := range f.Parts {
+		for _, t := range p.NotBack {
+			is, err := texts(ctx, c, "select name from sqlite_schema where type = 'table' and name = ?", t)
+			if err == nil && len(is) > 0 {
+				err = c.do(ctx, "delete from main."+quote(t))
+			}
+			if err != nil {
+				return known(err)
+			}
+		}
+	}
+	return nil
 }
 
 // witness takes the names of the set's files from the file of today, which may be the
@@ -773,7 +791,8 @@ func (s *Set) settled(ctx context.Context, name string) (here bool, bad, err err
 // another program has carried the log into it, and that too only a person can know.
 // The store is closed while Confirm runs.
 func Confirm(ctx context.Context, c Config, name string, allowMissingLog bool) error {
-	if !slices.ContainsFunc(c.Files, func(f File) bool { return f.Name == name }) {
+	i := slices.IndexFunc(c.Files, func(f File) bool { return f.Name == name })
+	if i < 0 {
 		return fmt.Errorf("sqlitestore: no file %q in this store", name)
 	}
 	s, err := take(ctx, c, false)
@@ -785,7 +804,7 @@ func Confirm(ctx context.Context, c Config, name string, allowMissingLog bool) e
 	return inOrder(
 		func() error { return s.tryCopy(ctx, name) },
 		func() error {
-			d, err := s.open(ctx, File{Name: name}, false)
+			d, err := s.open(ctx, File{Name: name, Parts: c.Files[i].Parts}, false)
 			if err != nil {
 				return err
 			}

@@ -43,6 +43,8 @@ An older version of your app refuses a file that has more steps than it knows, o
 
 A person or a key that was removed since would be there again. `Part.WentBack` runs before your app does and decides about them. A part gets the file of today when that has gone through the same steps of this part. Where it cannot, because an update has changed the part or the file is damaged, `Back` returns `ErrToday` and changes nothing: who or what was removed since would be there again without a word. Ask a person, and name the file in the last argument when they want to go on. The part gets nothing of today then, so end every sign-in.
 
+What a person has confirmed for the state of then holds for its data on that day alone. Name such a table in `Part.NotBack`: it is empty after `Back` and after `Confirm`, so your app asks again. It needs no file of today, so it never leads to `ErrToday`.
+
 `Back` keeps what it replaces, so a second `Back` undoes the first. The newer version calls that one.
 
 ## What a change has replaced
