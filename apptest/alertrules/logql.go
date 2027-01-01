@@ -33,8 +33,9 @@ type LogQL struct {
 // its parser stage fits the rule's shape, its level filters are upper case,
 // its code filters name listed codes, it selects one of app.Lines, and
 // every label it groups by, formats from or unwraps comes from the stream
-// selector or is a key the selected lines carry. A label that a rule's texts
-// read is one that its grouping keeps. It also checks Released and, with Alternative, the alert names against
+// selector or is a key the selected lines carry. Every label that the rule's
+// texts read is one that its aggregations keep. It
+// also checks Released and, with Alternative, the alert names against
 // dir/promql.yaml. Each finding is one t.Errorf, naming the alert and the
 // pipeline's position, never a line's text.
 func CheckLogQL(t testing.TB, dir string, app LogQL) {
@@ -176,8 +177,12 @@ func logTexts(r *Rule, e logExpr) []string {
 	return out
 }
 
+// keepingOps are the aggregations that pick or sort series and leave their
+// labels alone.
+var keepingOps = []string{opTopk, opBottomk, "sort", "sort_desc"}
+
 // resultLabels are the labels that the result of e has at most; known is false
-// where no grouping limits them.
+// where nothing limits them.
 func resultLabels(e logExpr) (labels []string, known bool) {
 	switch x := e.(type) {
 	case *numberNode:
@@ -185,10 +190,20 @@ func resultLabels(e logExpr) (labels []string, known bool) {
 	case *binaryNode:
 		left, l := resultLabels(x.left)
 		right, r := resultLabels(x.right)
-		return append(slices.Clip(left), right...), l && r
+		if _, number := x.left.(*numberNode); number {
+			return right, r
+		}
+		if x.op == "or" {
+			return append(slices.Clip(left), right...), l && r
+		}
+		return left, l
 	case *aggNode:
-		if x.without || x.op == opTopk || x.op == opBottomk {
-			return resultLabels(x.inner)
+		labels, known = resultLabels(x.inner)
+		switch {
+		case slices.Contains(keepingOps, x.op):
+			return labels, known
+		case x.without:
+			return missing(labels, func(l string) bool { return slices.Contains(x.grouping, l) }), known
 		}
 		return x.grouping, true
 	case *rangeNode:

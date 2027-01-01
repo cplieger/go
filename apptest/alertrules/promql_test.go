@@ -145,6 +145,7 @@ func build(g glue) func(testing.TB, alertrules.ConditionRead) *measure.Registry 
 				measure.WithValues("step", "fetch", "store")),
 			measure.NewLabeledCounter("tasks_total", "Tasks by job.", measure.UnitCount, []string{"job"},
 				measure.WithValues("job", "sync")),
+			measure.NewLabeledGauge("door_open", "1 while the door is open.", measure.UnitNone, []string{"id"}),
 			poolCollector(),
 		)
 		if g != nil {
@@ -250,11 +251,11 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 		},
 		{
 			"a grouping label no family carries", `sum by (pool) (rate(app_request_seconds_count[5m])) > 0`,
-			[]string{"alertrules: rule 7 (line 34) of promql.yaml: its expr groups by a label that what it groups does not have"},
+			[]string{"alertrules: rule 7 (line 34) of promql.yaml: its by or without names a label that what it groups does not have"},
 		},
 		{
 			"an on label no family carries", `app_build_info and on (pod) up`,
-			[]string{"alertrules: rule 7 (line 34) of promql.yaml: its expr matches two sides by a label that is not there"},
+			[]string{"alertrules: rule 7 (line 34) of promql.yaml: a match of two sides names a label that a side does not have"},
 		},
 		{"a label label_replace defines", `max by (zone) (label_replace(app_build_info, "zone", "$1", "version", "(.*)")) > 0`, nil},
 		{"a value the family serves", `app_errors_total{kind="fetch"} > 0`, nil},
@@ -562,13 +563,13 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 		},
 		{
 			"two grouping labels no family carries are one finding", `sum by (pool, zone) (rate(app_request_seconds_count[5m])) > 0`,
-			[]string{"alertrules: rule 7 (line 34) of promql.yaml: its expr groups by 2 labels that what it groups does not have"},
+			[]string{"alertrules: rule 7 (line 34) of promql.yaml: its by or without names 2 labels that what it groups does not have"},
 		},
 		{
 			"a label in a grouping and in a match counts for each", `sum by (pool) (app_build_info) and on (pool) up`,
 			[]string{
-				"alertrules: rule 7 (line 34) of promql.yaml: its expr groups by a label that what it groups does not have",
-				"alertrules: rule 7 (line 34) of promql.yaml: its expr matches two sides by a label that is not there",
+				"alertrules: rule 7 (line 34) of promql.yaml: its by or without names a label that what it groups does not have",
+				"alertrules: rule 7 (line 34) of promql.yaml: a match of two sides names a label that a side does not have",
 			},
 		},
 		{

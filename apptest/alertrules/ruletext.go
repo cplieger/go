@@ -1,6 +1,9 @@
 package alertrules
 
-import "text/template/parse"
+import (
+	"slices"
+	"text/template/parse"
+)
 
 // textHead declares what Prometheus and Loki put before each text of a rule.
 const textHead = `{{$labels := .Labels}}{{$externalLabels := .ExternalLabels}}{{$externalURL := .ExternalURL}}{{$value := .Value}}`
@@ -26,23 +29,38 @@ func labelsRead(r *Rule) ([]string, error) {
 	return once(out), nil
 }
 
-// resultLabelsIn are the labels that n and the nodes below it read.
+// resultLabelsIn are the labels that n and the nodes below it read. One that an
+// if or a with asks for is left out inside it too: the text is whole without
+// that label, such as one that only some scrapes add.
 func resultLabelsIn(n parse.Node) []string {
-	var out []string
 	switch x := n.(type) {
 	case *parse.VariableNode:
 		if len(x.Ident) > 1 && x.Ident[0] == "$labels" {
-			out = append(out, x.Ident[1])
+			return x.Ident[1:2]
 		}
 	case *parse.CommandNode:
 		if len(x.Args) == 3 && x.Args[0].String() == "index" && x.Args[1].String() == "$labels" {
 			if s, ok := x.Args[2].(*parse.StringNode); ok {
-				out = append(out, s.Text)
+				return []string{s.Text}
 			}
 		}
+	case *parse.IfNode:
+		return guarded(&x.BranchNode)
+	case *parse.WithNode:
+		return guarded(&x.BranchNode)
 	}
+	var out []string
 	for _, c := range children(n) {
 		out = append(out, resultLabelsIn(c)...)
+	}
+	return out
+}
+
+func guarded(b *parse.BranchNode) []string {
+	asked := resultLabelsIn(b.Pipe)
+	out := missing(resultLabelsIn(b.List), func(l string) bool { return slices.Contains(asked, l) })
+	if b.ElseList != nil {
+		out = append(out, resultLabelsIn(b.ElseList)...)
 	}
 	return out
 }

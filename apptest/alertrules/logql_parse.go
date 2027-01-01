@@ -13,7 +13,10 @@ import (
 // *aggNode or *rangeNode.
 type logExpr any
 
-type binaryNode struct{ left, right logExpr }
+type binaryNode struct {
+	left, right logExpr
+	op          string
+}
 
 type numberNode struct{}
 
@@ -107,7 +110,11 @@ const (
 	opLastOverTime   = "last_over_time"
 	opTopk           = "topk"
 	opBottomk        = "bottomk"
-	opVector         = "vector" // of PromQL alone
+
+	// Of PromQL alone.
+	opVector       = "vector"
+	opLabelReplace = "label_replace"
+	opLabelJoin    = "label_join"
 )
 
 // binaryPrecedence is PromQL's, which LogQL shares.
@@ -218,7 +225,7 @@ func (p *logParser) binary(minPrec int) logExpr {
 		if op == "^" {
 			next = prec
 		}
-		left = &binaryNode{left: left, right: p.binary(next)}
+		left = &binaryNode{left: left, right: p.binary(next), op: op}
 	}
 }
 

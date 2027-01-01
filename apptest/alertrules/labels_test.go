@@ -9,9 +9,10 @@ import (
 )
 
 const (
-	groupsBy   = "its expr groups by a label that what it groups does not have"
-	matchesBy  = "its expr matches two sides by a label that is not there"
+	groupsBy   = "its by or without names a label that what it groups does not have"
+	matchesBy  = "a match of two sides names a label that a side does not have"
 	textReads  = "a text of its labels or annotations reads a label that its result does not have"
+	rewrites   = "its label_replace or label_join reads a label that is not there"
 	notThereAt = "alertrules: rule 7 (line 34) of promql.yaml: "
 )
 
@@ -30,6 +31,10 @@ func TestCheckPromQLLabelsOfOperators(t *testing.T) {
 		{"on a label that absent takes empty", `up == 0 unless on (job) absent(app_build_info{job=""})`, matchesBy},
 		{"on a label that absent matches twice", `up == 0 unless on (job) absent(app_build_info{job="app",job="b"})`, matchesBy},
 		{"on a label that absent does not name", `up == 0 unless on (job, instance) absent_over_time(app_build_info{job="app"}[5m])`, matchesBy},
+		{"on a label that absent takes after a pattern", `up == 0 unless on (job) absent(app_build_info{job=~"app|b",job="app"})`, ""},
+		{"on a label that absent takes before a pattern", `up == 0 unless on (job) absent(app_build_info{job="app",job=~"app|b"})`, matchesBy},
+		{"on a label of one side of or", `app_backups_total == 0 or on (job, instance, db) up == 0`, ""},
+		{"on a label of neither side of or", `app_backups_total == 0 or on (job, source) up == 0`, matchesBy},
 		{"ignoring a label of one side", `app_backups_total == 0 and ignoring (db, result) app_build_info`, ""},
 		{"ignoring a label of neither side", `app_backups_total == 0 and ignoring (source) up`, matchesBy},
 		{"group_left takes a label of the other side", `go_goroutines * on (job) group_left (version) app_build_info > 1`, ""},
@@ -45,10 +50,22 @@ func TestCheckPromQLLabelsOfOperators(t *testing.T) {
 		{"le after histogram_quantile", `max by (le) (histogram_quantile(0.9, rate(app_task_seconds_bucket[5m]))) > 1`, groupsBy},
 		{"by a label topk keeps", `sum by (db) (topk(3, app_backups_total)) > 0`, ""},
 		{"by a label count_values makes", `max by (v) (count_values("v", app_build_info)) > 1`, ""},
+		{"by the label count_values makes", `count_values by (job, v) ("v", up) > 1`, ""},
+		{"by the name of the metric", `count by (__name__) (up) > 1`, ""},
 		{"by a label of a vector made of a number", `sum by (job) (vector(scalar(up))) > 0`, groupsBy},
 		{"by a label of a family nobody knows", `sum by (x) (app_missing_total) > 0`, "selector 1 reads a family the page does not serve"},
-		{"two labels", `max by (db, source) (up) > 0`, "its expr groups by 2 labels that what it groups does not have"},
-		{"two labels of a match", `up == 0 unless on (db, source, db) up`, "its expr matches two sides by 2 labels that are not there"},
+		{"by a label a scrape has renamed", `sum by (exported_job) (app_tasks_total) == 0`, ""},
+		{"by a label no scrape renames", `sum by (exported_job) (app_backups_total) == 0`, groupsBy},
+		{"by a label beside a length of time", `max by (db) (time() - max by (job) (app_build_info) > 1h) > 0`, groupsBy},
+		{"by a label of the right side of unless", `max by (db) (vector(1) unless on () app_backups_total) > 0`, groupsBy},
+		{"label_replace reads a label that is there", `label_replace(app_backups_total, "x", "$1", "db", "(.*)") == 0`, ""},
+		{"label_replace reads an old name", `label_replace(app_backups_total, "x", "$1", "id", "(.*)") == 0`, rewrites},
+		{"label_replace fills an empty label", `label_replace(app_backups_total, "zone", "none", "zone", "") == 0`, ""},
+		{"label_join reads labels that are there", `label_join(app_backups_total, "x", "-", "db", "result") == 0`, ""},
+		{"by a label that label_join makes", `sum by (x) (label_join(app_backups_total, "x", "-", "db", "result")) == 0`, ""},
+		{"label_join reads an old name", `label_join(app_backups_total, "x", "-", "db", "id") == 0`, rewrites},
+		{"two labels", `max by (db, source) (up) > 0`, "its by or without names 2 labels that what it groups does not have"},
+		{"two labels of a match", `up == 0 unless on (db, source, db) up`, "its matches of two sides name 2 labels that a side does not have"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -78,6 +95,9 @@ func TestCheckPromQLLabelsOfTexts(t *testing.T) {
 		{"a label of the scrape", `app_backups_total == 0`, `{{ $labels.instance }}`, ""},
 		{"by index", byDB, `{{ index $labels "result" }}`, textReads},
 		{"by index, one that is there", byDB, `{{ index $labels "db" }}`, ""},
+		{"only where it is there", byDB, `no backup{{ with $labels.cluster }} in {{ . }}{{ end }}`, ""},
+		{"only where it is there, by name", byDB, `{{ if $labels.cluster }}{{ $labels.cluster }}{{ end }}`, ""},
+		{"where it is not there", byDB, `{{ if $labels.cluster }}a{{ else }}{{ $labels.cluster }}{{ end }}`, textReads},
 		{"inside a condition and a function", byDB, `{{ if $labels.db }}{{ printf "%s" (title $labels.result) }}{{ end }}`, textReads},
 		{"in the other branch", byDB, `{{ if $labels.db }}a{{ else }}{{ $labels.result }}{{ end }}`, textReads},
 		{"two labels", byDB, `{{ $labels.result }} {{ $labels.instance }} {{ $labels.result }}`, "the texts of its labels and annotations read 2 labels that its result does not have"},
@@ -85,6 +105,7 @@ func TestCheckPromQLLabelsOfTexts(t *testing.T) {
 		{"a label of another query", byDB, `{{ range query "up" }}{{ .Labels.instance }}{{ end }}`, ""},
 		{"one side of or has it", `sum by (db) (app_backups_total) == 0 or up == 0`, `{{ $labels.instance }}`, ""},
 		{"group_left brings it", `go_goroutines * on (job) group_left (version) app_build_info > 1`, `{{ $labels.version }}`, ""},
+		{"handed to a named template", byDB, `{{ define "x" }}{{ . }}{{ end }}{{ template "x" $labels.result }}`, textReads},
 		{"no template", byDB, `{{ $labels.db `, "a text of its labels or annotations is no template"},
 	}
 	for _, tt := range tests {
@@ -116,11 +137,17 @@ func TestCheckPromQLInputSeries(t *testing.T) {
 		{"an old name of a label", `app_backups_total{job="app",database="main",result="ok"}`, renamed + "app_backups_total does not declare in place of one that it does"},
 		{"a label that the scrape adds", `app_backups_total{job="app",db="main",result="ok",hostname="a"}`, ""},
 		{"a label less", `app_backups_total{job="app",db="main"}`, ""},
+		{"a label that the scrape renames", `app_tasks_total{exported_job="sync",hostname="a"}`, ""},
+		{"a condition without its id", `app_condition{code="store_full",hostname="a"}`, ""},
+		{"another id left out", `app_door_open{hostname="a"}`, renamed + "app_door_open does not declare in place of one that it does"},
+		{"a condition without its code", `app_condition{kind="store_full",id=""}`, renamed + "app_condition does not declare in place of one that it does"},
 		{"an empty label", `app_backups_total{db="main",result="",hostname="a"}`, ""},
 		{"le on a bucket", `app_task_seconds_bucket{le="1"}`, ""},
 		{"le off a bucket", `app_task_seconds_sum{le="1"}`, renamed + "app_task_seconds_sum does not declare in place of one that it does"},
 		{"quantile off a summary", `app_task_seconds_count{quantile="0.5"}`, renamed + "app_task_seconds_count does not declare in place of one that it does"},
 		{"a family of another program", `node_load1{zone="a"}`, ""},
+		{"a series without a name", `{job="app"}`, ""},
+		{"nothing at all", `{}`, ""},
 		{"no series", `app_backups_total{`, "does not parse as a series"},
 		{"an expression", `up + up`, "does not parse as a series"},
 	}
@@ -151,6 +178,13 @@ func TestCheckLogQLLabelsOfTexts(t *testing.T) {
 		{"nothing limits the labels", counted + " > 0", `{{ $labels.anything }}`, ""},
 		{"topk keeps what it gets", "topk(1, sum by (pool) (" + counted + ")) > 0", `{{ $labels.pool }}`, ""},
 		{"topk adds nothing", "topk(1, sum by (pool) (" + counted + ")) > 0", `{{ $labels.starts }}`, fmt.Sprintf(reads, "starts")},
+		{"sort keeps what it gets", "sort_desc(" + counted + ") > 0", `{{ $labels.starts }}`, ""},
+		{"sort keeps what it gets, upwards", "sort(sum by (pool) (" + counted + ")) > 0", `{{ $labels.pool }}`, ""},
+		{"sort adds nothing", "sort(sum by (pool) (" + counted + ")) > 0", `{{ $labels.starts }}`, fmt.Sprintf(reads, "starts")},
+		{"without takes one away", "sum without (pool) (sum by (pool, level) (" + counted + ")) > 0", `{{ $labels.pool }}`, fmt.Sprintf(reads, "pool")},
+		{"without leaves the others", "sum without (pool) (sum by (pool, level) (" + counted + ")) > 0", `{{ $labels.level }}`, ""},
+		{"only the left side of unless counts", "sum by (pool) (" + counted + ") > 0 unless sum by (starts) (" + counted + ") > 0", `{{ $labels.starts }}`, fmt.Sprintf(reads, "starts")},
+		{"a number on the left", "0 < sum by (pool) (" + counted + ")", `{{ $labels.pool }}`, ""},
 		{"without adds nothing", "sum without (pool) (sum by (pool) (" + counted + ")) > 0", `{{ $labels.starts }}`, fmt.Sprintf(reads, "starts")},
 		{"without over labels nobody knows", "sum without (pool) (" + counted + ") > 0", `{{ $labels.starts }}`, ""},
 		{"one side of or has it", "sum by (pool) (" + counted + ") > 0 or sum by (starts) (" + counted + ") > 0", `{{ $labels.starts }}`, ""},

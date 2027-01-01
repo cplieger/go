@@ -33,4 +33,4 @@ metricsql's parse error, health's `Validate` and `Check` errors and the read's e
 
 ## LogQL findings
 
-`CheckLogQL` names a rule, a file and a `Released` key as above. Its pipeline findings name the alert and the pipeline's position. With `Alternative` or `Unpaired` set, the pairing findings name the alerts they compare and the `Unpaired` values. `Matches` names a rule by its position. A LogQL parse failure gives the offset and the token the reader stopped at.
+`CheckLogQL` names a rule, a file and a `Released` key as above. Its pipeline findings name the alert and the pipeline's position. A finding about a text names the alert and the label that the text reads. With `Alternative` or `Unpaired` set, the pairing findings name the alerts they compare and the `Unpaired` values. `Matches` names a rule by its position. A LogQL parse failure gives the offset and the token the reader stopped at.
