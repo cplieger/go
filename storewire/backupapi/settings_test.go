@@ -646,7 +646,15 @@ func TestAKeyWithTheRightForTheBackups(t *testing.T) {
 	}
 
 	a.lacks = "nothing"
-	for _, n := range []string{"6", "0", "7"} {
+	if got := byHand("0", key...); got.status != http.StatusOK {
+		t.Errorf("none by a key: %d %s", got.status, got.body)
+	}
+	a.lacks = "admin"
+	if got := byHand("7", key...); got.code != settingsapi.CodeRightMissing || got.reason != "admin" {
+		t.Errorf("a kind on again by a key without the right: %d %s", got.status, got.body)
+	}
+	a.lacks = "nothing"
+	for _, n := range []string{"7", "6"} {
 		if got := byHand(n, key...); got.status != http.StatusOK {
 			t.Errorf("%s by hand by a key: %d %s", n, got.status, got.body)
 		}

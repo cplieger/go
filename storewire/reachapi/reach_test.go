@@ -158,6 +158,7 @@ func newHome(t *testing.T, save ...httpwire.Access) *home {
 	adapter, err := settingsapi.Adapter(settingsapi.Set{
 		Name: "settings", Settings: all, File: h.file, Read: session, Save: session,
 		Who: func(context.Context) string { return "ada" }, Rows: []settingsapi.Row{h.section.Row()},
+		May:    func(context.Context, string) bool { return true },
 		Landed: h.section.Apply,
 	})
 	if err != nil {
@@ -175,8 +176,12 @@ func newHome(t *testing.T, save ...httpwire.Access) *home {
 	for i := range adapter.Endpoints {
 		rows[i] = adapter.Endpoints[i].Name
 	}
+	schemes := []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}}
+	if slices.Contains(save[0].Schemes, "key") {
+		schemes = append(schemes, httpwire.Scheme{Name: "key", Kind: httpwire.SchemeBearer})
+	}
 	api, err := httpwire.New(&httpwire.Table{
-		Prefix: "/api", Catalog: catalog, Schemes: []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}},
+		Prefix: "/api", Catalog: catalog, Schemes: schemes,
 		Adapters: []httpwire.AdapterUse{{Adapter: adapter, Mount: rows}},
 	}, nil, httpwire.WithKeyRate(keys), httpwire.WithLogger(quiet), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)), httpwire.WithGuard(h),
 		httpwire.WithSealer(seal), httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:1" }))
@@ -541,13 +546,13 @@ func TestNew_whoMaySaveTheSection(t *testing.T) {
 		}
 	}
 	// An app whose keys can have the right asks for it, and a person for the sign-in as well.
-	withKeys := httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "owner", RecentAuth: httpwire.RecentFullSignIn}
+	withKeys := httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "sign_in", RecentAuth: httpwire.RecentFullSignIn}
 	h = newHome(t, withKeys)
 	if bad := h.save(false, nil); bad != nil {
 		t.Errorf("refused at %v", bad)
 	}
 	got, _ = h.asked.Load("settings.reach.save")
-	if a, _ := got.(httpwire.Access); a.Class != httpwire.Scoped || a.PersonOnly || a.RecentAuth != httpwire.RecentFullSignIn || a.Scope != "owner" {
+	if a, _ := got.(httpwire.Access); a.Class != httpwire.Scoped || a.PersonOnly || a.RecentAuth != httpwire.RecentFullSignIn || a.Scope != "sign_in" || !slices.Equal(a.Schemes, withKeys.Schemes) {
 		t.Errorf("the guard is asked for %+v, want %+v", got, withKeys)
 	}
 	if _, err := reachapi.New(&reachapi.Config{Save: ownerAlone}); err == nil {

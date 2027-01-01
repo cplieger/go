@@ -140,7 +140,7 @@ RemoveAction: "shorten_history",
 | A person, and no key | the right, if it takes one | the action | |
 | A key with the right, or a person with the right and a recent sign-in | the right | the action | `true` |
 
-With a `RemoveAction` your guard's `Person` says whether the sign-in is recent enough. In the second row a key passes only where the guard's `KeyMay` takes the action and the key has the right. All other saves need the section's own right alone. The refusal has the code `right_missing`, `person_required` or the one of your guard, and it stands at each field that would delete something, such as `value.days`. Nothing of the save is taken, so whoever sends it leaves these fields as they were and sends it again. A field whose stored value this version cannot read any more counts as one that deletes, since nobody knows what it was.
+With a `RemoveAction` your guard's `Person` says whether the sign-in is recent enough. All other saves need the section's own right alone. The refusal has the code `right_missing`, `person_required` or the one of your guard, and it stands at each field that would delete something, such as `value.days`. Nothing of the save is taken, so whoever sends it leaves these fields as they were and sends it again. A field whose stored value this version cannot read any more counts as one that deletes, since nobody knows what it was.
 
 **A page can say it before anybody saves.** The check of the save, `settings.<name>.save.check`, warns with the code `save_deletes` and the `field` of each, such as `value.days`. It warns everybody who may read the section, also those who may delete, once nothing else in the form is wrong.
 
@@ -247,7 +247,7 @@ When your data is in another file than the settings, a restore can bring that on
 
 The way back to an earlier state, such as by `store back`, is asked about too. What was new in that state is weeks older now, so a yes of then would let it go at once.
 
-To confirm a start value that deletes is the same as to save it. So the call asks for what reading and saving every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. Whoever lacks one of these is refused. An API key with the rights confirms what it may save, if each section with a `RemoveAction` has `RemoveByKey` or the guard's `KeyMay` takes the action. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
+To confirm a start value that deletes is the same as to save it. So the call asks for what reading and saving every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. Whoever lacks one of these is refused. An API key with the rights confirms what it may save, if each section with a `RemoveAction` has `RemoveByKey`. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
 
 The settings of the sign-in are no part of this.
 

@@ -8,7 +8,7 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 
 1. Make `Restore` of the `backupapi.Config` a `Scoped` access whose `Schemes` name your keys, without `PersonOnly` and with `RecentFullSignIn` as before ([Who may do what](backups.md#who-may-do-what)). The same goes for `Save` of the `reachapi.Config`. Name a right that no other call of your app asks for and no key has yet: whoever has a key with it can do all of this at once. Let your guard, and the `May` of your set, give this right to the people who could do it until now.
 2. If your app has held `Settings` of the `backupapi.Config`, or `SaveAccess` and `ReadRight` of `calls.Row()`, to the access of `Restore`, take that out. An API key with the right for your settings then chooses the folder and the hour and keeps more backups, and keeping fewer takes the right of `Restore`.
-3. Give each section with a `RemoveAction` a `RemoveRight` and `RemoveByKey` where a key may delete as well. `settings.confirm` refuses every key as long as one section has none, unless the `KeyMay` of your guard lets it ([Person-only actions](../../httpwire/docs/binder.md#person-only-actions)).
+3. Give each section with a `RemoveAction` a `RemoveRight` and `RemoveByKey` where a key may delete as well. `settings.confirm` refuses every key as long as one section has none.
 
 ## A check says what a file of settings would change
 
