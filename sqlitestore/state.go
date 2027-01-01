@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"time"
 
@@ -48,11 +47,12 @@ type State struct {
 	// DamagedSince is when [DB.Check] has first found the damage that the last one found
 	// too, also before a restart, and zero without any.
 	DamagedSince time.Time
-	// Conditions are what is wrong, of [ConditionCodes], the one that says most first. Beside
-	// an error they are those that are known all the same, and Unasked are the codes of which
-	// nobody can tell now.
+	// Conditions are what is wrong, of [ConditionCodes], the one that says most first.
 	Conditions []health.Condition
-	Unasked    []string
+	// Unasked are the codes of which nobody can tell now, such as the room on a disk that has
+	// gone, and Why is what kept the store from asking, for the log.
+	Unasked []string
+	Why     error
 }
 
 type counts struct {
@@ -99,6 +99,7 @@ func (d *DB) tryDisk() {
 	ctx, cancel := context.WithTimeout(context.Background(), quiet)
 	defer cancel()
 	s, err := d.State(ctx)
+	err = errors.Join(err, s.Why)
 	if err == nil && s.FailingSince.IsZero() { // somebody has saved meanwhile
 		return
 	}
@@ -130,11 +131,13 @@ func (d *DB) tryDisk() {
 	}
 }
 
-// State reads how the file is. It asks SQLite for two numbers and is cheap. Beside an error it
-// has all that could be read.
+// State reads how the file is. It asks SQLite for two numbers and is cheap. What cannot be
+// asked is no error, since the rest is needed most then: [State.Unasked] names it. An error
+// means that the store is closed or the context has ended.
 func (d *DB) State(ctx context.Context) (State, error) {
 	d.mu.Lock()
 	s := State{Saves: d.n.saves, NotSaved: d.n.notSaved, Failed: d.n.failed, FailingSince: d.n.failingSince, Long: d.n.long, SaveTime: d.n.took, Waiting: d.n.waiting, Unknown: d.failed != nil, MaxBytes: d.limit(), DamagedSince: d.damaged}
+	over := d.over
 	d.mu.Unlock()
 	s.Gone = d.inPlace() != nil
 	if ctx.Value(saving{}) == nil { // the logger of the app can use the store
@@ -155,16 +158,17 @@ func (d *DB) State(ctx context.Context) (State, error) {
 		s.Unasked = append(s.Unasked, CondDiskLow)
 	}
 	st, noLog := os.Stat(walOf(d.path))
-	switch {
-	case noLog == nil:
+	if noLog == nil {
 		s.LogBytes = st.Size()
-	case errors.Is(noLog, fs.ErrNotExist):
-		noLog = nil
-	default:
+	} else {
 		s.Unasked = append(s.Unasked, CondLogLong)
 	}
 	d.wrong(&s)
-	return s, errors.Join(noRoom, noSize, plain(noLog))
+	s.Why = errors.Join(noRoom, noSize, plain(noLog))
+	if over || errors.Is(noSize, ErrClosed) {
+		return s, ErrClosed
+	}
+	return s, ctx.Err()
 }
 
 // short says that the disk or SQLite may refuse a save for want of room. The limit of the app
