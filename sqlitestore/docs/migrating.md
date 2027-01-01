@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of sqlitestore that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff sqlitestore/<your version>..sqlitestore/<new version> -- sqlitestore/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A key file from before a later key
+
+`Set.CheckKey` took the key file from before for the right one, also when the store had got a new key since. `Key.Newer` tells it now. See [The key of your app](key.md#look-at-the-start).
+
+1. Ask for `k.Newer` right after `k.Foreign`, and treat it the same way: say which key file is missing, and save no new secret.
+2. Where a person goes on with the old key all the same, call `set.NewKey` with it.
+
 ## The store counts what is sealed
 
 `settings.Sealed` is gone. `Set.CheckKey` counts in all files and parts, and says as well when the key file is that of another installation. See [The key of your app](key.md).
