@@ -138,6 +138,35 @@ func TestCheckKey_afterGoingBack(t *testing.T) {
 	}
 }
 
+// The key file is away. The store hears of a new key, and its file cannot be written, as on a full
+// disk. Then the old file is found, and nobody may be sent to look for one that never was.
+func TestNewKey_whoseFileNeverCame(t *testing.T) {
+	old, announced, theirs := sealed.New([32]byte{1}), sealed.New([32]byte{2}), sealed.New([32]byte{3})
+	s := create(t, keyed(t))
+	check := func(when string, k *sealed.Sealer, foreign, newer bool) {
+		t.Helper()
+		if got, err := s.CheckKey(t.Context(), k); err != nil || got.Foreign != foreign || got.Newer.IsZero() == newer {
+			t.Errorf("%s: CheckKey() = %+v, %v, want foreign: %t, a later key: %t", when, got, err, foreign, newer)
+		}
+	}
+	announce := func(k *sealed.Sealer) {
+		t.Helper()
+		if err := s.NewKey(t.Context(), k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	announce(old)
+	run(t, db(t, s, "app"), "insert into doors values('front', 'sealed')")
+	check("another file before the next start", theirs, true, false)
+	check("the one of the first start", old, false, false)
+	announce(announced)
+	check("the old file is found", old, false, false)
+	check("the file of another installation", theirs, true, false)
+	announce(announced)
+	check("the second try has made the file", announced, false, false)
+	check("the old file now", old, false, true)
+}
+
 // The key is lost, a backup without secrets comes back, and the app makes a new key for it. Then
 // somebody goes back to the secrets from before, which that key does not open.
 func TestCheckKey_backToWhatALostKeySealed(t *testing.T) {
