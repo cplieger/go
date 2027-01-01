@@ -46,7 +46,7 @@ func (r ProblemReason) String() string { return string(r) }
 
 // Problem is a template file that is left out, or a folder that cannot be read.
 type Problem struct {
-	// File is the file's name, "" for the folder itself.
+	// File is the file's name, "" for the folder itself or for what [WithTemplates] got.
 	File string
 	// Place is where in the file, as a JSON pointer, or "" for the whole file.
 	Place  string
@@ -64,13 +64,14 @@ type loading struct {
 
 // WithTemplates adds templates of the app itself, each <id>.json at the top of files, such as
 // an embed.FS that [fs.Sub] has opened. One named like a template of the package replaces it.
-// A broken one is a [Problem] like any other, so let a test of the app expect none.
+// A broken one is a [Problem] like any other, and so are files without a template at their top.
+// Let a test of the app expect none. The last call counts.
 func WithTemplates(files fs.FS) LoadOption {
 	return func(l *loading) { l.app = files }
 }
 
 // WithShipped leaves of the package's own templates those with these IDs, and with no ID none
-// of them. An ID that the package does not have is a [Problem].
+// of them. An ID that the package does not have is a [Problem]. The last call counts.
 func WithShipped(ids ...string) LoadOption {
 	return func(l *loading) { l.shipped, l.some = ids, true }
 }
@@ -117,17 +118,13 @@ func (t *Templates) leave(ids []string) []Problem {
 	return bad
 }
 
-// loadAlong reads what is compiled into the app.
+// loadAlong reads what is compiled into the app. Files that hold no template at their top are
+// the wrong ones, such as an embed.FS that is one folder too high, and then no template is there.
 func (t *Templates) loadAlong(files fs.FS) []Problem {
-	list, err := fs.ReadDir(files, ".")
-	if err != nil {
-		return []Problem{{Reason: ProblemUnreadable}}
-	}
-	var names []string
-	for _, e := range list {
-		if strings.HasSuffix(e.Name(), ending) {
-			names = append(names, e.Name())
-		}
+	names, _ := fs.Glob(files, "*"+ending)
+	if len(names) == 0 {
+		clear(t.byID)
+		return []Problem{{Reason: ProblemMissing}}
 	}
 	return t.take(names, false, func(name string) ([]byte, ProblemReason) {
 		b, err := fs.ReadFile(files, name)

@@ -49,6 +49,11 @@ func TestLoad_whatComesWithTheApp(t *testing.T) {
 			want: namesBut(all, "ntfy", "wake", "Wake"),
 			bad:  []Problem{{File: "ntfy.json", Reason: ProblemUnreadable}},
 		},
+		"the app's one folder too high": {
+			opts: []LoadOption{WithTemplates(app(map[string]string{"webhooks/wake.json": called("Wake")}))},
+			want: map[string]string{},
+			bad:  []Problem{{Reason: ProblemMissing}},
+		},
 		"the app's alone": {
 			opts: []LoadOption{nil, WithShipped(), WithTemplates(app(map[string]string{"wake.json": called("Wake")}))},
 			want: map[string]string{"wake": "Wake"},
