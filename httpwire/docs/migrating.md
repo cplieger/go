@@ -4,7 +4,7 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 
 ## The error envelope begins with what a script needs
 
-You have to do nothing but generate again. The part "The error envelope" of the document and of the reference begins with three sentences on `code`, `remediation` and `retry_after_ms`, and the rules of the form come after them. So `Wire-Version` moves for every table: generate the document, the reference and the clients, and deploy server and client together.
+You have to do nothing but generate again. The part "The error envelope" of the document and of the reference begins with what a script does with `code`, `remediation` and `retry_after_ms`, and when a write can have run although its answer is an error. The rules of the form come after it. Only text has changed, so leave the `Version` of your table as it is.
 
 ## The message of a log line is a name
 

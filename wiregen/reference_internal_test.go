@@ -7,7 +7,6 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -134,20 +133,22 @@ func TestReferenceCompleteness(t *testing.T) {
 
 // A code can have reasons of which the row lists none, or some.
 func TestReferenceReasonsNotListed(t *testing.T) {
-	op := &refOp{}
-	err := (&refBuilder{}).reasons(op, map[string]any{"x-reasons": map[string]any{
+	d := refDoc(t)
+	refAt(d, "paths", "/api/jobs", "post")["x-reasons"] = map[string]any{
 		"forge_unreachable": map[string]any{"open": true},
 		"job_refused":       map[string]any{"listed": []any{"busy", "late"}, "open": true},
-	}}, "")
+	}
+	page, err := refHTML(refEncode(t, d))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []refReason{
-		{Code: "forge_unreachable", Reasons: []refInline{text("reasons not listed here")}},
-		{Code: "job_refused", Reasons: []refInline{code("busy"), text(", "), code("late"), text(", and reasons not listed here")}},
-	}
-	if !reflect.DeepEqual(op.Reasons, want) {
-		t.Errorf("the reasons are %+v, want %+v", op.Reasons, want)
+	for _, want := range []string{
+		"<td><code>forge_unreachable</code></td><td>reasons not listed here</td>",
+		"<td><code>job_refused</code></td><td><code>busy</code>, <code>late</code>, and reasons not listed here</td>",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %s", want)
+		}
 	}
 }
 
