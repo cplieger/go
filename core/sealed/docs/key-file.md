@@ -23,7 +23,7 @@ An app that starts without its right key file and waits for it looks with [`Open
 
 Where nothing is at the path, it returns a `KeyFile` holding no key. Its `Sealer` answers `ErrNoKey` from every otherwise valid call that needs a key.
 
-Any error from `OpenKeyFile` is a key outage, never a reason to make a new key. An app that keeps running through one hands its stores a nil `*Sealer` and shows its key-file state. A nil `*Sealer` also answers `ErrNoKey` from every otherwise valid call that needs a key. The nil `KeyFile` returned with the error gives a `Sealer` that holds no key from its `Sealer` method.
+Any error from `OpenKeyFile` is a key outage, never a reason to make a new key. `UnusableReason(err)` says in one word what is wrong with the file, `damaged`, `wrong_owner`, `no_access` or `other`, for the condition [`key_file_unusable`](../../../health/docs/conditions.md) of your app. An app that keeps running through one hands its stores a nil `*Sealer` and shows its key-file state. A nil `*Sealer` also answers `ErrNoKey` from every otherwise valid call that needs a key. The nil `KeyFile` returned with the error gives a `Sealer` that holds no key from its `Sealer` method.
 
 Pass `WithLongestTTL(d)` to `OpenKeyFile`, with `d` the longest ttl any code passes to `Seal` on the key file's `Sealer`. That code includes the running app and the host command that runs `rotate-key`. That `Sealer` refuses a longer `Seal` with `ErrLongTTL`, and every `Seal` when no bound was declared. `KeyFile.LongestTTL` reads the bound back. [The longest ttl](rotation.md#the-longest-ttl) says why the retire needs it.
 

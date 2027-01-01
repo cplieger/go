@@ -72,6 +72,7 @@ The package examples on pkg.go.dev show a first start, a rotation and its retire
 ## API
 
 - Key file: `OpenKeyFile` with `KeyFileOption`, `WithLongestTTL` and `WithLogger`, and on `KeyFile`, `Sealer`, `Create`, `LongestTTL` and `Close`.
+- Why a key file cannot be used, in one word: `UnusableReason`.
 - Reading the key file from a second process: `OpenKeyFileReadOnly`, which takes `WithLogger` too, and on `Opener`, `Open`, `OpenExpiring`, `OpenAtRest` and `KeyIDs`.
 - Key changes: `RunRotateKey` with `RotateInput`, and `RetireKey` with `RetireInput`, `RetireReport`, `RetireRefusalError` and `HolderCount`.
 - Re-seal hooks: `ResealHook`, `ResealInput`, `ResealPending` and `PendingCount`.

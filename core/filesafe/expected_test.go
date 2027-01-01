@@ -42,7 +42,12 @@ func TestWithExpected(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		"something else was written into it": {there: true, want: "right", raced: true, then: func(t *testing.T, path string) { write(t, path, "right") }},
+		"something else was written into it": {there: true, want: "right", raced: true, then: func(t *testing.T, path string) {
+			write(t, path, "right")
+			if err := os.Chtimes(path, then, then); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		"as long, and later": {there: true, want: "two", raced: true, then: func(t *testing.T, path string) {
 			write(t, path, "two")
 		}},

@@ -1286,7 +1286,9 @@ func ownerErr(p place, fi fs.FileInfo, cause error) error {
 		return p.err(ErrUnsafeKeyFile, "its owner could not be read", cause)
 	}
 	if detail := ownerDetail(st.Uid); detail != "" {
-		return p.err(ErrUnsafeKeyFile, detail, cause)
+		e := p.err(ErrUnsafeKeyFile, detail, cause)
+		e.owner = true
+		return e
 	}
 	return nil
 }
