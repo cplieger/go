@@ -944,7 +944,11 @@ func (*refBuilder) reasons(op *refOp, m map[string]any, at string) error {
 		}
 		runs := joined(listed, ", ")
 		if r["open"] == true {
-			runs = append(runs, text(", and reasons not listed here"))
+			others := "reasons not listed here"
+			if len(listed) > 0 {
+				others = ", and " + others
+			}
+			runs = append(runs, text(others))
 		}
 		op.Reasons = append(op.Reasons, refReason{Code: c, Reasons: runs})
 	}
