@@ -19,7 +19,7 @@ func TestKeyFileCodes(t *testing.T) {
 			t.Parallel()
 			got := code()
 			more := map[string]func(*health.Facts){ // the fact beside the path
-				"key_file_older":    func(f *health.Facts) { f.SetInstant("needed_key_at", since) },
+				"key_file_older":    func(f *health.Facts) { f.SetInstant("later_key_at", since) },
 				"key_file_unusable": func(f *health.Facts) { f.SetText("reason", "wrong_owner") },
 			}[name]
 			urgent, facts := more != nil || name == "key_file_gone", 1
