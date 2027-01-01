@@ -2,6 +2,7 @@ package measure_test
 
 import (
 	"maps"
+	"sync"
 	"testing"
 
 	"github.com/cplieger/go/measure/v3"
@@ -53,6 +54,38 @@ func TestErrorsLogged_everyRegistryHasAllOfThem(t *testing.T) {
 	for name, reg := range map[string]*measure.Registry{"first": first, "second": second} {
 		if got, want := errorsOn(t, reg), map[string]float64{"other": 1, "store.export.failed": 2}; !maps.Equal(got, want) {
 			t.Errorf("the %s registry has %v, want %v", name, got, want)
+		}
+	}
+}
+
+// Lines are logged while two pages are read, and none is lost.
+func TestErrorsLogged_Concurrent(t *testing.T) {
+	c := measure.NewErrorsLogged()
+	regs := []*measure.Registry{measure.NewRegistry("myapp"), measure.NewRegistry("myapp")}
+	for _, reg := range regs {
+		reg.MustRegister(c)
+	}
+	var all sync.WaitGroup
+	for range 4 {
+		all.Go(func() {
+			for range 500 {
+				c.Inc("store.export.failed")
+			}
+		})
+	}
+	for _, reg := range regs {
+		all.Go(func() {
+			for range 50 {
+				if _, err := reg.Gather(t.Context()); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	all.Wait()
+	for _, reg := range regs {
+		if got := errorsOn(t, reg)["store.export.failed"]; got != 2000 {
+			t.Errorf("a page has %v lines, want 2000", got)
 		}
 	}
 }

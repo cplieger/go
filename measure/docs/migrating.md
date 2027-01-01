@@ -9,6 +9,7 @@ This page lists, newest first, each change of measure that asks you to make an e
 1. If you keep the counter in a variable or a field of the type `*measure.LabeledCounter`, write `*measure.ErrorsLogged`.
 2. If you made a counter for each registry, make one for the process, and register it in each.
 3. If a test reads it with `GatherOf`, let it use `Gather`.
+4. Remove calls of `Add`, `Delete`, `Reset` and `Declaration` on it. `Inc` alone is left, and `other` is on the page at 0 by itself.
 
 ## measure builds for Linux only
 
