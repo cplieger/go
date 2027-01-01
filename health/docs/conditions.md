@@ -153,8 +153,8 @@ Two ways lead out of both:
 | `reason` | What is wrong | What helps |
 | --- | --- | --- |
 | `damaged` | The file holds no key, as an empty one | The right file from a backup |
-| `wrong_owner` | The file or its folder belongs to another user than your app's, as a copy that root has made | `chown` to the app's user |
-| `no_access` | Your app may not read it | The file's permissions |
+| `wrong_owner` | The file, its folder or the lock file beside it belongs to another user than your app's, as a copy that root has made | `chown` to the app's user, for the folder and all in it |
+| `no_access` | Your app may not read the file, or may not write in its folder | The permissions of both |
 | `other` | Anything else, such as another program that holds the file, or a disk that fails | The line in the log |
 
 Raise it for an error of `OpenKeyFile`. `UnusableReason(err)` of [`sealed`](../../core/sealed/docs/key-file.md) gives the word.

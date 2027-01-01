@@ -32,7 +32,7 @@ func KeyFileGone() Code {
 // cannot read a key out of. Its fact reason says why, since each reason asks a person for
 // another step: "damaged" for a file that holds no key, an empty one included, "wrong_owner"
 // for one that belongs to another user than the app's, as a copy that root has made,
-// "no_access" for one that the app may not read, and "other". It is urgent. It is listed as
+// "no_access" for one that the app may not read, or a folder it may not write in, and "other". It is urgent. It is listed as
 // KeyFileMissing is.
 func KeyFileUnusable() Code {
 	c := keyFileCode("key_file_unusable", "Where the key file lies.",
