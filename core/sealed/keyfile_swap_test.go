@@ -77,7 +77,9 @@ func TestOpenKeyFile_whileTheFileNeverStays(t *testing.T) {
 	path, _, _ := keyFileIn(t)
 	real := writeFileInRoot
 	var last []byte
+	writes := 0
 	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
+		writes++
 		var next string
 		next, last, _ = keyFileAgain(t, real)
 		if err := os.Rename(next, path); err != nil {
@@ -85,8 +87,8 @@ func TestOpenKeyFile_whileTheFileNeverStays(t *testing.T) {
 		}
 		return real(ctx, root, name, data, opts...)
 	})
-	if _, err := OpenKeyFile(t.Context(), path); !errors.Is(err, ErrKeyFileChanged) {
-		t.Errorf("OpenKeyFile = %v, want ErrKeyFileChanged", err)
+	if _, err := OpenKeyFile(t.Context(), path); !errors.Is(err, ErrKeyFileChanged) || writes != readTries {
+		t.Errorf("OpenKeyFile = %v after %d tries, want ErrKeyFileChanged after %d", err, writes, readTries)
 	}
 	wantAt(t, path, last)
 }

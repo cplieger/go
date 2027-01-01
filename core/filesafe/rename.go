@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/cplieger/go/core/slogx"
 )
@@ -51,21 +52,35 @@ func commitTempInRoot(_ context.Context, parent *os.Root, _ *os.File, tmpName, n
 	return true, nil
 }
 
-// stillExpected answers nil while name, an entry of parent, is the file WithExpected named.
+// stillExpected answers nil while name, an entry of parent, is the file WithExpected named. It
+// opens the file, where an Lstat would do on a local disk: an NFS client can answer that from
+// what it saw seconds ago, and asks its server at an open (nfs(5), "close-to-open").
 func (c *cfg) stillExpected(parent *os.Root, name, dest string) error {
 	if !c.expectSet {
 		return nil
 	}
-	at, err := parent.Lstat(name)
-	switch {
-	case err != nil && !errors.Is(err, fs.ErrNotExist):
-		return &NameError{name: new(dest), Detail: "look at the file before it is replaced", cause: holdCause(ReduceOSError(err))}
-	case c.expect == nil && err != nil:
-		return nil
-	case c.expect != nil && err == nil && os.SameFile(at, c.expect) && at.Size() == c.expect.Size() && at.ModTime().Equal(c.expect.ModTime()):
-		return nil
+	f, err := parent.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err == nil {
+		defer f.Close()
 	}
-	return &NameError{name: new(dest), Class: ErrRaced, Detail: "the name holds another file than the one to replace"}
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && c.expect == nil:
+		return nil
+	case err == nil && c.expect != nil:
+		at, statErr := f.Stat()
+		if err = statErr; err == nil && unchanged(at, c.expect) {
+			return nil
+		}
+	}
+	return &NameError{name: new(dest), Class: ErrRaced, Detail: "the name holds another file than the one to replace", cause: holdCause(ReduceOSError(err))}
+}
+
+// unchanged reports that a and b are one file with nothing done to it between them. The
+// kernel keeps the time of the last change, which nobody can set, as cp -p sets the other one.
+func unchanged(a, b os.FileInfo) bool {
+	x, ok := a.Sys().(*syscall.Stat_t)
+	y, also := b.Sys().(*syscall.Stat_t)
+	return ok && also && os.SameFile(a, b) && x.Ctim == y.Ctim
 }
 
 // refuseReadOnlyTarget accepts every mode: rename(2) replaces a target

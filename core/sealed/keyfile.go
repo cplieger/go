@@ -917,6 +917,9 @@ func (f *KeyFile) Create(ctx context.Context) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	err := f.create(ctx)
+	if errors.Is(err, ErrKeyFileChanged) && errors.Is(err, filesafe.ErrRaced) { // a file came before the write
+		err = fmt.Errorf("%w: %w", ErrKeyExists, err)
+	}
 	// A keyless holder would keep every other KeyFile off the path, so the
 	// lease stays only beside a key or f's own pending write.
 	if st.src.lease != nil && st.src.load() == nil && !st.pending.set() {
@@ -999,11 +1002,7 @@ func (f *KeyFile) writeNew(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("sealed: %w", err)
 	}
-	err = f.write(ctx, opCreate, &ring{keys: [2]ringKey{rk}, n: 1}, nil, false)
-	if errors.Is(err, filesafe.ErrRaced) {
-		return fmt.Errorf("%w: %w", ErrKeyExists, err)
-	}
-	return err
+	return f.write(ctx, opCreate, &ring{keys: [2]ringKey{rk}, n: 1}, nil, false)
 }
 
 // takeKeyDir takes the lease in the key directory dir, open as root, and makes

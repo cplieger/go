@@ -48,8 +48,16 @@ func TestWithExpected(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		"as long, and later": {there: true, want: "two", raced: true, then: func(t *testing.T, path string) {
+		"as much as before was written into it, with the same time": {there: true, want: "two", raced: true, then: func(t *testing.T, path string) {
 			write(t, path, "two")
+			if err := os.Chtimes(path, then, then); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"it may be read by more people": {there: true, want: "one", raced: true, then: func(t *testing.T, path string) {
+			if err := os.Chmod(path, 0o640); err != nil {
+				t.Fatal(err)
+			}
 		}},
 		"it went away": {there: true, raced: true, then: func(t *testing.T, path string) {
 			if err := os.Remove(path); err != nil {
@@ -73,6 +81,7 @@ func TestWithExpected(t *testing.T) {
 				}
 			}
 			if tt.then != nil {
+				time.Sleep(20 * time.Millisecond) // the kernel keeps the time of a change in steps of some milliseconds
 				tt.then(t, path)
 			}
 			_, err := filesafe.WriteFile(t.Context(), path, []byte("new"), filesafe.WithMode(0o600), filesafe.WithExpected(seen))

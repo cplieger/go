@@ -107,7 +107,7 @@ func WithDataMode(mode os.FileMode) WriteOption {
 // WithExpected makes a write replace only the file the caller has seen: seen, from the open
 // file it read or from an Lstat of the name, or nothing at all where seen is nil. The write
 // looks at the name once more directly before its rename. Where another file lies there, or the
-// same one with another size or time, it answers ErrRaced and leaves it alone. Use it where a
+// same one with any change since, it answers ErrRaced and leaves it alone. Use it where a
 // person or another program can put a file there that must not be lost. Nothing locks the
 // name between that look and the rename, which follow each other at once.
 func WithExpected(seen os.FileInfo) WriteOption {
