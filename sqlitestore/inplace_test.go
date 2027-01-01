@@ -57,7 +57,7 @@ func TestSave_theFileIsNotInItsPlace(t *testing.T) {
 				}
 			}
 			want(t, d, "before")
-			s, _ := d.State(t.Context())
+			s := state(t, d)
 			if !s.Gone || s.Failed != 2 || !slices.Contains(codes(t, s.Conditions), sqlitestore.CondGone) {
 				t.Errorf("State() = %+v, want %s and two saves that failed", s, sqlitestore.CondGone)
 			}
