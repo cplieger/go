@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/sqlitestore/internal/testhook"
+	"golang.org/x/sys/unix"
 	lib "modernc.org/sqlite/lib"
 )
 
@@ -424,7 +425,18 @@ func (d *DB) mayEnd(before func() error) error {
 			return err
 		}
 	}
-	return d.inPlace()
+	return inOrder(d.inPlace, d.writable)
+}
+
+// writable is [ErrDisk] on a file system that can only be read by now: Linux turns one so after an
+// error of the disk. SQLite finds it in the middle of a commit, and then nobody would know how
+// that has ended.
+func (d *DB) writable() error {
+	var s unix.Statfs_t
+	if testhook.ReadOnly.Load() || unix.Statfs(d.path, &s) == nil && s.Flags&unix.ST_RDONLY != 0 {
+		return fmt.Errorf("%w: it can only be read now", ErrDisk)
+	}
+	return nil
 }
 
 // takeBack ends the transaction. SQLite has done so by itself after some errors.

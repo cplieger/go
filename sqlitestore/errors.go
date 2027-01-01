@@ -136,7 +136,7 @@ func known(err error) error {
 
 // refused says that a save has failed because of SQLite or the disk.
 func refused(err error) bool {
-	for _, is := range []error{ErrFull, ErrBusy, ErrDamaged, ErrUnknown, ErrGone} {
+	for _, is := range []error{ErrFull, ErrBusy, ErrDisk, ErrDamaged, ErrUnknown, ErrGone} {
 		if errors.Is(err, is) {
 			return true
 		}
