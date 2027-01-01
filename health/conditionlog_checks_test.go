@@ -14,7 +14,7 @@ func answerOf(t *testing.T, l *ConditionLog) string {
 	w := httptest.NewRecorder()
 	CheckHandler(l.Checks()...).ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", http.NoBody))
 	body := strings.TrimSpace(w.Body.String())
-	if name := w.Header().Get("Health-Failing"); body != fine && !strings.Contains(body, `"`+name+`"`) {
+	if name, _, _ := strings.Cut(w.Header().Get("Health-Failing"), ","); body != fine && !strings.Contains(body, `["`+name) {
 		t.Errorf("Docker's log would say %q for %s", name, body)
 	}
 	return body
@@ -74,6 +74,23 @@ func TestConditionLogChecks_oneOfTwo(t *testing.T) {
 		l.Record([]Condition{full(9, 10)})
 		if got := answerOf(t, l); got != fine {
 			t.Errorf("once the mark is gone: %s", got)
+		}
+	}
+}
+
+// The sentence of the code says what helps, and a code without one is its name alone.
+func TestConditionLogChecks_sentence(t *testing.T) {
+	useClock(t)
+	l, _ := newConditionLog(t, ConditionLogOptions{Detail: func(code string) string {
+		return map[string]string{"store_full": "Make room on the disk."}[code]
+	}})
+	full, refused := full(9, 10), refusedKey("home", "expired")
+	full.Unhealthy, refused.Unhealthy = true, true
+	l.Record([]Condition{full, refused})
+	got := answerOf(t, l)
+	for _, want := range []string{`"store_full: Make room on the disk."`, `"key_refused"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s has no %s", got, want)
 		}
 	}
 }
