@@ -36,6 +36,10 @@ type Options struct {
 	// "cause" with that word, unless it has one of its own. nil adds nothing. An app that
 	// calls other servers passes httpclient.CauseWord.
 	Cause func(error) string
+	// Errors is told the name of each line at ERROR, such as "store.export.failed", or
+	// "other" for a line without one, before the line is written. An app counts them with
+	// measure's NewErrorsLogged. It is called from many goroutines at once. nil tells nobody.
+	Errors func(event string)
 	// AddSource records the source file:line of each call site. Off by default —
 	// useful when debugging, noisy for production.
 	AddSource bool
@@ -72,6 +76,9 @@ func NewHandler(opts Options) (slog.Handler, *slog.LevelVar, *FormatVar) {
 	}
 	if opts.Cause != nil {
 		h = causeHandler{Handler: h, word: opts.Cause}
+	}
+	if opts.Errors != nil {
+		h = errorHandler{Handler: h, tell: opts.Errors}
 	}
 	return h, levelVar, form
 }
