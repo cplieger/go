@@ -2,6 +2,14 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## An API key can have the right for the backups and for the way in
+
+`backupapi.New` and `reachapi.New` take an access for API keys too, with a right of its own. Nothing changes for an app that leaves its access as it is. To let somebody give a key such a right:
+
+1. Make `Restore` of the `backupapi.Config` a `Scoped` access whose `Schemes` name your keys, without `PersonOnly` and with `RecentFullSignIn` as before ([Who may do what](backups.md#who-may-do-what)). The same goes for `Save` of the `reachapi.Config`.
+2. If your app has held `Settings` of the `backupapi.Config`, or `SaveAccess` and `ReadRight` of `calls.Row()`, to the access of `Restore`, take that out. An API key with the right for your settings then chooses the folder and the hour and keeps more backups, and keeping fewer takes the right of `Restore`.
+3. Give each section with a `RemoveAction` a `RemoveRight` and `RemoveByKey` where a key may delete as well. `settings.confirm` refuses every key as long as one section has none.
+
 ## A check says what a file of settings would change
 
 `settings.import.check` takes the file that `settings.import` takes and says what it would change ([What a file would change](settings.md#a-file-of-settings)). It says what is stored, so it asks whether whoever may save the settings may read them.

@@ -247,7 +247,7 @@ When your data is in another file than the settings, a restore can bring that on
 
 The way back to an earlier state, such as by `store back`, is asked about too. What was new in that state is weeks older now, so a yes of then would let it go at once.
 
-To confirm a start value that deletes is the same as to save it. So the call asks for what reading and saving every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. Whoever lacks one of these is refused. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
+To confirm a start value that deletes is the same as to save it. So the call asks for what reading and saving every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. Whoever lacks one of these is refused. An API key with the rights confirms what it may save, if no section has a `RemoveAction` without `RemoveByKey`. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
 
 The settings of the sign-in are no part of this.
 

@@ -515,7 +515,7 @@ func outside(t *testing.T, h *home, host string) (cert, key string) {
 	return cert, key
 }
 
-func TestNew_anOwnerAloneSavesTheSection(t *testing.T) {
+func TestNew_whoMaySaveTheSection(t *testing.T) {
 	h := newHome(t)
 	if bad := h.save(false, nil); bad != nil {
 		t.Fatalf("refused at %v", bad)
@@ -525,17 +525,23 @@ func TestNew_anOwnerAloneSavesTheSection(t *testing.T) {
 		t.Errorf("the guard is asked for %+v, want an owner after a recent full sign-in, whatever the set asks for", got)
 	}
 	for about, less := range map[string]func(*httpwire.Access){
-		"a key":                func(a *httpwire.Access) { a.Class, a.PersonOnly, a.RecentAuth = httpwire.Scoped, false, 0 },
-		"a key in a session":   func(a *httpwire.Access) { a.PersonOnly = false },
-		"an old sign-in":       func(a *httpwire.Access) { a.RecentAuth = 0 },
-		"a code alone":         func(a *httpwire.Access) { a.RecentAuth = httpwire.RecentStepUp },
-		"whoever is signed in": func(a *httpwire.Access) { a.Scope = "" },
+		"a key alone":              func(a *httpwire.Access) { a.Class, a.PersonOnly, a.RecentAuth = httpwire.Key, false, 0 },
+		"a key and an old sign-in": func(a *httpwire.Access) { a.Class, a.PersonOnly, a.RecentAuth = httpwire.Scoped, false, 0 },
+		"a key without a right":    func(a *httpwire.Access) { a.Class, a.PersonOnly, a.Scope = httpwire.Scoped, false, "" },
+		"a session of whom":        func(a *httpwire.Access) { a.PersonOnly = false },
+		"an old sign-in":           func(a *httpwire.Access) { a.RecentAuth = 0 },
+		"a code alone":             func(a *httpwire.Access) { a.RecentAuth = httpwire.RecentStepUp },
+		"whoever is signed in":     func(a *httpwire.Access) { a.Scope = "" },
 	} {
 		save := ownerAlone
 		less(&save)
 		if _, err := reachapi.New(&reachapi.Config{File: h.file, Save: save}); err == nil {
 			t.Errorf("New takes a section that %s may save", about)
 		}
+	}
+	withKeys := httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "sign_in", RecentAuth: httpwire.RecentFullSignIn}
+	if _, err := reachapi.New(&reachapi.Config{File: h.file, Save: withKeys}); err != nil {
+		t.Errorf("an app whose keys can have the right: %v", err)
 	}
 	if _, err := reachapi.New(&reachapi.Config{Save: ownerAlone}); err == nil {
 		t.Error("New takes a section without a file")

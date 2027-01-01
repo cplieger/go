@@ -69,8 +69,9 @@ type Config struct {
 	Changes string
 	// Read and Make say who may see the backups and who may make one, an API key among
 	// them if you like. Settings says who may choose their folder: the Save of the app's
-	// settings. Restore says who may bring one back and delete one: a person with a right of
-	// its own who has just signed in.
+	// settings. Restore says who may bring one back, delete one and keep fewer: a person with a
+	// right of its own who has just signed in, and an API key that somebody has given this right
+	// where the access is Scoped and its Schemes name the keys.
 	Read, Make, Settings, Restore httpwire.Access
 	// Setup lets whoever sets the app up bring a backup back before there is anybody
 	// with a right, such as by a code that a command on the server prints. Its calls are the
@@ -161,8 +162,8 @@ func (c *Config) check() error {
 	switch r := c.Restore; {
 	case c.Backups == nil || c.Open == nil || c.Section == nil || c.SettingsFile == "" || c.Who == nil || c.Restart == nil:
 		return errors.New("backupapi: Config needs Backups, Open, Section, SettingsFile, Who and Restart")
-	case r.Class != httpwire.Session || !r.PersonOnly || r.RecentAuth != httpwire.RecentFullSignIn || r.Scope == "":
-		return errors.New("backupapi: Restore replaces all data, so it is a Session with PersonOnly, RecentFullSignIn and a Scope")
+	case r.Class != httpwire.Scoped && (r.Class != httpwire.Session || !r.PersonOnly) || r.RecentAuth != httpwire.RecentFullSignIn || r.Scope == "":
+		return errors.New("backupapi: Restore replaces all data, so it asks for a right of its own (Scope) and a person for a recent full sign-in (RecentFullSignIn), and it is Scoped, or a Session with PersonOnly")
 	}
 	if s := c.Settings.Class; s == 0 || s == httpwire.Public {
 		return errors.New("backupapi: Settings says who may choose the folder for the backups, as the Save of the app's settings does")
