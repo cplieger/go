@@ -116,7 +116,9 @@ var (
 	mayMake = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "backups"}
 	maySet  = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "settings"}
 	setup   = httpwire.Access{Class: httpwire.Key, Schemes: []string{"setup"}}
-	admin   = httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "admin", PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}
+	// keys is admin in an app whose keys can have that right.
+	keys  = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin", RecentAuth: httpwire.RecentFullSignIn}
+	admin = httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "admin", PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}
 )
 
 func newApp(t *testing.T, edit ...func(*backupapi.Config)) *app {
@@ -1487,13 +1489,20 @@ func TestWhoMayDoWhat(t *testing.T) {
 		t.Errorf("a restore without the right: %d %s", got.status, got.body)
 	}
 	for name, edit := range map[string]func(*httpwire.Access){
-		"a key":                func(r *httpwire.Access) { r.PersonOnly = false },
-		"an old sign-in":       func(r *httpwire.Access) { r.RecentAuth = 0 },
-		"a code alone":         func(r *httpwire.Access) { r.RecentAuth = httpwire.RecentStepUp },
-		"everybody signed in":  func(r *httpwire.Access) { r.Scope = "" },
-		"a class for keys too": func(r *httpwire.Access) { r.Class = httpwire.Scoped },
+		"a session of whom":   func(r *httpwire.Access) { r.PersonOnly = false },
+		"an old sign-in":      func(r *httpwire.Access) { r.RecentAuth = 0 },
+		"a code alone":        func(r *httpwire.Access) { r.RecentAuth = httpwire.RecentStepUp },
+		"everybody signed in": func(r *httpwire.Access) { r.Scope = "" },
+		"a key alone": func(r *httpwire.Access) {
+			*r = httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, Scope: "admin"}
+		},
+		"a key and an old sign-in": func(r *httpwire.Access) { *r = keys; r.RecentAuth = 0 },
+		"any key":                  func(r *httpwire.Access) { *r = keys; r.Scope = "" },
+		"a key for the settings":   func(r *httpwire.Access) { *r = keys; r.Scope = maySet.Scope },
+		"a key that makes one":     func(r *httpwire.Access) { *r = keys; r.Scope = mayMake.Scope },
+		"a key that reads":         func(r *httpwire.Access) { *r = keys; r.Scope = mayRead.Scope },
 	} {
-		c := backupapi.Config{Backups: a.b, Open: func() *sqlitestore.Set { return a.set }, Section: backupapi.Section(), SettingsFile: "app", Dir: "/x", Who: func(context.Context) string { return "" }, Restart: func() {}, Settings: maySet, Restore: admin}
+		c := backupapi.Config{Backups: a.b, Open: func() *sqlitestore.Set { return a.set }, Section: backupapi.Section(), SettingsFile: "app", Dir: "/x", Who: func(context.Context) string { return "" }, Restart: func() {}, Read: mayRead, Make: mayMake, Settings: maySet, Restore: admin}
 		if _, err := backupapi.New(c); err != nil {
 			t.Fatal(err)
 		}
