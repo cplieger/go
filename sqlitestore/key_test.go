@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/sqlitestore"
@@ -38,11 +39,16 @@ func run(t *testing.T, d *sqlitestore.DB, query string) {
 // installation in its place, and in the end somebody gives the old key up.
 func TestCheckKey(t *testing.T) {
 	ours, theirs := sealed.New([32]byte{1}), sealed.New([32]byte{2})
+	begun := time.Now().Truncate(time.Millisecond)
 	c := keyed(t)
 	s := create(t, c)
 	check := func(when string, k *sealed.Sealer, want sqlitestore.Key) {
 		t.Helper()
-		if got, err := s.CheckKey(t.Context(), k); err != nil || got != want {
+		got, err := s.CheckKey(t.Context(), k)
+		if want.Newer.IsZero() != got.Newer.IsZero() || got.Newer.After(time.Now()) || got.Newer.Before(begun) && !got.Newer.IsZero() {
+			t.Errorf("%s: a newer key since %v, want one since this test began: %t", when, got.Newer, !want.Newer.IsZero())
+		}
+		if want.Newer = got.Newer; err != nil || got != want {
 			t.Errorf("%s: CheckKey() = %+v, %v, want %+v", when, got, err, want)
 		}
 	}
@@ -64,7 +70,16 @@ func TestCheckKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("after a person has given the old one up", theirs, sqlitestore.Key{Sealed: 2})
-	check("with the old one found after all", ours, sqlitestore.Key{Sealed: 2})
+	check("with the old one found after all", ours, sqlitestore.Key{Sealed: 2, Newer: begun})
+	check("with that one once more", ours, sqlitestore.Key{Sealed: 2, Newer: begun})
+	check("with the new one back", theirs, sqlitestore.Key{Sealed: 2})
+	if err := s.NewKey(t.Context(), ours); err != nil {
+		t.Fatal(err)
+	}
+	check("after a person goes on with the old one", ours, sqlitestore.Key{Sealed: 2})
+	check("with the other one then", theirs, sqlitestore.Key{Sealed: 2, Newer: begun})
+	check("while the key is changed from the first to a third", both(t, [32]byte{3}, [32]byte{1}), sqlitestore.Key{Sealed: 2})
+	check("with the copy of the file from before that", ours, sqlitestore.Key{Sealed: 2, Newer: begun})
 }
 
 // Everything sealed has gone, the key file is lost, and the app makes a new one by itself.
@@ -112,6 +127,7 @@ func TestCheckKey_afterGoingBack(t *testing.T) {
 	if err := s.NewKey(t.Context(), second); err != nil {
 		t.Fatal(err)
 	}
+	run(t, db(t, s, "app"), "update doors set code = 'sealed by the second'")
 	closed(t, s)
 	if err := sqlitestore.Back(t.Context(), c, ""); err != nil {
 		t.Fatal(err)
@@ -119,6 +135,41 @@ func TestCheckKey_afterGoingBack(t *testing.T) {
 	s = open(t, c)
 	if k, err := s.CheckKey(t.Context(), second); err != nil || k.Foreign {
 		t.Errorf("CheckKey() = %+v, %v, want its own key", k, err)
+	}
+}
+
+// The key is lost, a backup without secrets comes back, and the app makes a new key for it. Then
+// somebody goes back to the secrets from before, which that key does not open.
+func TestCheckKey_backToWhatALostKeySealed(t *testing.T) {
+	lost, second := sealed.New([32]byte{1}), sealed.New([32]byte{2})
+	c := keyed(t)
+	s := create(t, c)
+	backup := filepath.Join(t.TempDir(), "b.db")
+	if err := db(t, s, "app").Backup(t.Context(), backup); err != nil {
+		t.Fatal(err)
+	}
+	run(t, db(t, s, "app"), "insert into doors values('front', 'sealed')")
+	if _, err := s.CheckKey(t.Context(), lost); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: "app", Backup: backup}); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, c)
+	if k, err := s.CheckKey(t.Context(), second); err != nil || k != (sqlitestore.Key{}) {
+		t.Fatalf("with nothing sealed: CheckKey() = %+v, %v", k, err)
+	}
+	closed(t, s)
+	if err := sqlitestore.Back(t.Context(), c, ""); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, c)
+	if k, err := s.CheckKey(t.Context(), second); err != nil || !k.Foreign {
+		t.Errorf("the new key beside what the lost one has sealed: %+v, %v, want it told apart", k, err)
+	}
+	if k, err := s.CheckKey(t.Context(), lost); err != nil || k.Foreign || !k.Newer.IsZero() {
+		t.Errorf("the lost key, found again: %+v, %v, want the right one", k, err)
 	}
 }
 
