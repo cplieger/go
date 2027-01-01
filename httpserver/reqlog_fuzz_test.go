@@ -29,6 +29,9 @@ func FuzzValidRequestID(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
+		if id, ok := httpserver.RequestID(s); ok != httpserver.ValidRequestID(s) || ok && id != s || !ok && id != "" {
+			t.Fatalf("RequestID(%q) = %q, %v; want the same id, or none", s, id, ok)
+		}
 		if !httpserver.ValidRequestID(s) {
 			return
 		}
