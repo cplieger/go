@@ -146,6 +146,7 @@ func build(g glue) func(testing.TB, alertrules.ConditionRead) *measure.Registry 
 			measure.NewLabeledCounter("tasks_total", "Tasks by job.", measure.UnitCount, []string{"job"},
 				measure.WithValues("job", "sync")),
 			measure.NewLabeledGauge("door_open", "1 while the door is open.", measure.UnitNone, []string{"id"}),
+			measure.NewLabeledCounter("runs_total", "Runs of other programs.", measure.UnitCount, []string{"exported_job"}),
 			poolCollector(),
 		)
 		if g != nil {

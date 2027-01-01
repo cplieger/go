@@ -12,18 +12,19 @@ import (
 // has reports that a series of f can have label. A scrape renames a job or an
 // instance of the app's own, and the metric's name counts as a label.
 func (f *family) has(label string) bool {
+	if slices.Contains(scrapeLabels, label) || slices.Contains(f.labels, label) {
+		return true
+	}
 	switch label {
 	case "__name__":
 		return true
 	case "le":
-		return f.bucket || slices.Contains(f.labels, label)
+		return f.bucket
 	case "quantile":
-		return f.summary || slices.Contains(f.labels, label)
+		return f.summary
 	}
-	if own, ok := strings.CutPrefix(label, "exported_"); ok && slices.Contains(scrapeLabels, own) {
-		return slices.Contains(f.labels, own)
-	}
-	return slices.Contains(scrapeLabels, label) || slices.Contains(f.labels, label)
+	own, renamed := strings.CutPrefix(label, "exported_")
+	return renamed && slices.Contains(scrapeLabels, own) && slices.Contains(f.labels, own)
 }
 
 // carries reports that a series of e can have label: a node makes it, or lets
@@ -116,7 +117,7 @@ func (c *promChecker) anyCarries(parts []metricsql.Expr, label string) bool {
 }
 
 // rewrites are the labels whose values x puts into another one. A label_replace
-// without a $ in its text only asks whether the value matches, as the usual way
+// that takes no group into its text only asks whether the value matches, as the usual way
 // to fill an empty label does.
 func rewrites(x *metricsql.FuncExpr) []string {
 	var texts []string
@@ -126,7 +127,7 @@ func rewrites(x *metricsql.FuncExpr) []string {
 		}
 	}
 	switch n := strings.ToLower(x.Name); {
-	case n == opLabelReplace && len(texts) == 4 && strings.Contains(texts[1], "$"):
+	case n == opLabelReplace && len(texts) == 4 && strings.Contains(strings.ReplaceAll(texts[1], "$$", ""), "$"):
 		return texts[2:3]
 	case n == opLabelJoin && len(texts) > 2:
 		return texts[2:]

@@ -30,8 +30,8 @@ func labelsRead(r *Rule) ([]string, error) {
 }
 
 // resultLabelsIn are the labels that n and the nodes below it read. One that an
-// if or a with asks for is left out inside it too: the text is whole without
-// that label, such as one that only some scrapes add.
+// if or a with asks for is left out in both its branches: the text is whole
+// without that label, such as one that only some scrapes add.
 func resultLabelsIn(n parse.Node) []string {
 	switch x := n.(type) {
 	case *parse.VariableNode:
@@ -57,10 +57,9 @@ func resultLabelsIn(n parse.Node) []string {
 }
 
 func guarded(b *parse.BranchNode) []string {
-	asked := resultLabelsIn(b.Pipe)
-	out := missing(resultLabelsIn(b.List), func(l string) bool { return slices.Contains(asked, l) })
+	asked, out := resultLabelsIn(b.Pipe), resultLabelsIn(b.List)
 	if b.ElseList != nil {
 		out = append(out, resultLabelsIn(b.ElseList)...)
 	}
-	return out
+	return missing(out, func(l string) bool { return slices.Contains(asked, l) })
 }
