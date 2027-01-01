@@ -48,7 +48,8 @@ type ConditionLogOptions struct {
 	// Detail answers the sentence for a person that stands in the lines of a
 	// code: what it means for them, or what helps. "" leaves it out of the
 	// line, and healthtest.CheckDetail finds each code that has none. Nil is
-	// no sentence at all.
+	// no sentence at all. Checks gives it to whoever asks /healthz, so it holds
+	// no path, host or name of this installation.
 	Detail func(code string) string
 	// Repeat is how often a condition that stands is written again, for an app
 	// whose alert rules read its log: such a rule sees a condition only while
@@ -129,7 +130,8 @@ func (l *ConditionLog) Record(active []Condition, unknown ...string) {
 }
 
 // Checks are the checks of /healthz on the conditions, one for each code of the list, with the
-// name of the code as its name and its reason. A check fails while a condition of its code stands that is
+// name of the code as its name. The reason is the name too, with the sentence of
+// ConditionLogOptions.Detail behind a colon. A check fails while a condition of its code stands that is
 // Unhealthy, as the last Record saw it. So it asks no store, and before the first Record all of
 // them pass. The conditions KeyFileMissing, KeyFileForeign, KeyFileOlder and KeyFileUnusable are
 // Unhealthy by themselves. Any goroutine may ask; each check reads for itself, so an answer given
@@ -137,7 +139,13 @@ func (l *ConditionLog) Record(active []Condition, unknown ...string) {
 func (l *ConditionLog) Checks() []Check {
 	checks := make([]Check, len(l.names))
 	for i, name := range l.names {
-		checks[i] = Check{Name: name, Reason: name, Signal: SignalFunc(func() bool {
+		reason := name
+		if l.detail != nil {
+			if s := l.detail(name); s != "" {
+				reason += ": " + s
+			}
+		}
+		checks[i] = Check{Name: name, Reason: reason, Signal: SignalFunc(func() bool {
 			red := l.red.Load()
 			return red == nil || !(*red)[name]
 		})}

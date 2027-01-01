@@ -332,6 +332,32 @@ func TestRun_aNightRemovesWhatTheCommandHasMade(t *testing.T) {
 	}
 }
 
+// Somebody wants no more backups by hand and switches them off. Those that are there stay until
+// they remove them: no night may read that as "keep none".
+func TestRun_aNightLeavesAKindThatIsSwitchedOff(t *testing.T) {
+	a := newApp(t, func(c *backup.Config) {
+		c.Keep = map[string]backup.Keep{"notes": {ByHand: 3}, "accounts": none}
+	})
+	for range 3 {
+		a.run(t, backup.ByHand)
+	}
+	if err := a.b.SetKeep(map[string]backup.Keep{"notes": {Nightly: 1, ByHand: backup.None, ByKey: backup.None}, "accounts": none}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		a.run(t, backup.Nightly)
+	}
+	n := 0
+	for _, x := range a.list(t) {
+		if x.Why == backup.ByHand {
+			n++
+		}
+	}
+	if n != 3 {
+		t.Errorf("%d backups by hand are left, want all 3", n)
+	}
+}
+
 // Nobody can sign in, so nobody could take a low number back. All backups stay until they can.
 func TestRun_keepsAllWhileNobodyCanComeIn(t *testing.T) {
 	locked := true

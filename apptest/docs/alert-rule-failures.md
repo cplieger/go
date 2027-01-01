@@ -18,7 +18,7 @@ A `CheckPromQL` finding counts what it is about. It names:
 - a selector by its number in the expression, in the order written
 - a matcher by its number in its selector, in the order written across `or` groups, the metric name aside
 - a code by its index in `Codes`, such as `PromQL.Codes[2]`, the first index where a code repeats
-- a `NoRule` or `Released` key by its number in name order, among all the keys
+- a `NoRule`, `QuietErrors` or `Released` key by its number in name order, among all the keys
 - a series by its number in `Codes.Series` of the read
 - a served sample by its number in its family, which Gather orders by label values
 - a condition by its number in the read's answer

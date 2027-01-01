@@ -247,7 +247,7 @@ checks := []health.Check{
 mux.Handle("GET /healthz", health.CheckHandler(append(checks, said.Checks()...)...))
 ```
 
-There is one check for each code of your list, and the name of the code is the reason: `503 {"status":"unhealthy","reasons":["store_gone"]}`. Docker's health log names it too. The name holds no path and nobody's name, which matters, since `/healthz` answers everybody.
+There is one check for each code of your list. Its reason is the name of the code and the sentence that your `Detail` has for it, so whoever sees a red container reads what helps: `503 {"status":"unhealthy","reasons":["store_gone: The data folder is gone. Mount it again."]}`. Docker's health log has the name alone. `/healthz` answers everybody, so the sentence holds no path, host or name of this installation.
 
 - **The checks read memory alone,** what the last `Record` saw. Before the first one all of them pass. A condition that [nobody can judge now](#what-nobody-can-judge-now) keeps its mark. Give the loop that calls `Record` a place in [`Loops`](status.md#several-work-loops): when it hangs, these checks keep their last answer, and only the loop is late.
 - **The mark is on the condition and not on its code,** since one code can be both. A backup folder that is away at night is no fault while no backup is due. It is one when a backup could not be written.
@@ -255,7 +255,10 @@ There is one check for each code of your list, and the name of the code is the r
 - **A library can set the mark** in the conditions it gives you.
 - **In an app without a port,** give the `Signal` of each check to `LoopsOptions.Also`.
 
-Some people let a tool restart each container that turns red. That ends an app which could have gone on, and it is their choice. When the key file went away together with the folder, such a restart loses the key for good.
+Two things to tell the people who run your app:
+
+- Traefik's Docker provider sends nobody to a container that is unhealthy. While the app is red, its page opens by its own port.
+- A tool that restarts each red container ends an app which could have gone on. When the key file went away together with the folder, such a restart loses the key for good.
 
 ## The metric family
 

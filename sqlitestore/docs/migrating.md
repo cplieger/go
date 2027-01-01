@@ -45,7 +45,7 @@ A save into a file that somebody has deleted or replaced said that all was well,
 
 `Create` returns the new error `ErrLost` when there is no store, and a backup or a key beside its place says that there was one.
 
-1. Name the file with your app's key in `Config.Signs`, and your folder for the backups if it is not `backups` beside the live one.
+1. Name the file with your app's key in `Config.Signs`, and your folder for the backups if it is not `backups` beside the live one. Where other apps can have their backups in the same folder, name yours alone: `/backups/notes-*.db`.
 2. End the start with `ErrLost`, and log `storecmd.Explain`.
 3. If your setup shows the backups to whoever sets your app up, call `CreateAnew` in place of `Create`.
 4. `Open` returns `ErrNotMounted` in place of `ErrMissing` when nobody has mounted the data folder. If you call `Create` after `ErrMissing` alone and end the start with every other error, there is nothing to do.
