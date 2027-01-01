@@ -15,7 +15,7 @@ backups, err := backup.New(backup.Config{
 
 The backups go into the folder `backups` beside the one of the store, until a person chooses another. If yours lies elsewhere, name it in `Dir`.
 
-A file keeps 7 nightly backups, 7 by hand and 3 by an API key. `Keep` names what is different, and `backup.None` makes none of a kind.
+A file keeps 7 nightly backups, 7 by hand and 3 by an API key. `Keep` names what is different, and `backup.None` makes none of a kind. What is beyond the number goes when the next one of its kind is made, and in each night, also when the nightly backups are off.
 
 How many stay is a setting for your users too. Call `SetKeep` at your start and when that setting changes. With `Nightly: backup.None` for every file the nightly backups are off, and nothing is late. Those that are there stay until a person removes them.
 

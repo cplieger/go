@@ -325,7 +325,8 @@ type record struct {
 // [ErrRunning] beside one. When the context ends, no half file stays, and it returns within
 // seconds: what a share that has gone silent still holds is left behind, and the next run
 // removes it. An error of one file does not keep the others from being saved. A nightly run
-// gives the room of deleted rows back at its end and checks the live files with
+// removes at its end what is beyond the number of the other kinds too, gives the room of deleted
+// rows back and checks the live files with
 // [sqlitestore.DB.Check], also when it had no backup to make.
 func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backup, all error) {
 	if len(b.keeps(why)) == 0 && why != Nightly {
@@ -339,6 +340,7 @@ func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backu
 		defer func() { <-b.turn }()
 		if why == Nightly {
 			defer b.giveRoom(ctx)
+			defer b.thinOthers(ctx)
 		}
 		most := b.keeps(why) // it has waited
 		if len(most) == 0 {
@@ -692,6 +694,32 @@ func (b *Backups) thin(dir string, x Backup, have []Backup, most int) (err error
 		b.c.log().Info("backup.removed", "name", o.Name)
 	}
 	return err
+}
+
+// thinOthers removes what is beyond the number of the kinds that no night makes. Else those that
+// the command on the server makes would pile up in an app in which nobody makes one by hand.
+func (b *Backups) thinOthers(ctx context.Context) {
+	b.mu.Lock()
+	gone := b.gone
+	b.mu.Unlock()
+	if gone {
+		return
+	}
+	s, err := b.see(ctx, false)
+	if err != nil { // the next look says so
+		return
+	}
+	for _, why := range []Reason{ByHand, ByKey} {
+		for file, most := range b.keeps(why) {
+			db, err := b.db(file)
+			if err != nil {
+				continue
+			}
+			if i := newest(s.Backups, file, db.Identity(), why); i >= 0 {
+				_ = b.thin(s.Dir, s.Backups[i], slices.Delete(slices.Clone(s.Backups), i, i+1), most) // it logs what it cannot remove
+			}
+		}
+	}
 }
 
 // oneNight says that two nightly backups have the same date in their names. The later one
