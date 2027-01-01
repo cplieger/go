@@ -85,9 +85,10 @@ type Config struct {
 	// KeyID names the key that seals the app's secrets, and never is that key. It
 	// is nil when the app seals nothing.
 	KeyID func() string
-	// Settings are those of the app, when it has any. The commands "restore" and "back" end
-	// with them, for a person who brings something back that was switched off since.
-	Settings *settings.Settings
+	// Settings are those of the app, by the name of the file that has them: its own, and those of
+	// its sign-in, which can lie in another file. The commands "restore" and "back" end with
+	// them, for a person who brings something back that was switched off since.
+	Settings map[string]*settings.Settings
 	// Before is called before each run that has a backup to make, while the store is open,
 	// for what the app puts into the store for it, such as a file that another program
 	// writes. An error makes the run a failed one: such a backup would look like a whole
@@ -170,10 +171,20 @@ func New(c Config) (*Backups, error) {
 		return nil, fmt.Errorf("%w: %w", ErrConfig, err)
 	}
 	b := backupsOf(c, time.Now())
-	if err := b.SetKeep(c.Keep); err != nil {
+	if err := cmp.Or(b.SetKeep(c.Keep), c.settingsFit()); err != nil {
 		return nil, err
 	}
 	return b, nil
+}
+
+func (c *Config) settingsFit() error {
+	for name, s := range c.Settings {
+		has := func(p sqlitestore.Part) bool { return p.Name == s.Part().Name }
+		if !slices.ContainsFunc(c.Store.Files, func(f sqlitestore.File) bool { return f.Name == name && slices.ContainsFunc(f.Parts, has) }) {
+			return fmt.Errorf("%w: Settings names %q, which is no file with settings", ErrConfig, name)
+		}
+	}
+	return nil
 }
 
 func backupsOf(c Config, born time.Time) *Backups {
