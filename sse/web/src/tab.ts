@@ -1,11 +1,6 @@
 import type { LifecycleEvent } from "./lifecycle.js";
 import { type OnlineManager, createOnlineManager } from "./online.js";
-import {
-  type PortRevalidateContext,
-  type TabToWorker,
-  type WorkerToTab,
-  isWorkerMessage,
-} from "./port-protocol.js";
+import { type PortRevalidateContext, type TabToWorker, isWorkerMessage } from "./port-protocol.js";
 import type { StreamState } from "./state.js";
 import {
   type Frame,
@@ -425,7 +420,7 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
     if (visibility.isVisible()) {
       armWatchdog();
     }
-    const message: WorkerToTab = data;
+    const message = data;
     switch (message.type) {
       case "heartbeat":
         heartbeatSeen = true;
