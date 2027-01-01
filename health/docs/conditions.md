@@ -283,12 +283,12 @@ Call `Record` from the one loop that derives your conditions, since two calls at
 | `condition.state.began` | ERROR for a problem, WARN for a warning | The condition is there for the first time. After a restart each one that stands begins once more. |
 | `condition.state.changed` | the same | One of its facts changed. A fact with `Reading: true` moves by itself, so it never counts. |
 | `condition.state.ended` | INFO | The condition is gone. |
-| `condition.state.stands` | INFO | The condition still stands, every `Repeat`. Without a `Repeat` there is no such line. |
+| `condition.state.stands` | as for its begin | The condition still stands, every `Repeat`. Without a `Repeat` there is no such line. |
 
 Each line has the same fields:
 
 - `code` and `id`, the same two as the labels of the metric family, so an alert reads alike over both. A code with no subject has an empty `id`, and an id that is not a `ValidID` is written as `INVALID`.
-- `condition_level`, which is `problem` or `warning`. The line's own level says it only for a begin and a change.
+- `condition_level`, which is `problem` or `warning`. The line's own level says it for all but an end.
 - `standing`, which is 1, and 0 in the line of an end.
 - `stood_seconds`, counted from the condition's `since`. A condition with a zero `since` counts from the first call that had it, so after a restart from there.
 - `detail`, the sentence your `Detail` answers for the code: what it means for a person, or what helps.
@@ -332,10 +332,12 @@ Leave `logfmt` without names there. With `logfmt code, id, standing` Loki 3.7.11
 
 `Repeat` and the range belong together, and `Record` repeats a line only when it is called, so call it more often than that. The range holds at least two repeats and some room, so a line that is lost ends no alert: 5 minutes go with a range of 15. When the app stops, the alert ends with the range, so a rule of its own has to notice that.
 
-The rule needs two things to be so:
+Two things to know about the rule:
 
-- The app logs at `info`. Above it the repeats and the ends are missing.
-- One copy of the app writes them. With several, add the label that tells them apart to `by`, or the end in one ends the alert of another.
+- It works at every level that lets the begin through: `error` for problems, `warn` for warnings too. Only above `info` is the line of an end missing, and the alert ends with its range then.
+- One copy of the app writes the lines. With several, add the label that tells them apart to `by`, or the end in one ends the alert of another.
+
+If your app also has an alert on everything it logs at ERROR, leave `condition.state.began`, `condition.state.changed` and `condition.state.stands` out of it. These have the alert above.
 
 ## Publishing the code list
 
