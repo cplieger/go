@@ -92,6 +92,10 @@ func checkLockFile(root *os.Root, path string) error {
 	return nil
 }
 
+// KeyIDs is Sealer.KeyIDs over o's keys. So an app that waits for the right key file looks
+// which one lies there, without a write or a lease, and opens it for good once it is that.
+func (o *Opener) KeyIDs() KeyIDs { return o.sealer().KeyIDs() }
+
 // Open is Sealer.Open over o's keys.
 func (o *Opener) Open(purpose Purpose, value string) (payload []byte, current bool, err error) {
 	return o.sealer().Open(purpose, value)

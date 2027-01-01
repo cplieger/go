@@ -646,7 +646,7 @@ func (s *Set) takeOver(ctx context.Context, x *incoming, today string) error {
 			func() error { return stayWith(ctx, c, today, x.as.New) },
 			// Those of the machine that made the backup say nothing here.
 			func() error { return c.do(ctx, "drop table if exists sqlitestore_keys") },
-			func() error { return carryKeys(ctx, c, today) },
+			func() error { return carryKeys(ctx, c, today, f.Parts) },
 			func() error {
 				of := func(p Part) hook { return p.Restored }
 				err := s.hooks(ctx, c, f, today, of, false)

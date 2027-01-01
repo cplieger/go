@@ -28,6 +28,18 @@ func KeyFileGone() Code {
 	return c
 }
 
+// KeyFileOlder returns the shared code for a key file from before: the right installation, and
+// a copy that was made before the key was changed. What was sealed since does not open. Its
+// fact later_key_at is the day of the key that is needed, so a person knows which copy to look
+// for. It is urgent. It is listed as KeyFileMissing is.
+func KeyFileOlder() Code {
+	c := keyFileCode("key_file_older", "Where the key file lies.",
+		"The key file is one from before, so the app cannot read the passwords and keys it has stored since, and stores no new one until the right file is back.")
+	c.Urgent = true
+	c.Facts = append(c.Facts, FactSpec{Name: "later_key_at", Kind: FactInstant, Meaning: "Since when the store knows the key that is needed."})
+	return c
+}
+
 // KeyFileUnusable returns the shared code for a key file that lies at its path and that the app
 // cannot read a key out of. Its fact reason says why, since each reason asks a person for
 // another step: "damaged" for a file that holds no key, an empty one included, "wrong_owner"
