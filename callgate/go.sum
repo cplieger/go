@@ -1,5 +1,5 @@
-github.com/cplieger/go/core v1.0.0-dev.19 h1:Chw4Ni5yZB9bYzY9jQs4r0D93ARK0dpONGOKVA/tiS4=
-github.com/cplieger/go/core v1.0.0-dev.19/go.mod h1:FnD53nYilmQUwmG0mqWiQi0Fbo7jGRWtFO6noBApFlQ=
+github.com/cplieger/go/core v1.0.0-dev.21 h1:Xf91+tnlYJcGK6hlXEQ51Gwfyyvg18sgOpkNpGbCEsw=
+github.com/cplieger/go/core v1.0.0-dev.21/go.mod h1:FnD53nYilmQUwmG0mqWiQi0Fbo7jGRWtFO6noBApFlQ=
 github.com/cplieger/go/health/v2 v2.1.0-dev.21 h1:5Y5dzeQRNb4583u2Z5Lu6QAALGQWTB5gqUZ5JSGZDAE=
 github.com/cplieger/go/health/v2 v2.1.0-dev.21/go.mod h1:+bLmDExfVXiVWZgu4uoNivKxvOCyUnSuBlNeYXJdQPA=
 github.com/cplieger/go/httpclient/v2 v2.0.0-dev.53 h1:1Eocdg4nDuGJFPxAdmint7cIQZSRfjpTAcdBz2Er8Hg=
@@ -10,8 +10,8 @@ github.com/cplieger/go/httpwire v1.0.0-dev.120 h1:9yq5T854dcKAgI38fb2mKBPwTv4z0y
 github.com/cplieger/go/httpwire v1.0.0-dev.120/go.mod h1:5abPgr48Z7J2UdJOvQ88/GbXWUscrcElI3GJyUInxEs=
 github.com/cplieger/go/proxyrule v1.0.0-dev.4 h1:mhhQ31OTDZ/XhY/z+pepKWC8QNLAUsvLiO3VBbFcNPw=
 github.com/cplieger/go/proxyrule v1.0.0-dev.4/go.mod h1:6kvFtOfgxOIicJN5KVXHPhiNZkIGzOVCkYhJaFJkPAc=
-github.com/cplieger/go/sse/v3 v3.0.0-dev.52 h1:BfVcUo2Ih1uaQ3OMtLr2OIpjK/NT1MR1U6m416CzsY4=
-github.com/cplieger/go/sse/v3 v3.0.0-dev.52/go.mod h1:N633lTbttI4MfrmKc5k866abLOAvtGAGaYQK9iBt/pc=
+github.com/cplieger/go/sse/v3 v3.0.0-dev.55 h1:9tbf5wvGSG5AACn6Y767gCk05Cy+oDF/gZHgqrTXPow=
+github.com/cplieger/go/sse/v3 v3.0.0-dev.55/go.mod h1:Wo3EtGbboeTcd5oL+7BJTu9BPgfav982DGvXzglL4T0=
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.29 h1:qI0JAh6eKlng4jWzTy+D7Ruxnb9n5HemgpcchdTEDjA=
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.29/go.mod h1:T2Sf1vrn1ttglJlZRi2WBLJ2gEYXGFAg55kZeEmo2Rw=
 golang.org/x/net v0.65.0 h1:NiZK95UyWpPSIeZVsl5H2z+a8qIkbdgqW0FklA2Bpmw=

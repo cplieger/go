@@ -33,7 +33,7 @@ const (
 // backups with, and has the store in it. Answers go to out, whatever went wrong to
 // errs.
 func Run(ctx context.Context, c backup.Config, args []string, out, errs io.Writer) int {
-	r := &run{c: c, out: out, app: cmp.Or(c.Program, c.App)}
+	r := &run{c: c, out: out, app: c.App, program: cmp.Or(c.Program, c.App)}
 	r.c.Open = func() *sqlitestore.Set { return r.set }
 	if len(args) == 0 || args[0] == "help" {
 		r.help()
@@ -41,7 +41,7 @@ func Run(ctx context.Context, c backup.Config, args []string, out, errs io.Write
 	}
 	i := slices.IndexFunc(verbs, func(v verb) bool { return v.name == args[0] })
 	if i < 0 {
-		fmt.Fprintf(errs, "store: there is no command %q. %s store help lists them.\n", args[0], r.app)
+		fmt.Fprintf(errs, "store: there is no command %q. %s store help lists them.\n", args[0], r.program)
 		return Usage
 	}
 	v := verbs[i]
@@ -51,7 +51,7 @@ func Run(ctx context.Context, c backup.Config, args []string, out, errs io.Write
 		return Usage
 	}
 	if len(r.names) < v.least || len(r.names) > v.most {
-		fmt.Fprintf(errs, "store: write it as: %s store %s\n", r.app, v.usage())
+		fmt.Fprintf(errs, "store: write it as: %s store %s\n", r.program, v.usage())
 		return Usage
 	}
 	if err := v.do(r, ctx); err != nil {
@@ -65,16 +65,17 @@ func Run(ctx context.Context, c backup.Config, args []string, out, errs io.Write
 }
 
 type run struct {
-	c     backup.Config
-	app   string // what a person types before "store"
-	set   *sqlitestore.Set
-	out   io.Writer
-	verb  string
-	names []string
-	flags []string
-	today []string // the files for which a person has agreed to go on without that of today
-	from  string
-	dir   string // where the backups are
+	c       backup.Config
+	app     string
+	program string // what a person types before "store"
+	set     *sqlitestore.Set
+	out     io.Writer
+	verb    string
+	names   []string
+	flags   []string
+	today   []string // the files for which a person has agreed to go on without that of today
+	from    string
+	dir     string // where the backups are
 }
 
 // take sorts the words after the verb, and returns one the verb does not know.
@@ -148,7 +149,7 @@ func (r *run) say(format string, args ...any) { fmt.Fprintf(r.out, format+"\n", 
 func (r *run) help() {
 	r.say("Stop %s before you use these commands.\n", r.app)
 	for _, v := range verbs {
-		r.say("%s store %s\n    %s", r.app, v.usage(), v.says)
+		r.say("%s store %s\n    %s", r.program, v.usage(), v.says)
 	}
 	names := make([]string, len(r.c.Store.Files))
 	for i, f := range r.c.Store.Files {
@@ -170,7 +171,7 @@ func (r *run) check(ctx context.Context) error {
 		case x.Err != nil:
 			r.say("%s: %s", x.File, r.words(x.Err))
 		case len(x.Problems) > 0:
-			r.say("%s: damaged. Take a backup back: %s store backups lists them.", x.File, r.app)
+			r.say("%s: damaged. Take a backup back: %s store backups lists them.", x.File, r.program)
 			for _, p := range x.Problems {
 				r.say("    %s", p)
 			}
@@ -195,7 +196,9 @@ func (r *run) backup(ctx context.Context) error {
 	if slices.ContainsFunc(all, func(x sqlitestore.Examined) bool { return x.Err == nil && x.Behind }) {
 		return errors.New("this version would update the store first. Use the version that ran last, or start the app")
 	}
-	b, err := backup.New(r.c)
+	c := r.c
+	c.KeepAll = func() bool { return true } // how many stay is a setting of the app, which nobody has read here
+	b, err := backup.New(c)
 	if err != nil {
 		return err
 	}
@@ -284,7 +287,7 @@ func (r *run) setAside(ctx context.Context) string {
 	if err != nil || len(past) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("What was there before stays until %s, and %s store back returns to it.", past[0].Until.Format(time.DateOnly), r.app)
+	return fmt.Sprintf("What was there before stays until %s, and %s store back returns to it.", past[0].Until.Format(time.DateOnly), r.program)
 }
 
 func (r *run) back(ctx context.Context) error {
@@ -335,11 +338,11 @@ type sentence struct {
 
 // words says what a person can do about an error of this command.
 func (r *run) words(err error) string {
-	app := r.app
+	app, program := r.app, r.program
 	today, file := errors.Is(err, sqlitestore.ErrToday), sqlitestore.FileOf(err)
 	switch {
 	case today && errors.Is(err, sqlitestore.ErrLogAlone):
-		return Explain(app, sqlitestore.ErrLogAlone)
+		return explain(app, program, sqlitestore.ErrLogAlone)
 	case today && r.verb == goingBack:
 		return "this version cannot read all of today's file " + file + ". Who or what was removed since, such as a person or an API key, would be there again. If that is fine: add " + withoutToday + file + ", and look through them afterwards."
 	case today: // why today's file cannot be read is not the question here
@@ -357,14 +360,14 @@ func (r *run) words(err error) string {
 		{sqlitestore.ErrForeign, "somebody has changed this backup: it has tables or triggers that " + app + " never makes. Nothing was changed. Take another one."},
 		{sqlitestore.ErrOlder, "an older version of " + app + " wrote what was before. Run this command with that version."},
 		{sqlitestore.ErrNothingBefore, "there is nothing to go back to."},
-		{backup.ErrNotOurs, "there is no such backup. " + app + " store backups lists them."},
-		{backup.ErrFolderGone, "the folder for the backups, " + r.dir + ", is not there. Is the share mounted? What was made before that folder was chosen: " + app + " store backups " + from + r.c.Dir},
+		{backup.ErrNotOurs, "there is no such backup. " + program + " store backups lists them."},
+		{backup.ErrFolderGone, "the folder for the backups, " + r.dir + ", is not there. Is the share mounted? What was made before that folder was chosen: " + program + " store backups " + from + r.c.Dir},
 	} {
 		if errors.Is(err, x.is) {
 			return x.says
 		}
 	}
-	return Explain(app, err)
+	return explain(app, program, err)
 }
 
 const giveIt = "On the host, give that user the data folder and everything in it."
@@ -372,24 +375,26 @@ const giveIt = "On the host, give that user the data folder and everything in it
 // Explain says what a person can do about a store that does not open: about an error of
 // [sqlitestore.Open] or [sqlitestore.Set.DB], for the line the app logs then. app is the
 // app's name. The sentences name the commands of this package, and no path.
-func Explain(app string, err error) string {
+func Explain(app string, err error) string { return explain(app, app, err) }
+
+func explain(app, program string, err error) string {
 	for _, x := range []sentence{
 		{sqlitestore.ErrLocked, app + " is running. Stop it first."},
 		{sqlitestore.ErrLogAlone, "the file is gone, and its log beside it, whose name ends in -wal, can hold the newest data. Put the file back there. If it is lost: move the log to another folder and keep it there, then take a backup back."},
 		{sqlitestore.ErrNotMounted, "the data folder is not mounted: what " + app + " saves would be gone with the container. Mount a folder of the machine or a volume with a name there. Only to try " + app + ", mount a tmpfs. " + err.Error()},
-		{sqlitestore.ErrLost, "the data of " + app + " is gone, and a backup or its key is still there. Is the right disk mounted? If it is: " + app + " store backups lists the backups, and " + app + " store restore NAME takes one back. To begin with nothing: " + app + " store reset FILE. Without a command line, move the folder of the backups and the key file somewhere else instead."},
-		{sqlitestore.ErrMissing, "there is no such file. Is the disk mounted? Else take a backup back: " + app + " store backups lists them."},
+		{sqlitestore.ErrLost, "the data of " + app + " is gone, and a backup or its key is still there. Is the right disk mounted? If it is: " + program + " store backups lists the backups, and " + program + " store restore NAME takes one back. To begin with nothing: " + program + " store reset FILE. Without a command line, move the folder of the backups and the key file somewhere else instead."},
+		{sqlitestore.ErrMissing, "there is no such file. Is the disk mounted? Else take a backup back: " + program + " store backups lists them."},
 		{sqlitestore.ErrSilent, "a folder with backups does not answer. Is the share there? Nobody can tell whether " + app + " had data before, so it makes no new store."},
 		{sqlitestore.ErrNetworkFolder, "the folder is on a network share. The store needs a local disk. Backups may be on a share."},
-		{sqlitestore.ErrCopied, "this is a copy of a file that was in use. Take a backup back. If you have moved it here with its log: " + app + " store confirm FILE."},
-		{sqlitestore.ErrLogMissing, "its log is gone, so its newest data is lost, or it is a copy of a file that was in use. Take a backup back. If you have opened it with another SQLite program: " + app + " store confirm FILE " + withoutLog + "."},
-		{sqlitestore.ErrNewer, "a newer version of " + app + " wrote it. Install that version again, or: " + app + " store back. What was saved since the update is then set aside."},
+		{sqlitestore.ErrCopied, "this is a copy of a file that was in use. Take a backup back. If you have moved it here with its log: " + program + " store confirm FILE."},
+		{sqlitestore.ErrLogMissing, "its log is gone, so its newest data is lost, or it is a copy of a file that was in use. Take a backup back. If you have opened it with another SQLite program: " + program + " store confirm FILE " + withoutLog + "."},
+		{sqlitestore.ErrNewer, "a newer version of " + app + " wrote it. Install that version again, or: " + program + " store back. What was saved since the update is then set aside."},
 		{sqlitestore.ErrRule, "what is stored does not fit this version. Nothing was changed, and the version before still works. " + err.Error()},
-		{sqlitestore.ErrNoRoom, err.Error() + ". What was set aside takes room too: " + app + " store backups lists it, and its folder can be deleted."},
+		{sqlitestore.ErrNoRoom, err.Error() + ". What was set aside takes room too: " + program + " store backups lists it, and its folder can be deleted."},
 		{sqlitestore.ErrFull, "the disk is full. Make room, then try again."},
 		{filesafe.ErrNotOwned, fmt.Sprintf("the store belongs to another user than %d, whom %s runs as. %s", os.Getuid(), app, giveIt)},
 		{fs.ErrPermission, fmt.Sprintf("%s runs as user %d, who cannot read or write there. %s", app, os.Getuid(), giveIt)},
-		{sqlitestore.ErrDamaged, "damaged. Take a backup back: " + app + " store backups lists them."},
+		{sqlitestore.ErrDamaged, "damaged. Take a backup back: " + program + " store backups lists them."},
 	} {
 		if errors.Is(err, x.is) {
 			return x.says

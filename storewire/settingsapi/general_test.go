@@ -57,7 +57,7 @@ func TestZoneName(t *testing.T) {
 
 func TestTheTimeZoneOfAnApp(t *testing.T) {
 	general := settingsapi.General()
-	all, err := settings.New("test", sealed.NewEphemeral(), general)
+	all, err := settings.New("test", sealed.NewEphemeral(), httpwire.FieldsRefused, general)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestTheTimeZoneOfAnApp(t *testing.T) {
 	summer := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	for name, hour := range map[settingsapi.TimeZone]int{"Europe/Paris": 14, "UTC": 12, "America/New_York": 8, "": summer.In(time.Local).Hour(), "Local": -1, "Paris": -1, "../UTC": -1, "/etc/localtime": -1} {
 		err := db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-			was, err := general.Get(ctx, tx)
+			was, err := general.Stored(ctx, tx)
 			if err == nil {
 				_, err = general.Set(ctx, tx, "ada", settings.Input[settingsapi.GeneralSettings]{Tag: was.Tag, Value: settingsapi.GeneralSettings{TimeZone: name}})
 			}

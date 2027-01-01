@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/go/httpserver/v3"
 )
 
@@ -1516,6 +1517,27 @@ func loggedPathOf(t *testing.T, path string, opts ...httpserver.LogOption) strin
 // asciiPath returns a request path of exactly n bytes.
 func asciiPath(n int) string {
 	return "/" + strings.Repeat("a", n-1)
+}
+
+// A handler that does not quote, unlike slog's own, would write what follows a line break as a
+// line of the stranger's.
+func TestLogging_aPathIsOneLine(t *testing.T) {
+	for name, opts := range map[string][]httpserver.LogOption{
+		"as it was asked":     nil,
+		"by the app's answer": {httpserver.WithPathFunc(func(r *http.Request) string { return r.URL.Path })},
+	} {
+		t.Run(name, func(t *testing.T) {
+			log, rec := capture.New()
+			h := httpserver.Logging(append([]httpserver.LogOption{httpserver.WithLogger(log)}, opts...)...)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/a%0Alevel=ERROR%0D", http.NoBody))
+			if !rec.HasAttr("httpserver.request.answered", "path", `/a\nlevel=ERROR\r`) {
+				for _, r := range rec.Records() {
+					r.Attrs(func(a slog.Attr) bool { t.Logf("%s=%q", a.Key, a.Value); return true })
+				}
+				t.Error("the path in the log has a line break")
+			}
+		})
+	}
 }
 
 func TestLogging_boundsTheLoggedPathByDefault(t *testing.T) {

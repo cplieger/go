@@ -8,7 +8,7 @@ if len(os.Args) > 1 && os.Args[1] == "store" {
 }
 ```
 
-`backupConfig` is the `backup.Config` your app makes its [nightly backups](nightly-backups.md) with. Leave `Open` empty: the command opens the store itself. If your program on the server has another name than your app, put it into `Program`, so that the command names the right one in what it says.
+`backupConfig` is the `backup.Config` your app makes its [nightly backups](nightly-backups.md) with. Leave `Open` empty: the command opens the store itself. If your program on the server has another name than your app, put it into `Program`, so that the command names the right one in what it says. In an image without a shell that is the whole line before `store`, such as `docker compose run --rm notes`. A sentence about your app, such as "Stop notes", has its name from `App`.
 
 It needs no shell in your image. With `docker compose run` it has the folders and the user of your app:
 
@@ -22,7 +22,7 @@ As another user the command changes nothing and says so. Files it made could not
 | Command | What it does |
 | --- | --- |
 | `store check` | reads every file and says what is wrong. It runs no update |
-| `store backup` | makes a backup of every file |
+| `store backup` | makes a backup of every file, and removes none |
 | `store backups` | lists the backups, and what was replaced and can come back |
 | `store restore NAME...` | takes backups back, one for each file, all of them or none |
 | `store back [NAME]` | returns to how the store was before the last update, restore or reset, or to an older state from the list |
@@ -37,6 +37,8 @@ What `restore`, `back` and `reset` replace stays for 30 days, and `store back` r
 | `--without-today=FILE` | this version cannot read today's file. With `restore`, what only that has is lost. With `back`, what was removed since is there again |
 | `--from=FOLDER` | the backups are in another folder. It works for `backups` and `restore` |
 | `--without-log` | a person has opened the file with another SQLite program, which carries the log into it. It works for `confirm` |
+
+`store backup` removes no older backup, because it does not know how many your app keeps by its settings. Your app removes those beyond that number in the next night.
 
 `store restore` takes only files that your app has made with `backup`. A copy of a live file is refused, also when it was made while the app was stopped.
 

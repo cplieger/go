@@ -257,6 +257,9 @@ func (f *File) valid() error {
 		if i := slices.IndexFunc(p.Secret, func(s string) bool { t, col, _ := strings.Cut(s, "."); return t == "" || col == "" }); i >= 0 {
 			return fmt.Errorf("%w: a secret is named table.column, not %q", ErrConfig, p.Secret[i])
 		}
+		if i := slices.IndexFunc(p.NotBack, func(t string) bool { return !slices.Contains(p.NoBackup, t) }); i >= 0 {
+			return fmt.Errorf("%w: NotBack of %q names %q, which a restore would bring back: name it in NoBackup too", ErrConfig, p.Name, p.NotBack[i])
+		}
 	}
 	return nil
 }

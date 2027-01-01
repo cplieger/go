@@ -170,7 +170,7 @@ func TestSetAccountHint(t *testing.T) {
 			if cookie := rec.Header().Get("Set-Cookie"); (c.status == http.StatusOK) != (cookie != "") {
 				t.Errorf("Set-Cookie = %q on a %d", cookie, rec.Code)
 			}
-			if got := f.log.has("ERROR", "SetAccountHint outside a SetsCredential row's producer run"); got != c.logged {
+			if got := f.log.has("ERROR", "httpwire.hint.misplaced"); got != c.logged {
 				t.Errorf("logged SetAccountHint at ERROR: %v, want %v; log %v", got, c.logged, f.log.all())
 			}
 		})
