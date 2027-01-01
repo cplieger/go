@@ -20,6 +20,7 @@ import (
 	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/internal/silent"
+	"github.com/cplieger/go/sqlitestore/internal/tryfile"
 )
 
 // elsewhere is the file in the app's own folder that names the one a person has
@@ -280,7 +281,7 @@ func fit(err error) Fit {
 // never removed by a run. A share that does not answer within a minute is
 // [ErrFolderGone], and [sqlitestore.ErrSilent] too.
 func (b *Backups) List(ctx context.Context) (Folder, error) {
-	s, err := b.see(ctx, false)
+	s, err := b.see(ctx, false, false)
 	return s.Folder, err
 }
 
@@ -289,15 +290,19 @@ type seen struct {
 	Folder
 	reach   *filesafe.Reach
 	removed []string      // of those that no run could remove
+	takes   time.Time     // of the failed try after which it has taken a small file
 	by      chan struct{} // the looks it belongs to
 }
 
 // see looks into the folder, one look at a time and none for longer than a while: a share that
 // has gone silent holds up the first one until it answers, and would hold up each further one.
-// It changes nothing here, since it can end long after everybody has given it up.
-func (b *Backups) see(ctx context.Context, create bool) (seen, error) {
+// It changes nothing here, since it can end long after everybody has given it up. After a failed
+// try it can also have the folder take a small file.
+func (b *Backups) see(ctx context.Context, create, try bool) (seen, error) {
 	b.mu.Lock()
 	none, stay := seen{Dir: b.dir, by: b.looks}, slices.Collect(maps.Keys(b.stay))
+	try = try && b.red && len(b.night) == 0 // a night that has failed is made once more anyway
+	failed := b.failed
 	b.mu.Unlock()
 	silence := fmt.Errorf("%w: %w", ErrFolderGone, sqlitestore.ErrSilent)
 	start := time.Now()
@@ -312,7 +317,11 @@ func (b *Backups) see(ctx context.Context, create bool) (seen, error) {
 	}
 	s, err := silent.Call(ctx, silent.Look-time.Since(start), func() (seen, error) {
 		defer func() { <-none.by }()
-		return b.ask(ctx, create, stay)
+		s, err := b.ask(ctx, create, stay)
+		if try && err == nil && tryfile.Write(filepath.Join(s.Dir, b.c.App+".try")) == nil {
+			s.takes = failed
+		}
+		return s, err
 	})
 	if errors.Is(err, sqlitestore.ErrSilent) {
 		return none, silence

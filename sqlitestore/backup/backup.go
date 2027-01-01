@@ -127,6 +127,7 @@ type Backups struct {
 	now    *Running
 	plan   func(now time.Time) (last, next time.Time)
 	failed time.Time
+	red    bool // a try has failed, and the folder has taken nothing since
 	keep   map[string]Keep
 	on     map[string]time.Time // when the nightly ones of a file were switched on again
 	lost   bool                 // nobody has said how to go on after a loss, so no night makes one
@@ -218,6 +219,7 @@ func (b *Backups) SetKeep(keep map[string]Keep) error {
 		if b.keep[name].of(Nightly) == 0 { // nobody tries again
 			s.LastFailed = time.Time{}
 			b.files[name] = s
+			delete(b.night, name)
 		}
 	}
 	b.wrong(time.Now()) // what ends here begins anew the next time
@@ -292,7 +294,8 @@ func (b *Backups) setPlan(now time.Time, hour int) {
 // Nights makes the nightly backups until the context ends, for an app that has no
 // schedule of its own. at is the hour and its time zone, nil for that of the container, and
 // is asked again at least once an hour. [Backups.Run] logs what fails, [Backups.State] says
-// it, and the next try is a quarter of an hour later.
+// it, and the next try is a quarter of an hour later. After one that somebody made by hand
+// it is only tried whether the folder takes a small file.
 func (b *Backups) Nights(ctx context.Context, at func() (hour int, zone *time.Location)) {
 	for ctx.Err() == nil {
 		hour, zone := at()
@@ -301,7 +304,7 @@ func (b *Backups) Nights(ctx context.Context, at func() (hour int, zone *time.Lo
 			_, _ = b.Run(ctx, Nightly, "") // told already
 			wait = time.Minute             // whatever Next says now
 		}
-		t := time.NewTimer(min(wait, time.Hour)) // a person can change the hour, and a clock can be set
+		t := time.NewTimer(min(wait, b.asks()))
 		select {
 		case <-t.C:
 		case <-ctx.Done():
@@ -309,6 +312,17 @@ func (b *Backups) Nights(ctx context.Context, at func() (hour int, zone *time.Lo
 			return
 		}
 	}
+}
+
+// asks is how long [Backups.Next] can wait to be asked again. A person can change the hour, and
+// a clock can be set.
+func (b *Backups) asks() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.red {
+		return again
+	}
+	return time.Hour
 }
 
 // missing says whether a file has no nightly backup since at.
@@ -446,7 +460,7 @@ func (b *Backups) toMake(ctx context.Context, most map[string]int, why Reason) (
 			files = append(files, f.Name)
 		}
 	}
-	s, err := b.see(ctx, true)
+	s, err := b.see(ctx, true, false)
 	b.learn(&s, err)
 	if dir, have = s.Dir, s.Backups; err != nil {
 		return dir, nil, files, err
@@ -750,7 +764,7 @@ func (b *Backups) thinOthers(ctx context.Context) {
 	if gone {
 		return
 	}
-	s, err := b.see(ctx, false)
+	s, err := b.see(ctx, false, false)
 	if err != nil { // the next look says so
 		return
 	}

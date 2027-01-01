@@ -8,11 +8,10 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/go/sqlitestore/internal/testhook"
+	"github.com/cplieger/go/sqlitestore/internal/tryfile"
 	"golang.org/x/sys/unix"
 )
 
@@ -120,7 +119,7 @@ func (d *DB) trySmall() {
 	if d.inPlace() != nil { // that is told as it is
 		return
 	}
-	err = writeSmall(d.path + ".try")
+	err = tryfile.Write(d.path + ".try")
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	switch {
@@ -132,19 +131,6 @@ func (d *DB) trySmall() {
 	case d.n.byTry:
 		d.n.failingSince, d.n.byTry = time.Time{}, false
 	}
-}
-
-// writeSmall writes a file to the disk and takes it away again.
-func writeSmall(p string) error {
-	if h := testhook.SmallFile.Load(); h != nil {
-		return (*h)()
-	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec,nolintlint // beside the app's own file
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteString(strings.Repeat("try ", 4096)) // too much for a file system that keeps small ones with their names
-	return errors.Join(err, f.Sync(), f.Close(), os.Remove(p))
 }
 
 // noDisk says that the disk takes nothing. Any other error, such as too many open files, says
