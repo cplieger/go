@@ -41,9 +41,11 @@ type Set struct {
 	Saving func(ctx context.Context, tx *sqlitestore.Tx) error
 	// Noted hears of every change of a section, in the same step as the save or the file that
 	// makes it, for a log that must not miss one, such as who has changed a trusted proxy.
-	// changed are the fields with a new value, a secret as "secrets.password". It runs after the
-	// section's own Saved, and not where nothing has changed. Its error takes the whole write
-	// back. The app's own calls for a section with OwnCalls write their line themselves.
+	// changed are the fields with a new value as the history has them, a secret as
+	// "secrets.password", and with " (kept)" behind it where it goes on with another address. It
+	// runs after the section's own Saved, and not where nothing has changed. It writes with tx
+	// alone, since the write can still be taken back, and its error does that. The app's own
+	// calls for a section with OwnCalls write their line themselves.
 	Noted func(ctx context.Context, tx *sqlitestore.Tx, section string, changed []string) error
 	// Landed runs after each save and each file that is on the disk, before it is
 	// answered, so that the app goes by the new values when the page hears of
