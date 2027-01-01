@@ -49,12 +49,8 @@ type SectionEffect struct {
 	Fields []string `json:"fields"`
 }
 
-// effects are those of the section as the list of the sections has them. blind says that the
-// set cannot tell whether somebody who may save it may read it.
-func (s *Section[T, S]) effects(blind bool) ([]SectionEffect, error) {
-	if blind && len(s.Effects) > 0 {
-		return nil, errors.New("its Effects need the May of the set: only whoever may read the section confirms it, and hears from a check what a save deletes")
-	}
+// effects are those of the section as the list of the sections has them.
+func (s *Section[T, S]) effects() ([]SectionEffect, error) {
 	all := make([]SectionEffect, len(s.Effects))
 	for i, e := range s.Effects {
 		if err := e.fits(reflect.TypeFor[T]()); err != nil {
@@ -101,10 +97,7 @@ func typeAt(t reflect.Type, path string) reflect.Type {
 }
 
 func memberType(t reflect.Type, name string) reflect.Type {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t.Kind() != reflect.Struct {
+	if t = opened(t); t.Kind() != reflect.Struct {
 		return nil
 	}
 	for f := range t.Fields() {
@@ -119,13 +112,39 @@ func memberType(t reflect.Type, name string) reflect.Type {
 	return nil
 }
 
+// opened is t, and what a pointer or a [httpwire.Null] is of.
+func opened(t reflect.Type) reflect.Type {
+	for {
+		v, is := nullOf(t)
+		switch {
+		case is:
+			t = v
+		case t.Kind() == reflect.Pointer:
+			t = t.Elem()
+		default:
+			return t
+		}
+	}
+}
+
+// nullOf is the T of a [httpwire.Null].
+func nullOf(t reflect.Type) (reflect.Type, bool) {
+	if t.Kind() != reflect.Struct || t.PkgPath() != nullPkg || !strings.HasPrefix(t.Name(), "Null[") {
+		return nil, false
+	}
+	v, _ := t.FieldByName("V")
+	return v.Type, true
+}
+
+var nullPkg = reflect.TypeFor[httpwire.Null[int]]().PkgPath()
+
 func isPart(f reflect.StructField) bool { return f.Anonymous && f.Tag.Get("json") == "" }
 
 // leaves are the names of all that decides at and below a field of type t. A version that adds
 // a member to it has another one, also where nobody has named that.
 func leaves(t reflect.Type, at string, within ...reflect.Type) (all []string) {
-	switch t.Kind() {
-	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
+	switch t = opened(t); t.Kind() {
+	case reflect.Slice, reflect.Array, reflect.Map:
 		return leaves(t.Elem(), at, within...)
 	case reflect.Struct:
 		if slices.Contains(within, t) {
@@ -172,7 +191,7 @@ func (s *Section[T, S]) rests(ctx context.Context, q sqlitestore.Queryer, all ma
 	if len(s.Effects) == 0 {
 		return nil
 	}
-	st, err := s.Section.Get(ctx, q)
+	st, err := s.Section.Stored(ctx, q)
 	if err != nil {
 		return err
 	}
@@ -244,8 +263,8 @@ func placeOf(names ...string) string {
 
 // holds says that a yes to b, of the time seen, is one to now as well: no field is new, and
 // each value is the same or somebody has saved it since. The version of the app that ran at
-// seen had all fields, and a save has each of them, so none of them is a start value then. A
-// file of settings can lack one, and the store fills it in: see changedBy.
+// seen had all fields, and a save has each of them, so none of them is a start value then. What
+// a file of settings changes is no save of this kind: see changedBy.
 func (b *basis) holds(seen int64, now *basis) bool {
 	for _, f := range now.Fields {
 		if !slices.Contains(b.Fields, f) {
@@ -277,9 +296,10 @@ func memberAt(b []byte, path string) []byte {
 
 // Part is the table that says for which effects somebody has confirmed the settings, for the
 // file that they are in. A restore begins without its rows, so the app asks once more: what a
-// backup brings back can keep less than the settings of today, and trust more.
+// backup brings back can keep less than the settings of today, and trust more. The way back to an
+// earlier state asks too, since what was new then has grown old.
 func Part() sqlitestore.Part {
-	return sqlitestore.Part{Name: "settingsapi", NoBackup: []string{"settingsapi_confirmed", "settingsapi_waits", "settingsapi_shorter"}, Steps: []sqlitestore.Step{{SQL: `
+	return sqlitestore.Part{Name: "settingsapi", NotBack: []string{"settingsapi_confirmed", "settingsapi_waits"}, NoBackup: []string{"settingsapi_confirmed", "settingsapi_waits", "settingsapi_shorter"}, Steps: []sqlitestore.Step{{SQL: `
 create table settingsapi_confirmed(
   effect text not null primary key,
   confirmed_at integer not null,
@@ -391,11 +411,12 @@ func wait(ctx context.Context, tx *sqlitestore.Tx, effect Effect) error {
 }
 
 // AskAgain takes each yes back, for an app that has other data under its settings than somebody
-// has said yes to: a restore has brought back a file with data alone, or its WentBack carries
-// the data of today into the state of before. Call it before [Set.Begin].
+// has said yes to: a restore has brought back a file with data alone. Call it before [Set.Begin].
 func AskAgain(ctx context.Context, tx *sqlitestore.Tx) error {
-	_, err := tx.ExecContext(ctx, "delete from settingsapi_confirmed")
-	return err
+	_, e1 := tx.ExecContext(ctx, "delete from settingsapi_confirmed")
+	// What waits already waits anew, or a page from before could still say yes to other data.
+	_, e2 := tx.ExecContext(ctx, "delete from settingsapi_waits")
+	return errors.Join(e1, e2)
 }
 
 // Confirmed says whether the app may do by its settings what nobody can take back: delete by
@@ -428,7 +449,7 @@ const CondUnconfirmed = "settings_unconfirmed"
 func ConditionCodes() health.Codes {
 	return health.Codes{{
 		Name: CondUnconfirmed, Level: health.LevelWarning, Urgent: true,
-		Meaning: "Somebody has to say that the settings are right: the app has data from before them, or a restore, a file or a new version has changed what it goes by. Until then it leaves alone what it would do by them that nobody can take back.",
+		Meaning: "Somebody has to say that the settings are right: the app has data from before them, or a restore, the way back to an earlier state, a file or a new version has changed what it goes by. Until then it leaves alone what it would do by them that nobody can take back.",
 		Facts:   []health.FactSpec{{Name: "effects", Kind: health.FactText, Meaning: "What waits, of deletes, trusts, shares and starts, with a comma and a blank between two."}},
 	}}
 }
@@ -534,6 +555,23 @@ func (s *Set) yes(ctx context.Context, tx *sqlitestore.Tx, tag string) error {
 	}
 	for _, effect := range open {
 		if err := confirm(ctx, tx, effect, s.Who(ctx), now[effect], "nothing"); err != nil {
+			return err
+		}
+	}
+	return s.spareAll(ctx, tx, open)
+}
+
+// spareAll gives the day of [SparedBefore] after a yes to what deletes: nobody has chosen these
+// values, and the version before can have kept everything for ever.
+func (s *Set) spareAll(ctx context.Context, tx *sqlitestore.Tx, confirmed []Effect) error {
+	if !slices.Contains(confirmed, Deletes) {
+		return nil
+	}
+	for _, p := range s.sections {
+		if !p.deletes {
+			continue
+		}
+		if err := spare(ctx, tx, p.name); err != nil {
 			return err
 		}
 	}

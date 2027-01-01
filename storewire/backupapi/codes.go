@@ -48,7 +48,7 @@ func codeSpecs() map[errcode.Code]httpwire.Spec {
 		CodeOlder:        conflict("Only the version from before the update goes back to this state. Install it, and use the command on the server."),
 		CodeDamaged:      conflict("Choose another backup. This one cannot be read."),
 		CodeOtherApp:     conflict("Choose a backup that this app has made."),
-		CodeNotAgreed:    conflict("Ask the person about what the reason names, and send it in agreed."),
+		CodeNotAgreed:    conflict("Ask the person about what the reason names, and send in agreed what the asks of this backup have for it."),
 	}
 }
 

@@ -283,6 +283,83 @@ func TestRun_oldOnesGo(t *testing.T) {
 	}
 }
 
+// The command on the server makes backups by hand and removes none. The app makes none by hand,
+// and its night removes those beyond the number, with the nightly backups switched off too.
+func TestRun_aNightRemovesWhatTheCommandHasMade(t *testing.T) {
+	for name, nightly := range map[string]int{"nightly backups": 2, "none in the night": backup.None} {
+		t.Run(name, func(t *testing.T) {
+			keep := false
+			a := newApp(t, func(c *backup.Config) {
+				c.Keep = map[string]backup.Keep{"notes": {Nightly: nightly, ByHand: 2, ByKey: backup.None}, "accounts": none}
+				c.KeepAll = func() bool { return keep }
+			})
+			c := a.c
+			c.KeepAll = func() bool { return true }
+			command, err := backup.New(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 4 {
+				if _, err := command.Run(t.Context(), backup.ByHand, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var all []string
+			for _, x := range a.list(t) {
+				all = append(all, x.Name)
+			}
+			night := func(want []string) {
+				t.Helper()
+				if _, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, x := range a.list(t) {
+					if x.Why == backup.ByHand {
+						got = append(got, x.Name)
+					}
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("a night has left %v by hand, want %v", got, want)
+				}
+			}
+			keep = true
+			night(all)
+			keep = false
+			night(all[:2])
+			night(all[:2])
+		})
+	}
+}
+
+// Nobody can sign in, so nobody could take a low number back. All backups stay until they can.
+func TestRun_keepsAllWhileNobodyCanComeIn(t *testing.T) {
+	locked := true
+	a := newApp(t, func(c *backup.Config) {
+		c.Keep = map[string]backup.Keep{"notes": {ByHand: 1}, "accounts": {ByHand: backup.None}}
+		c.KeepAll = func() bool { return locked }
+	})
+	count := func() int {
+		t.Helper()
+		f, err := a.b.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(f.Backups)
+	}
+	for range 3 {
+		a.run(t, backup.ByHand)
+	}
+	if n := count(); n != 3 {
+		t.Errorf("%d backups are left, want all 3", n)
+	}
+	locked = false
+	a.run(t, backup.ByHand)
+	if n := count(); n != 1 {
+		t.Errorf("%d backups are left once somebody can sign in, want the 1 that the app keeps", n)
+	}
+}
+
 func TestRun_twoStoresInOneFolder(t *testing.T) {
 	one := func(c *backup.Config) { c.Keep = map[string]backup.Keep{"notes": {Nightly: 1}, "accounts": none} }
 	a, b := newApp(t, one), newApp(t, one)

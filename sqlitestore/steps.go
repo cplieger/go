@@ -27,9 +27,18 @@ type Part struct {
 	// NoBackup names tables whose rows a backup leaves out: what a scan gives
 	// again, and what a restore must not revive, such as sessions.
 	NoBackup []string
+	// NotBack names tables whose rows count for the data beside them on that day alone, such as
+	// a person's yes to a deletion. They are empty after [Back] and after [Confirm]. Unlike
+	// WentBack it needs nothing of the file of today, so it holds no way back up. Each
+	// stands in NoBackup too.
+	NotBack []string
 	// Secret names columns, "connections.token", that are NULL in a backup, and
 	// after a restore as well unless Restored fills them.
 	Secret []string
+	// Sealed names those columns whose values the key of the app has sealed, for
+	// [Set.CheckKey]: a new key makes each of them useless. None goes into a backup, so each
+	// stands in Secret too, or its table in NoBackup.
+	Sealed []string
 	// Restored runs after a restore, before the app does, to take over what the
 	// file of today alone has. today only reads, and has gone through just the
 	// steps this part has now. It is nil when it has not, when there is no file of

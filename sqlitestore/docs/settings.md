@@ -52,9 +52,11 @@ A section that nobody has saved has a tag too, so two people who both save it fo
 
 `Check` has to take the default, for example a mail server that nobody has named yet. `New` refuses a struct with `omitempty`, because a chosen "off" would then read as the default. It also refuses the option `string`, and a password in the open.
 
-A switch that saves by itself uses `Change`, which reads the section inside the save. Two people with two switches never get in each other's way.
+A switch that saves by itself uses `Change`, which reads the section inside the save. Two people with two switches never get in each other's way. For a command on the server, such as one that trusts a proxy, take `Repair`: it does the same, and begins with your defaults where nobody can read the section any more. Name the fields that the command sets, as in `Repair(ctx, tx, who, do, "proxies")`, or one that nobody can read stays as it is when it gets its default.
 
 Make a field a pointer when "never chosen" has to stay apart from "off": it follows your default until a person chooses. Setting it to `nil` in `Change` goes back to never chosen.
+
+Where `null` is something that a person can choose, such as "for ever", make the field an `httpwire.Null`, or a type of your own that is written as `null` or as its value and has the method `NullOf() reflect.Type`. Its `null` is stored, exported and brought in like any other value, and your default does not come in its place.
 
 A path names a field as the page has it: a field of a struct after a dot, the key of a map in brackets. So `Changed` says `retry.times`, `headers[X-App]` or, in a section that is a map, `[medium].memory`. Let `Check` answer in the same form. A key that cannot stand in the path of an error, such as `/config`, is told at its map.
 
@@ -104,20 +106,7 @@ No value may have a name like `password`, `token` or `Authorization`. `New` look
 
 A list of things that each have a secret, such as connections, is a table of your own. `Seal` and `OpenSealed` are for its column, and `Part.Secret` keeps that column out of a backup.
 
-### When the key file is missing
-
-Without its key no secret opens. A disk that comes late at one start looks the same as a lost key, so do not make a new key while something sealed is stored:
-
-```go
-n, err := settings.Sealed(ctx, tx, "connections.token") // the sections, and your own columns
-if err == nil && n == 0 {
-    // nothing would be lost, so a new key can be made
-}
-```
-
-`OpenKeyFile` of `sealed` makes no key. So open the store with its sealer first, then count, and only then call `Create` of the key file. When `OpenKeyFile` gives an error, the file is there and cannot be read: go on with `&sealed.Sealer{}`, which has no key, and do not call `Create`. Count in each file of your store that has secrets, for one key seals them all.
-
-With an error nobody knows, so make none then either. Otherwise go on without the secrets, and say which file is missing. When it is back, everything opens as before. Only a person decides that the key is lost. Leave the old values where they are, since a key can turn up later: the secrets of a section are `again` until somebody has given them, and `OpenSealed` answers `ErrDoesNotOpen` for those of your own. `n` is how many have to be given again.
+Name that column in `Part.Sealed` too, and look at the start whether the key of your app is the right one, see [The key of your app](key.md). While the key is away, the secrets of a section are `again`, and `OpenSealed` answers `ErrDoesNotOpen` for those of your own. Leave the values where they are, since a key can turn up later.
 
 ## After an update
 

@@ -127,19 +127,19 @@ func TestOwnerCodeType(t *testing.T) {
 				return &httpwire.Error{Code: "job_missing"}
 			}}}),
 			err: &incompleteError{}, status: http.StatusInternalServerError, code: "internal_error",
-			log: []string{"ERROR", "another code", "row=job.get", "owner=setup", "code=setup_incomplete"},
+			log: []string{"ERROR", "httpwire.owner.code_changed", "row=job.get", "owner=setup", "code=setup_incomplete"},
 		},
 		"an Answer with another detail type": {
 			owner: typedOwner([]httpwire.OwnerCode{{Type: incompleteType, Code: "setup_incomplete", Answer: func(error, time.Time) *httpwire.Error {
 				return &httpwire.Error{Code: "setup_incomplete", Detail: otherDetail{Queue: "q"}}
 			}}}),
 			err: &incompleteError{}, status: http.StatusInternalServerError, code: "internal_error",
-			log: []string{"ERROR", "detail type", "code=setup_incomplete"},
+			log: []string{"ERROR", "httpwire.refusal.detail_invalid", "code=setup_incomplete"},
 		},
 		"an Answer returning nil": {
 			owner: typedOwner([]httpwire.OwnerCode{{Type: incompleteType, Code: "setup_incomplete", Answer: func(error, time.Time) *httpwire.Error { return nil }}}),
 			err:   &incompleteError{}, status: http.StatusInternalServerError, code: "internal_error",
-			log: []string{"ERROR", "nil", "row=job.get", "owner=setup", "code=setup_incomplete"},
+			log: []string{"ERROR", "httpwire.owner.answer_nil", "row=job.get", "owner=setup", "code=setup_incomplete"},
 		},
 		"an Answer turning an Until fact into a retry delay": {
 			owner: typedOwner([]httpwire.OwnerCode{{Type: untilType, Code: "call_paused", Answer: func(err error, now time.Time) *httpwire.Error {
@@ -223,6 +223,24 @@ func TestTableOwners(t *testing.T) {
 	}
 }
 
+// A person reads the sentence and not which package has it. What the handler wraps around it
+// stays inside.
+func TestAnOwnersAnswerBeginsWithItsSentence(t *testing.T) {
+	for text, want := range map[string]string{
+		"notes: there is no such note": "there is no such note",
+		"there is no such note":        "there is no such note",
+		"Paused: wait a moment":        "Paused: wait a moment",
+		"the disk: it is full":         "the disk: it is full",
+	} {
+		sentinel := errors.New(text)
+		own := typedOwner([]httpwire.OwnerCode{{Err: sentinel, Code: "job_running"}})
+		api, _ := ownerAPI(t, fmt.Errorf("open /data/notes.db: %w", sentinel), nil, own, nil)
+		if env := envelopeOf(t, serve(api, http.MethodGet, "/api/jobs/abc", "")); env.Code != "job_running" || env.Message != want {
+			t.Errorf("%q is answered as %s %q, want %q", text, env.Code, env.Message, want)
+		}
+	}
+}
+
 // throttleGuard is the fixture guard also refusing with app_counting, a
 // throttle that counts the request, on every row but Public.
 type throttleGuard struct{ fixtureGuard }
@@ -273,7 +291,7 @@ func TestAnOwnerMapsAGuardCodeOnAWrite(t *testing.T) {
 			if rec.Code != tc.status || env.Code != tc.code || rec.Header().Get("Retry-After") != tc.retry || env.RetryAfterMS != tc.ms {
 				t.Errorf("answered %d %s, Retry-After %q, retry_after_ms %d; want %d %s, %q, %d", rec.Code, env.Code, rec.Header().Get("Retry-After"), env.RetryAfterMS, tc.status, tc.code, tc.retry, tc.ms)
 			}
-			if logged := sink.has("ERROR", "a code its row answers only before the handler"); logged == tc.mapped {
+			if logged := sink.has("ERROR", "httpwire.handler.code_reserved"); logged == tc.mapped {
 				t.Errorf("the post-entry line logged = %v, want %v: %v", logged, !tc.mapped, sink.all())
 			}
 		})
