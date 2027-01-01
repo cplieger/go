@@ -10,14 +10,13 @@ import (
 // Each fault is made with a real file, and both ways of opening it give the same word.
 func TestUnusableReason(t *testing.T) {
 	for want, tt := range map[string]struct {
-		root bool // needs root, or needs that the tests are not run by it
-		any  bool
-		do   func(path string) error
+		user bool // needs that the tests are not run by root
+		do   func(t *testing.T, path string) error
 	}{
-		"damaged":     {any: true, do: func(path string) error { return os.Truncate(path, 0) }},
-		"wrong_owner": {root: true, do: func(path string) error { return os.Chown(path, 12345, -1) }},
-		"no_access":   {do: func(path string) error { return os.Chmod(path, 0) }},
-		"other": {any: true, do: func(path string) error {
+		"damaged":     {do: func(_ *testing.T, path string) error { return os.Truncate(path, 0) }},
+		"wrong_owner": {do: func(t *testing.T, _ string) error { stubGeteuid(t, os.Geteuid()+1); return nil }},
+		"no_access":   {user: true, do: func(_ *testing.T, path string) error { return os.Chmod(path, 0) }},
+		"other": {do: func(_ *testing.T, path string) error {
 			if err := os.Remove(path); err != nil {
 				return err
 			}
@@ -25,11 +24,11 @@ func TestUnusableReason(t *testing.T) {
 		}},
 	} {
 		t.Run(want, func(t *testing.T) {
-			if root := os.Geteuid() == 0; !tt.any && root != tt.root {
-				t.Skipf("runs as root: %v", tt.root)
+			if tt.user && os.Geteuid() == 0 {
+				t.Skip("root may read every file")
 			}
 			path, _, _ := keyFileIn(t)
-			if err := tt.do(path); err != nil {
+			if err := tt.do(t, path); err != nil {
 				t.Fatal(err)
 			}
 			for name, open := range map[string]func(context.Context, string, ...KeyFileOption) error{

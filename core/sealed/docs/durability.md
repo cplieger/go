@@ -8,7 +8,7 @@ Every write goes through filesafe's atomic write. It writes a new file in the ke
 
 Every `OpenKeyFile` that finds a key file writes it again before it hands out a key. It keeps the same bytes and asks filesafe for the same permission bits, as [Opening and creating](key-file.md#opening-and-creating) describes. No later sync can prove an earlier write. That is because fsync(2) reports a writeback error only to the descriptors open when it happened. So the open's own write decides, except on a full disk, as described below.
 
-No write replaces a file it has not read. Directly before the rename it looks whether the path still holds that file, since the one that a person has put there meanwhile can be the only copy of a key. An open then reads the new file. A `Create` or a key change writes nothing and answers `ErrKeyFileChanged`, from `Create` with `ErrKeyExists`.
+No write replaces a file it has not read. Directly before the rename it looks whether the path still holds that file, since the one that a person has put there meanwhile can be the only copy of a key. Some 40 microseconds are left between the look and the rename. `Create` has none where the filesystem has hard links. An open then reads the new file, but for a full disk, where it answers `ErrKeyFileChanged`. A `Create` or a key change writes nothing and answers `ErrKeyFileChanged`, from `Create` with `ErrKeyExists`.
 
 When that write fails or cannot be reported durable, the open answers `ErrNotDurable` and holds no key and no lease. It leaves the same bytes at the path, on a new inode where the rename landed. Retry the open once the disk is fixed.
 
@@ -42,7 +42,7 @@ When filesafe cannot report the key file write durable, or its rename fails, the
 - An archive made between the rotation and the retire can hold values under both keys, and only a copy made in that window holds both. An archive made after every value was sealed again opens with any copy that holds the current key.
 - To read an old archive, open its matching copy as a separate key file at another path. Or restore that copy together with the data snapshot it belongs to. Never restore an old copy over the live key file alone, since that rolls back the keys the live store is sealed under.
 - Losing every copy that holds a key loses every value sealed under it, the secrets in an app's export archives included. A restore onto a new install needs the key file, or nothing it sealed opens.
-- No call imports a key. Restoring is copying the file back, with the app stopped. The app must be stopped because an open writes the key file it read again over whatever is at the path.
+- No call imports a key. Restoring is copying the file back, with the app stopped. The app must be stopped because it goes by the keys it has read, and sees another file at its next start alone.
 
 To back up, run these commands as the app's user, with these values:
 

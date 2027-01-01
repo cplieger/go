@@ -919,6 +919,7 @@ func (f *KeyFile) Create(ctx context.Context) error {
 	err := f.create(ctx)
 	if errors.Is(err, ErrKeyFileChanged) && errors.Is(err, filesafe.ErrRaced) { // a file came before the write
 		err = fmt.Errorf("%w: %w", ErrKeyExists, err)
+		st.pending = pendingWrite{} // f's own file is not there any more, so the lease goes too
 	}
 	// A keyless holder would keep every other KeyFile off the path, so the
 	// lease stays only beside a key or f's own pending write.

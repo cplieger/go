@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/core/filesafe"
 )
@@ -154,5 +155,43 @@ func TestOpener_KeyIDs(t *testing.T) {
 	}
 	if got := (*Opener)(nil).KeyIDs(); got != (KeyIDs{}) {
 		t.Errorf("KeyIDs of no Opener = %+v", got)
+	}
+}
+
+// A Create that is tried again and meets another file gives its lease back, so that file can
+// be opened.
+func TestCreate_againWhileTheKeyFileComesBack(t *testing.T) {
+	right, data, id := keyFileIn(t)
+	path := filepath.Join(t.TempDir(), "keys", "sealing.key")
+	f, err := OpenKeyFile(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	write := writeFileInRoot
+	writeFileInRoot = func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
+		res, err := write(ctx, root, name, data, opts...)
+		res.Durable = false
+		return res, err
+	}
+	t.Cleanup(func() { writeFileInRoot = write })
+	if err := f.Create(t.Context()); !errors.Is(err, ErrNotDurable) {
+		t.Fatalf("the first Create = %v, want ErrNotDurable", err)
+	}
+	writeFileInRoot = write
+	movesIn(t, right)
+	if err := f.Create(t.Context()); !errors.Is(err, ErrKeyExists) || !errors.Is(err, ErrKeyFileChanged) {
+		t.Errorf("Create tried again = %v, want ErrKeyExists and ErrKeyFileChanged", err)
+	}
+	wantAt(t, path, data)
+	soon, end := context.WithTimeout(t.Context(), 5*time.Second)
+	defer end()
+	next, err := OpenKeyFile(soon, path)
+	if err != nil {
+		t.Fatalf("the file that was moved in does not open: %v", err)
+	}
+	defer func() { _ = next.Close() }()
+	if got := next.Sealer().KeyIDs().Current; got != id {
+		t.Errorf("it holds key %s, want %s", got, id)
 	}
 }

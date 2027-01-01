@@ -12,9 +12,9 @@ import (
 // condition key_file_unusable. Each word asks a person for another step:
 //
 //   - "damaged": the file holds no key, as an empty one.
-//   - "wrong_owner": the file, or the folder it lies in, belongs to another user than the
-//     app's, as a copy that root has made.
-//   - "no_access": the app may not read it.
+//   - "wrong_owner": the file, the folder it lies in, or the lock file beside it belongs to
+//     another user than the app's, as a copy that root has made.
+//   - "no_access": the app may not read it, or may not write in its folder.
 //   - "other": anything else, such as another program that holds it, or a disk that fails.
 //
 // It is "" for nil, and for ErrNoKey, which says that no file is there.

@@ -29,6 +29,9 @@ func closeTempBeforeRename(tmp *os.File, dest string) error {
 // error. The rename's *os.LinkError names the temp, so its cause is reduced.
 // With WithExpected another file at name is left alone, and the temp goes.
 func commitTempInRoot(_ context.Context, parent *os.Root, _ *os.File, tmpName, name, dest string, c *cfg) (durable bool, err error) {
+	if c.placeNew(parent, tmpName, filepath.Base(name)) {
+		return c.synced(parent, name), nil
+	}
 	if seenErr := c.stillExpected(parent, filepath.Base(name), dest); seenErr != nil {
 		removeTempInRoot(parent, tmpName, c.logger)
 		return false, seenErr
@@ -44,43 +47,71 @@ func commitTempInRoot(_ context.Context, parent *os.Root, _ *os.File, tmpName, n
 		}
 		return false, tempErr(PhaseRename, dest, rnErr)
 	}
-	if syncErr := fsyncRootDir(parent, "."); syncErr != nil {
+	return c.synced(parent, name), nil
+}
+
+// synced flushes parent after a write has its name, and reports whether that is on the disk.
+func (c *cfg) synced(parent *os.Root, name string) bool {
+	syncErr := fsyncRootDir(parent, ".")
+	if syncErr != nil {
 		c.logger.Warn("filesafe.write.sync_failed",
 			c.nameArgs("path", name, "detail", "the file is written, but a power cut now can undo it", "reason", slogx.Reason(syncErr))...)
-		return false, nil
 	}
-	return true, nil
+	return syncErr == nil
 }
+
+// placeNew gives the temp its name where WithExpected says that nothing may be there, and
+// reports whether it did: a link refuses a taken name in one step, so no file is ever replaced.
+// Where it is refused, or the filesystem has no hard links, the look before a rename decides.
+func (c *cfg) placeNew(parent *os.Root, tmpName, name string) bool {
+	if !c.expectSet || c.expect != nil || rootLink(parent, filepath.Base(tmpName), name) != nil {
+		return false
+	}
+	removeTempInRoot(parent, tmpName, c.logger)
+	return true
+}
+
+// rootLink is a package var so a test can be a filesystem without hard links.
+var rootLink = (*os.Root).Link
 
 // stillExpected answers nil while name, an entry of parent, is the file WithExpected named. It
 // opens the file, where an Lstat would do on a local disk: an NFS client can answer that from
-// what it saw seconds ago, and asks its server at an open (nfs(5), "close-to-open").
+// what it saw seconds ago, and asks its server at an open of a file it knows (nfs(5),
+// "close-to-open").
 func (c *cfg) stillExpected(parent *os.Root, name, dest string) error {
 	if !c.expectSet {
 		return nil
 	}
+	var at os.FileInfo
 	f, err := parent.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err == nil {
 		defer f.Close()
+		at, err = f.Stat()
 	}
-	switch {
-	case errors.Is(err, fs.ErrNotExist) && c.expect == nil:
+	var failed error // the look itself, such as for want of a descriptor
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		failed = err
+		at, err = parent.Lstat(name)
+	}
+	gone := errors.Is(err, fs.ErrNotExist)
+	switch same := gone && c.expect == nil || err == nil && c.expect != nil && unchanged(at, c.expect); {
+	case same && failed != nil:
+		return &NameError{name: new(dest), Detail: "look at the name before the rename", cause: holdCause(ReduceOSError(failed))}
+	case same:
 		return nil
-	case err == nil && c.expect != nil:
-		at, statErr := f.Stat()
-		if err = statErr; err == nil && unchanged(at, c.expect) {
-			return nil
-		}
 	}
+	return raced(dest, err)
+}
+
+func raced(dest string, err error) error {
 	return &NameError{name: new(dest), Class: ErrRaced, Detail: "the name holds another file than the one to replace", cause: holdCause(ReduceOSError(err))}
 }
 
-// unchanged reports that a and b are one file with nothing done to it between them. The
-// kernel keeps the time of the last change, which nobody can set, as cp -p sets the other one.
+// unchanged reports that a and b are one file with nothing written to it between them. The
+// time of the last change of any kind would tell a chmod as well, but a network drive can
+// move it by itself, and a file that is the same has to count as the same.
 func unchanged(a, b os.FileInfo) bool {
-	x, ok := a.Sys().(*syscall.Stat_t)
-	y, also := b.Sys().(*syscall.Stat_t)
-	return ok && also && os.SameFile(a, b) && x.Ctim == y.Ctim
+	return os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
 // refuseReadOnlyTarget accepts every mode: rename(2) replaces a target
