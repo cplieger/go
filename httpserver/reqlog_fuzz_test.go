@@ -147,8 +147,8 @@ func FuzzWithTemplatePathsUnder_neverLogsAPathUnderADeclaredPrefix(f *testing.F)
 // FuzzLogging_loggedPathIsBounded pins the access log's path bound for both
 // resolutions that record client bytes, the raw default and a WithPathFunc
 // return: the value never exceeds the cap plus the marker, a valid-UTF-8 input
-// stays valid UTF-8 (the cut never splits a rune), and a within-cap input is
-// recorded byte for byte.
+// stays valid UTF-8 (the cut never splits a rune), no line break is left, and a
+// within-cap input is recorded byte for byte but for those.
 func FuzzLogging_loggedPathIsBounded(f *testing.F) {
 	const (
 		pathCap = 512
@@ -165,7 +165,7 @@ func FuzzLogging_loggedPathIsBounded(f *testing.F) {
 		"/" + strings.Repeat("a", pathCap-2) + "\u20acx",
 		"/" + strings.Repeat("a", pathCap-2) + "\U0001D11Ex",
 		"/\xff\xfe" + strings.Repeat("a", pathCap), // invalid UTF-8, over the cap
-		"/a\nb", "/a\x00b",
+		"/a\nb", "/a\r\nb", "/" + strings.Repeat("\n", pathCap), "/a\x00b",
 	} {
 		f.Add(seed)
 	}
@@ -202,12 +202,15 @@ func FuzzLogging_loggedPathIsBounded(f *testing.F) {
 				t.Errorf("%s: valid-UTF-8 input of %d bytes logged as invalid UTF-8 (a rune was split)",
 					tc.name, len(path))
 			}
-			if len(path) <= pathCap && got != path {
+			if strings.ContainsAny(got, "\r\n") {
+				t.Errorf("%s: %q has a line break", tc.name, got)
+			}
+			if want := strings.NewReplacer("\n", `\n`, "\r", `\r`).Replace(path); len(want) <= pathCap && got != want {
 				// The one documented exception: an EMPTY return from a path
 				// policy is the policy's failure signal, and fail-closed
 				// coercion is older and more important than this bound.
 				if tc.name != "caller transform" || path != "" {
-					t.Errorf("%s: within-cap input %q logged as %q, want it byte-identical", tc.name, path, got)
+					t.Errorf("%s: within-cap input %q logged as %q, want %q", tc.name, path, got, want)
 				}
 			}
 		}
