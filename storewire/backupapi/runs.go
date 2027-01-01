@@ -148,8 +148,12 @@ func refusedOf(f backup.Fit) Refused {
 		return Refused(CodeDamaged)
 	case backup.StoreOtherApp:
 		return Refused(CodeOtherApp)
-	default:
+	case backup.StoreNoAccess:
+		return Refused(CodeNoAccess)
+	case "":
 		return ""
+	default: // a reason of a later store, which cannot be taken either
+		return Refused(CodeDamaged)
 	}
 }
 

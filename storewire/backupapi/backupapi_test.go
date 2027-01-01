@@ -767,6 +767,49 @@ func TestWhatCannotComeBack(t *testing.T) {
 	}
 }
 
+// Somebody has copied a backup into the folder with sudo: it is there, it is not
+// damaged, and the app may not read it.
+func TestABackupTheAppMayNotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may read every file")
+	}
+	a := newApp(t)
+	a.made(t)
+	for _, f := range a.runs(t)[0].Files {
+		if err := os.Chmod(filepath.Join(a.root, "backups", f.Name), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := a.runs(t)
+	if len(all) == 0 {
+		t.Fatal("the list leaves it out")
+	}
+	for _, r := range all {
+		if r.Refused != "backup_no_access" {
+			t.Errorf("the list: %+v", r)
+		}
+		for _, path := range []string{"restore", "settings"} {
+			if got := a.call(t, http.MethodPost, "backups/"+path, `{"run":"`+string(r.Run)+`"}`); got.code != backupapi.CodeNoAccess {
+				t.Errorf("%s: %d %s", path, got.status, got.body)
+			}
+		}
+	}
+	if a.restart.Load() != 0 {
+		t.Error("it starts the app again for a backup it may not read")
+	}
+}
+
+// An app can have a newer store than this package knows: a reason it has no word
+// for is no yes.
+func TestAReasonOfALaterStoreIsNoYes(t *testing.T) {
+	if got := backupapi.RefusedOf("store_something_new"); got != "backup_damaged" {
+		t.Errorf("a reason nobody knows: %q", got)
+	}
+	if got := backupapi.RefusedOf(""); got != "" {
+		t.Errorf("a backup that can be taken: %q", got)
+	}
+}
+
 // Two servers with one share make theirs in the same second, and a person has
 // copied a file: nothing of one stands in the line of the other.
 func TestARunHoldsItsOwnFiles(t *testing.T) {

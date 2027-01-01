@@ -339,7 +339,7 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 		Description: "Deletes a backup with all its files, for good.",
 		Codes:       []errcode.Code{CodeUnknown, CodeRunning, CodeFolderGone},
 	}, bound(c.remove))
-	back := []errcode.Code{CodeUnknown, CodeRunning, CodeNotAgreed, CodeNewer, CodeOlder, CodeDamaged, CodeOtherApp}
+	back := []errcode.Code{CodeUnknown, CodeRunning, CodeNotAgreed, CodeNewer, CodeOlder, CodeDamaged, CodeOtherApp, CodeNoAccess}
 	add(true, httpwire.Endpoint{
 		Name: "restore", Method: http.MethodPost, Path: "/backups/restore", Access: c.c.Restore, Status: http.StatusAccepted,
 		Request: reflect.TypeFor[Restore](), Response: reflect.TypeFor[Asked](),
@@ -352,7 +352,7 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 		Request: reflect.TypeFor[SettingsOf](), Response: reflect.TypeFor[Attempt](),
 		Summary:     "Bring back the settings of a backup alone",
 		Description: "Begins to bring back the settings of a backup and answers the name of the attempt. Read that attempt until it has ended. The data of today stays, and the app goes on running. What belongs to this installation, such as its address, stays, and the values of the backup are offered. A backup has no secrets, so the attempt names those that a person has to type. It asks for the rights that bringing in a file of settings asks for.",
-		Codes:       []errcode.Code{httpwire.CodeInvalidBody, settingsapi.CodeRightMissing, CodeUnknown, CodeRunning, CodeFolderGone, CodeNotAgreed, CodeNewer, CodeDamaged, CodeOtherApp},
+		Codes:       []errcode.Code{httpwire.CodeInvalidBody, settingsapi.CodeRightMissing, CodeUnknown, CodeRunning, CodeFolderGone, CodeNotAgreed, CodeNewer, CodeDamaged, CodeOtherApp, CodeNoAccess},
 	}, bound(c.bringSettings))
 	add(false, httpwire.Endpoint{
 		Name: "replaced", Method: http.MethodGet, Path: "/backups/replaced", Access: c.c.Read, Response: reflect.TypeFor[Replaced](),

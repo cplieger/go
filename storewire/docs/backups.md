@@ -230,6 +230,7 @@ When the share is gone or does not answer, the app starts all the same. `backups
 | `backup_folder_gone` | 409 | the folder is not there, or does not answer |
 | `backup_folder_closed` | 409 | the app cannot write into the folder |
 | `backup_newer`, `backup_older`, `backup_damaged`, `backup_other_app` | 409 | this version cannot take it, as the list says already |
+| `backup_no_access` | 409 | the app may not read this backup, for example one that somebody has copied with `sudo`, and the list says so already |
 | `backup_not_agreed` | 409 | a person has to agree first, to what `reason` names |
 
 Each of them says that nothing was done.

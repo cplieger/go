@@ -22,12 +22,13 @@ const (
 	CodeFolderGone errcode.Code = "backup_folder_gone"
 	// CodeFolderClosed: the app cannot write into the folder.
 	CodeFolderClosed errcode.Code = "backup_folder_closed"
-	// CodeNewer, CodeOlder, CodeDamaged and CodeOtherApp: this version cannot take
-	// it, as the list says already.
+	// CodeNewer, CodeOlder, CodeDamaged, CodeOtherApp and CodeNoAccess: this version
+	// cannot take it, or may not read it, as the list says already.
 	CodeNewer    errcode.Code = "backup_newer"
 	CodeOlder    errcode.Code = "backup_older"
 	CodeDamaged  errcode.Code = "backup_damaged"
 	CodeOtherApp errcode.Code = "backup_other_app"
+	CodeNoAccess errcode.Code = "backup_no_access"
 	// CodeNotAgreed: a person has to agree to something first, which the refusal's
 	// reason names.
 	CodeNotAgreed errcode.Code = "backup_not_agreed"
@@ -48,6 +49,7 @@ func codeSpecs() map[errcode.Code]httpwire.Spec {
 		CodeOlder:        conflict("Only the version from before the update goes back to this state. Install it, and use the command on the server."),
 		CodeDamaged:      conflict("Choose another backup. This one cannot be read."),
 		CodeOtherApp:     conflict("Choose a backup that this app has made."),
+		CodeNoAccess:     conflict("On the host, give this backup to the user the app runs as."),
 		CodeNotAgreed:    conflict("Ask the person about what the reason names, and send in agreed what the asks of this backup have for it."),
 	}
 }
