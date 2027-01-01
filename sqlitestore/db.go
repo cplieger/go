@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,7 +32,7 @@ type DB struct {
 	unmade  chan *conn // those that no read has needed yet, and that are not open
 
 	mu      sync.Mutex
-	users   int
+	uses    map[*use]struct{}
 	idle    chan struct{} // closed when the last user has left, once closing
 	failed  error
 	over    bool
@@ -95,7 +98,7 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &DB{name: f.Name, set: s, path: p, dir: s.c.Dir, parts: f.Parts, gone: f.Gone, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan *conn, readerCount), stopped: make(chan struct{}), closing: make(chan struct{}), epoch: newEpoch(), since: map[string]time.Time{}}
+	d := &DB{name: f.Name, set: s, path: p, dir: s.c.Dir, parts: f.Parts, gone: f.Gone, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan *conn, readerCount), stopped: make(chan struct{}), closing: make(chan struct{}), epoch: newEpoch(), since: map[string]time.Time{}, uses: map[*use]struct{}{}}
 	if d.w, err = openConn(ctx, p, writing); err != nil {
 		return nil, err
 	}
@@ -226,27 +229,49 @@ func (d *DB) reader(ctx context.Context) (*conn, error) {
 	}
 }
 
-func (d *DB) enter() error {
+func (d *DB) enter(what string) (*use, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	switch {
 	case d.failed != nil:
-		return d.failed
+		return nil, d.failed
 	case d.over:
-		return ErrClosed
+		return nil, ErrClosed
 	}
-	d.users++
-	return nil
+	u := &use{what: what, since: time.Now()}
+	d.uses[u] = struct{}{}
+	return u, nil
 }
 
-func (d *DB) leave() {
+func (d *DB) leave(u *use) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.users--
-	if d.users == 0 && d.idle != nil {
+	delete(d.uses, u)
+	if len(d.uses) == 0 && d.idle != nil {
 		close(d.idle)
 		d.idle = nil
 	}
+}
+
+// use is one save, read or the like that has the file open.
+type use struct {
+	what  string
+	since time.Time
+}
+
+// inUse names what has the file open, the oldest first, for the log of an app that stops.
+func (d *DB) inUse() string {
+	d.mu.Lock()
+	all := slices.SortedFunc(maps.Keys(d.uses), func(a, b *use) int { return a.since.Compare(b.since) })
+	d.mu.Unlock()
+	var says []string
+	for len(all) > 0 {
+		first := all[0]
+		n := len(all)
+		all = slices.DeleteFunc(all, func(u *use) bool { return u.what == first.what })
+		says = append(says, fmt.Sprintf("%d %s for %s", n-len(all), first.what, time.Since(first.since).Round(time.Millisecond)))
+	}
+	return strings.Join(says, ", ")
 }
 
 // say logs what has come up. The app's logger may use the store, or close it, so
@@ -417,10 +442,11 @@ func (d *DB) Read(ctx context.Context, fn func(context.Context, *Tx) error) erro
 	if ctx.Value(insideR{d}) != nil {
 		return ErrNested
 	}
-	if err := d.enter(); err != nil {
+	u, err := d.enter("read")
+	if err != nil {
 		return err
 	}
-	defer d.leave()
+	defer d.leave(u)
 	ctx, cancel := context.WithTimeout(ctx, readLimit)
 	defer cancel()
 	r, err := d.reader(ctx)
@@ -498,7 +524,7 @@ func (d *DB) close(ctx context.Context) error {
 	d.lock()
 	d.mu.Lock()
 	var idle chan struct{}
-	if d.users > 0 {
+	if len(d.uses) > 0 {
 		if d.idle == nil {
 			d.idle = make(chan struct{})
 		}
@@ -509,7 +535,9 @@ func (d *DB) close(ctx context.Context) error {
 		select {
 		case <-idle:
 		case <-ctx.Done():
-			return fmt.Errorf("%w: %w", ErrBusy, ctx.Err())
+			if open := d.inUse(); open != "" { // else the last one has just left
+				return fmt.Errorf("%w: %s still has %s: %w", ErrBusy, d.name, open, ctx.Err())
+			}
 		}
 	}
 	d.endListeners()
