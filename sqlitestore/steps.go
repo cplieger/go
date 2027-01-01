@@ -258,6 +258,9 @@ func (s *Set) steps(ctx context.Context, c *conn, f File, h have, isNew bool) er
 		if err := errors.Join(c.do(ctx, ownSQL), c.do(ctx, "insert into sqlitestore_store values(?)", rand.Text())); err != nil {
 			return known(err)
 		}
+		if err := s.mark(ctx, c); err != nil {
+			return known(err)
+		}
 	}
 	before, err := given(ctx, c)
 	if err != nil {

@@ -4,8 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/sqlitestore"
 )
@@ -69,9 +71,31 @@ func TestCreate_afterALoss(t *testing.T) {
 	}
 }
 
-func TestCreateAnew(t *testing.T) {
-	c := config(t, file("app", people...))
-	c.Signs = []string{filepath.Join(filepath.Dir(c.Dir), "notes.key")}
+// Somebody starts the app twice after a loss, and the second start still knows of it.
+func TestCreateAnew_remembersTheLoss(t *testing.T) {
+	keyed := func(t *testing.T) sqlitestore.Config {
+		t.Helper()
+		c := config(t, file("app", people...), file("accounts", people...))
+		c.Signs = []string{filepath.Join(filepath.Dir(c.Dir), "notes.key")}
+		return c
+	}
+	lost := func(t *testing.T, when string, s *sqlitestore.Set, want bool) (since time.Time) {
+		t.Helper()
+		if s.Lost() != want {
+			t.Errorf("%s: Lost() = %t, want %t", when, s.Lost(), want)
+		}
+		for _, name := range []string{"app", "accounts"} {
+			all := state(t, db(t, s, name)).Conditions
+			if slices.Contains(codes(t, all), sqlitestore.CondLost) != want {
+				t.Errorf("%s: the conditions of %s are %v, want %s among them: %t", when, name, all, sqlitestore.CondLost, want)
+			}
+			if want && len(all) > 0 {
+				since = all[0].Since
+			}
+		}
+		return since
+	}
+	c := keyed(t)
 	if err := os.WriteFile(c.Signs[0], []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +103,93 @@ func TestCreateAnew(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateAnew() error = %v", err)
 	}
+	since := lost(t, "at the first start", s, true)
+	copied := filepath.Join(t.TempDir(), "b.db")
+	if err := db(t, s, "app").Backup(t.Context(), copied); err != nil {
+		t.Fatal(err)
+	}
 	closed(t, s)
+
+	s = open(t, c)
+	if again := lost(t, "at the second", s, true); !again.Equal(since) {
+		t.Errorf("lost since %v, want %v as at the first start", again, since)
+	}
+	if err := s.StartFresh(t.Context()); err != nil {
+		t.Fatalf("StartFresh() error = %v", err)
+	}
+	lost(t, "after the choice", s, false)
+	closed(t, s)
+	s = open(t, c)
+	lost(t, "at the start after it", s, false)
+	closed(t, s)
+
+	// A new version brings another file before anybody has chosen. Then a backup ends it, also
+	// for the files that had none.
+	c = keyed(t)
+	if err := os.WriteFile(c.Signs[0], []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = sqlitestore.CreateAnew(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	c.Files = append(c.Files, file("more", people...))
+	s = open(t, c)
+	lost(t, "with a file more", s, true)
+	closed(t, s)
+	if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: "app", Backup: copied}); err != nil {
+		t.Fatalf("Restore() error = %v", err)
+	}
+	s = open(t, c)
+	lost(t, "with a backup", s, false)
+	closed(t, s)
+
+	if s, err = sqlitestore.CreateAnew(t.Context(), keyed(t)); err != nil {
+		t.Fatal(err)
+	}
+	lost(t, "where nothing was lost", s, false)
+	closed(t, s)
+}
+
+// The key lies on another disk, which is not there yet either.
+func TestCreate_besideALinkToADiskThatIsAway(t *testing.T) {
+	c := config(t, file("app", people...))
+	c.Signs = []string{filepath.Join(filepath.Dir(c.Dir), "notes.key")}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "disk", "notes.key"), c.Signs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlitestore.Create(t.Context(), c); !errors.Is(err, sqlitestore.ErrLost) {
+		t.Errorf("Create() error = %v, want %v", err, sqlitestore.ErrLost)
+	}
+	s, err := sqlitestore.CreateAnew(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	if s = open(t, c); !s.Lost() {
+		t.Error("the next start knows nothing of the loss")
+	}
+}
+
+// One of two files is damaged, and a person makes it anew. The other has all it had, so nothing
+// may ask for a backup in its place.
+func TestReset_ofOneFileIsNoLoss(t *testing.T) {
+	c := config(t, file("app", people...), file("accounts", people...))
+	c.Signs = []string{filepath.Join(filepath.Dir(c.Dir), "notes.key")}
+	s := create(t, c)
+	closed(t, s)
+	if err := errors.Join(os.WriteFile(c.Signs[0], []byte("x"), 0o600), os.WriteFile(filepath.Join(c.Dir, "accounts.db"), []byte("no database"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitestore.Reset(t.Context(), c, "accounts"); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, c)
+	for _, name := range []string{"app", "accounts"} {
+		if all := state(t, db(t, s, name)).Conditions; s.Lost() || len(all) > 0 {
+			t.Errorf("after the reset of one file: Lost() = %t, and %s has %v, want nothing", s.Lost(), name, all)
+		}
+	}
 }
 
 // What cannot be read is no sign that nothing is there.
