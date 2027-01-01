@@ -2,7 +2,7 @@
 
 This page is for a Go developer whose app serves conditions. Conditions are the problems and warnings its API returns and its UI shows in the header status. The page covers the wire shape, the code list and the tests that hold derived conditions to it. It also covers the `<prefix>_condition{code, id}` metric family, the lines in the log and the API row that publishes the list.
 
-health gives the shared part only. Your app writes the one function that derives its conditions at read time from its own state, and stores none. `/healthz` stays independent of conditions: it must answer while a store will not open, so `CheckHandler` never reads them.
+health gives the shared part only. Your app writes the one function that derives its conditions at read time from its own state, and stores none. `/healthz` never asks for them: it must answer while a store will not open. It can go by what the last look has left in memory, as [What turns the container red](#what-turns-the-container-red) says.
 
 ## The wire shape
 
@@ -219,6 +219,38 @@ func (s *Status) Conditions(ctx context.Context) []health.Condition {
 - Every condition of such a code stays with the facts it had, also one of another source, until a call no longer names the code. One that begins is there at once.
 - Put a condition into your list that says what went away. Its text is what helps, and the others stand beside it. That is for a source that goes away while your app runs: an app whose data folder is missing at its start does not start.
 - What is kept is in memory. After a restart the codes that nobody can ask are not in the list.
+
+## What turns the container red
+
+Docker shows one thing of an app, healthy or not. Keep it for the machine the app runs on, where somebody has to look at disks and mounts:
+
+| What is wrong | `/healthz` |
+| --- | --- |
+| The app cannot write to a folder it needs: the disk is full, the folder went away, the right is missing | 503, and the app goes on |
+| Its own data or its key file does not open | 503, and the app says what helps |
+| A work loop has stopped | 503, by [`Loops`](status.md#several-work-loops) |
+| Another service is away or refuses a key, a setting is wrong | 200. The page of the app, its log and its alerts say it |
+
+Set `Unhealthy` in each condition of the second kind where you make it, and add the checks of your [`ConditionLog`](#the-log) to those you have:
+
+```go
+storeGone := health.Condition{Code: "store_gone", Level: health.LevelProblem, Since: since, Unhealthy: true}
+
+checks := []health.Check{
+	{Signal: st, Reason: "the app is starting or stopping"},
+}
+mux.Handle("GET /healthz", health.CheckHandler(append(checks, said.Checks()...)...))
+```
+
+There is one check for each code of your list, and the name of the code is the reason: `503 {"status":"unhealthy","reasons":["store_gone"]}`. The name holds no path and nobody's name, which matters, since `/healthz` answers everybody.
+
+- **The checks read memory alone,** what the last `Record` saw. Before the first one all of them pass. A condition that [nobody can judge now](#what-nobody-can-judge-now) keeps its mark.
+- **The mark is on the condition and not on its code,** since one code can be both. A backup folder that is away at night is no fault while no backup is due. It is one when a backup could not be written.
+- **Four codes of the key file need no mark:** `key_file_missing`, `key_file_foreign`, `key_file_older` and `key_file_unusable`. With `key_file_gone` the app still has the key and can do everything, and a restart would lose it, so it stays 200.
+- **A library can set the mark** in the conditions it gives you, as [sqlitestore](https://github.com/cplieger/go/tree/dev/sqlitestore) does.
+- **In an app without a port,** give the `Signal` of each check to `LoopsOptions.Also`.
+
+Some people let a tool restart each container that turns red. That ends an app which could have gone on, and it is their choice.
 
 ## The metric family
 
