@@ -19,7 +19,7 @@ A file keeps 7 nightly backups, 7 by hand and 3 by an API key. `Keep` names what
 
 How many stay is a setting for your users too. Call `SetKeep` at your start and when that setting changes. With `Nightly: backup.None` for every file the nightly backups are off, and nothing is late. Those that are there stay until a person removes them.
 
-A lower number removes backups with the next run. Where nobody could take that back, give `KeepAll`: it is asked each time before one is removed, and all stay while it returns true. An app with accounts returns true while they do not open, since nobody can sign in then, and for 24 hours after that. The next run removes all that is beyond the number at once.
+A lower number removes backups with the next run. Where nobody could take that back, give `KeepAll`: all backups stay while it returns true, and for 24 hours after that. An app with accounts returns true while they do not open or its key file is gone, since nobody can sign in then. It says only what is so now. The library writes it down in `keep-all.json` beside the live files, so the 24 hours hold over a restart too, as when somebody puts the key file back and starts the app. The next run after them removes all that is beyond the number.
 
 When your app needs something in the store that another program keeps in a file, `Before` puts it there before each run that has a backup to make. An error in it makes the run a failed one. It must not call `Run`.
 

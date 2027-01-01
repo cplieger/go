@@ -78,9 +78,11 @@ type Config struct {
 	// Keep says how many stay, by the name of the file, where it is not the default. A
 	// person can change it with [Backups.SetKeep].
 	Keep map[string]Keep
-	// KeepAll is asked each time before a backup is removed, and with true all stay. It is for
-	// a moment in which nobody could take back what they have chosen, such as while the accounts
-	// do not open. Nil is never.
+	// KeepAll says that nobody could take back now what they have chosen, such as while the
+	// accounts do not open or the file with the key is gone. All backups stay then, and for 24
+	// hours after that. [Backups.Nights] asks every minute and [Backups.Next] at each call, and
+	// what they hear is written down beside the live files, so that it holds over a restart. Nil
+	// is never.
 	KeepAll func() bool
 	// KeyID names the key that seals the app's secrets, and never is that key. It
 	// is nil when the app seals nothing.
@@ -110,6 +112,7 @@ type Backups struct {
 	born time.Time
 
 	learning sync.Mutex // held while what a look has found is taken over
+	noticing sync.Mutex // and while KeepAll is asked and written down
 
 	mu     sync.Mutex
 	gone   bool
@@ -127,12 +130,14 @@ type Backups struct {
 	now    *Running
 	plan   func(now time.Time) (last, next time.Time)
 	failed time.Time
+	held   *held
 	red    bool // a try has failed, and the folder has taken nothing since
 	keep   map[string]Keep
 	on     map[string]time.Time // when the nightly ones of a file were switched on again
 	lost   bool                 // nobody has said how to go on after a loss, so no night makes one
 	checks map[string]time.Time // when a night has last read each live file
 	roomed time.Time            // when a night has last looked for room to give back, or the start of the app
+	behind bool                 // the disk does not have what held says
 
 	from bool // the folder is c.Dir, whatever a person has chosen
 }
@@ -176,6 +181,7 @@ func New(c Config) (*Backups, error) {
 	if err := cmp.Or(b.SetKeep(c.Keep), c.settingsFit()); err != nil {
 		return nil, err
 	}
+	b.readHeld()
 	return b, nil
 }
 
@@ -251,6 +257,7 @@ const again = 15 * time.Minute
 // hour and a clock can be set.
 func (b *Backups) Next(ctx context.Context, now time.Time, hour int) time.Time {
 	b.learnLost()
+	b.notice(ctx)
 	b.setPlan(now, hour) // before a slow share is asked
 	if err := b.refresh(ctx); err != nil {
 		b.c.log().Warn("backup.folder.unreadable", "error", err)
@@ -304,12 +311,14 @@ func (b *Backups) Nights(ctx context.Context, at func() (hour int, zone *time.Lo
 			_, _ = b.Run(ctx, Nightly, "") // told already
 			wait = time.Minute             // whatever Next says now
 		}
-		t := time.NewTimer(min(wait, b.asks()))
-		select {
-		case <-t.C:
-		case <-ctx.Done():
-			t.Stop()
-			return
+		for until := time.Now().Add(min(wait, b.asks())); time.Now().Before(until); b.notice(ctx) {
+			t := time.NewTimer(min(time.Until(until), time.Minute))
+			select {
+			case <-t.C:
+			case <-ctx.Done():
+				t.Stop()
+				return
+			}
 		}
 	}
 }
@@ -739,7 +748,7 @@ func (b *Backups) thin(dir string, x Backup, have []Backup, most int) (err error
 			kept++
 			continue
 		}
-		if b.c.KeepAll() {
+		if b.keepsAll() {
 			return err
 		}
 		if e := os.Remove(filepath.Join(dir, o.Name)); e != nil && !errors.Is(e, fs.ErrNotExist) {
