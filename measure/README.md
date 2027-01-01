@@ -163,6 +163,8 @@ The [package reference](https://pkg.go.dev/github.com/cplieger/go/measure/v3) ha
   slogx.Setup(slogx.Options{Errors: func(event string) { errorsLogged.Inc(event) }})
   ```
 
+  A metric belongs to one registry for good, and `MustRegister` panics for a second one. An app that starts anew inside its process, as after a restore, makes a new counter for its new registry, and lets the function count in the one of now.
+
 - Seed a labeled counter at 0. A labeled counter has no series until its first record, so an alert on `increase()` cannot tell no failures from no series. Pass the label sets known at startup, from your configuration or an enum, with `WithSeed`. Record a value added later with `Add(0, labels...)` where your code adds it.
 
   A labeled histogram's label set added later, such as a profile created in the UI, takes `Seed(labels...)`. That serves every bucket, `_sum` and `_count` at 0 until its first observation.
