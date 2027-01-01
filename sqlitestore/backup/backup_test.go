@@ -508,6 +508,40 @@ func TestNext(t *testing.T) {
 	}
 }
 
+// After a loss a person chooses from the backups that are left. Those of the empty store would
+// stand on top of them.
+func TestRun_noNightBeforeTheChoiceAfterALoss(t *testing.T) {
+	a := newApp(t, nil)
+	if err := errors.Join(a.set.Close(t.Context()), os.RemoveAll(a.c.Store.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	a.c.Store.Signs = []string{filepath.Join(filepath.Dir(a.c.Store.Dir), "notes.key")}
+	if err := os.WriteFile(a.c.Store.Signs[0], []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	if a.set, err = sqlitestore.CreateAnew(t.Context(), a.c.Store); err != nil {
+		t.Fatal(err)
+	}
+	a.start(t)
+	a.b.Next(t.Context(), time.Now(), 3)
+	if made := a.run(t, backup.Nightly); len(made) != 0 {
+		t.Errorf("a night has made %v before anybody has chosen", made)
+	}
+	if _, err := a.b.Run(t.Context(), backup.ByHand, ""); !errors.Is(err, sqlitestore.ErrLost) {
+		t.Errorf("Run() by hand before the choice error = %v, want %v", err, sqlitestore.ErrLost)
+	}
+	if s := a.b.State(time.Now().Add(72 * time.Hour)); len(s.Conditions) != 0 {
+		t.Errorf("three days later the backups say %v, want nothing", s.Conditions)
+	}
+	if err := a.set.StartFresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if made := a.run(t, backup.Nightly); len(made) != 2 {
+		t.Errorf("a night has made %v after the choice, want one of each file", made)
+	}
+}
+
 func TestNights_threeDays(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"accounts": none} })
