@@ -55,6 +55,8 @@ Most of what is wrong is a [condition](conditions.md) too. That is the better ba
 | `backup.remove_failed` | ERROR | an old one could not be removed, so the folder grows | `name`, `error` |
 | `backup.folder.unreadable` | WARN | the folder of the backups could not be read | `error` |
 | `backup.folder.reach_wide` | WARN | others can read the folder of the backups | `reach` |
+| `backup.keep_all.not_noted` | WARN | that no backup is to be removed could not be written down. This start knows it all the same | `error` |
+| `backup.keep_all.unreadable` | WARN | what an earlier start has written down about that cannot be read, so all backups stay for a day | `error` |
 | `backup.room_given_back` | INFO | a file was written anew, and the disk has the room of deleted rows again | `file`, `bytes`, `seconds` |
 | `backup.room_not_given_back` | WARN | that has failed. The next night tries again | `file`, `error` |
 | `backup.live_file_not_checked` | WARN | the nightly check could not be made. It is tried again after 15 minutes | `file`, `error` |

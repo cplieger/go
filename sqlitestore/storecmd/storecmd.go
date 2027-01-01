@@ -303,6 +303,9 @@ func quoted(word string) string {
 
 func line(x backup.Backup) string {
 	s := fmt.Sprintf("%s  %s  %.1f MB  %s", x.Name, x.Made.Format(time.DateTime+" MST"), float64(x.Bytes)/(1<<20), x.Why)
+	if x.Fits == backup.StoreNoAccess {
+		return fmt.Sprintf("%s  cannot be taken back yet: user %d may not read it", s, os.Getuid())
+	}
 	if x.Fits != "" {
 		s = fmt.Sprintf("%s  cannot be taken back: %s", s, x.Fits)
 	}
@@ -437,7 +440,7 @@ func (r *run) words(err error) string {
 	case errors.Is(err, filesafe.ErrNotOwned): // whatever could not be read because of it
 		return "the store belongs to another user than this command runs as. Run it as the user " + app + " runs as. docker compose run does that."
 	case errors.Is(err, fs.ErrPermission):
-		return "the system does not let this command read or write there. Run it as the user " + app + " runs as. docker compose run does that."
+		return mayNot(app, err)
 	}
 	own := cmp.Or(r.c.Dir, filepath.Join(filepath.Dir(filepath.Clean(r.c.Store.Dir)), "backups"))
 	for _, x := range []sentence{
@@ -454,14 +457,26 @@ func (r *run) words(err error) string {
 	return explain(app, program, err)
 }
 
+// mayNot says what to do about rights: those of one backup, or of this command.
+func mayNot(app string, err error) string {
+	if errors.Is(err, backup.ErrNoAccess) {
+		return fmt.Sprintf("this backup is there, and user %d may not read it. Nothing was changed. On the host, give that user the file, then take it back.", os.Getuid())
+	}
+	return "the system does not let this command read or write there. Run it as the user " + app + " runs as. docker compose run does that."
+}
+
 const giveIt = "On the host, give that user the data folder and everything in it."
 
 // Explain says what a person can do about a store that does not open: about an error of
 // [sqlitestore.Open] or [sqlitestore.Set.DB], for the line the app logs then. app is the
-// app's name. The sentences name the commands of this package, and no path.
+// app's name. The sentences name the commands of this package, and a folder
+// only where a person has to change something about it.
 func Explain(app string, err error) string { return explain(app, app, err) }
 
 func explain(app, program string, err error) string {
+	if place := sqlitestore.PlaceOf(err); place != "" && errors.Is(err, fs.ErrPermission) {
+		return fmt.Sprintf("%s runs as user %d, who may not look into %s. Backups can be in there, so it makes no new store beside them. On the host, give that user this folder and everything in it.", app, os.Getuid(), place)
+	}
 	for _, x := range []sentence{
 		{sqlitestore.ErrLocked, app + " is running. Stop it first."},
 		{sqlitestore.ErrLogAlone, "the file is gone, and its log beside it, whose name ends in -wal, can hold the newest data. Put the file back there. If it is lost: move the log to another folder and keep it there, then take a backup back."},

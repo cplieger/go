@@ -326,6 +326,8 @@ func TestRun_aNightRemovesWhatTheCommandHasMade(t *testing.T) {
 			keep = true
 			night(all)
 			keep = false
+			night(all) // for a day more
+			a.start(t) // without a look nothing was written down
 			night(all[:2])
 			night(all[:2])
 		})
@@ -381,8 +383,8 @@ func TestRun_keepsAllWhileNobodyCanComeIn(t *testing.T) {
 	}
 	locked = false
 	a.run(t, backup.ByHand)
-	if n := count(); n != 1 {
-		t.Errorf("%d backups are left once somebody can sign in, want the 1 that the app keeps", n)
+	if n := count(); n != 4 {
+		t.Errorf("%d backups are left right after somebody can sign in again, want all 4", n)
 	}
 }
 

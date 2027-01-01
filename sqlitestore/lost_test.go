@@ -233,6 +233,42 @@ func TestLeft(t *testing.T) {
 	closed(t, create(t, c))
 }
 
+// Somebody has put a copy of the backups into a folder of its own, or only the smallest of SQLite's
+// three files is left.
+func TestCreate_besideTheLastTraces(t *testing.T) {
+	c := config(t, file("app", people...))
+	backups := filepath.Join(filepath.Dir(c.Dir), "backups")
+	apart := filepath.Join(backups, "before the update")
+	if err := errors.Join(os.MkdirAll(apart, 0o700), os.Mkdir(filepath.Join(backups, "lost+found"), 0o700), os.Mkdir(filepath.Join(apart, "app.db"), 0o700), os.MkdirAll(c.Dir, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, create(t, c))
+	s := open(t, c)
+	if err := db(t, s, "app").Backup(t.Context(), filepath.Join(apart, "app-1.db")); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	if err := os.RemoveAll(c.Dir); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := sqlitestore.Left(t.Context(), c); err != nil || !slices.Equal(at, []string{apart}) {
+		t.Errorf("Left() = %v, %v, want %s", at, err, apart)
+	}
+	if _, err := sqlitestore.Create(t.Context(), c); !errors.Is(err, sqlitestore.ErrLost) {
+		t.Errorf("Create() error = %v, want %v", err, sqlitestore.ErrLost)
+	}
+	if err := errors.Join(os.RemoveAll(apart), os.MkdirAll(c.Dir, 0o700), os.WriteFile(filepath.Join(c.Dir, "app.db-shm"), make([]byte, 32768), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlitestore.Create(t.Context(), c); !errors.Is(err, sqlitestore.ErrExists) {
+		t.Errorf("Create() beside a -shm alone error = %v, want %v", err, sqlitestore.ErrExists)
+	}
+	if err := sqlitestore.Reset(t.Context(), c, "app"); err != nil {
+		t.Errorf("Reset() error = %v", err)
+	}
+	closed(t, open(t, c))
+}
+
 // What cannot be read is no sign that nothing is there.
 func TestCreate_besideWhatNobodyCanRead(t *testing.T) {
 	c := config(t, file("app", people...))
@@ -243,6 +279,15 @@ func TestCreate_besideWhatNobodyCanRead(t *testing.T) {
 	c.Signs = []string{loop}
 	if _, err := sqlitestore.Create(t.Context(), c); !errors.Is(err, syscall.ELOOP) {
 		t.Errorf("Create() error = %v, want %v", err, syscall.ELOOP)
+	} else if got := sqlitestore.PlaceOf(err); got != loop {
+		t.Errorf("PlaceOf() = %q, want %q", got, loop)
+	}
+	c.Signs = []string{filepath.Join(loop, "*", "app-*.db")}
+	if _, err := sqlitestore.Create(t.Context(), c); sqlitestore.PlaceOf(err) != loop {
+		t.Errorf("PlaceOf() = %q, want the folder above the star, %q", sqlitestore.PlaceOf(err), loop)
+	}
+	if got := sqlitestore.PlaceOf(sqlitestore.ErrLost); got != "" {
+		t.Errorf("PlaceOf() of another error = %q, want nothing", got)
 	}
 }
 

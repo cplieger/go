@@ -2,6 +2,10 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## The error envelope begins with what a script needs
+
+You have to do nothing but generate again. The part "The error envelope" of the document and of the reference begins with what a script does with `code`, `remediation` and `retry_after_ms`, and when a write can have run although its answer is an error. The rules of the form come after it. Only text has changed, so leave the `Version` of your table as it is.
+
 ## The message of a log line is a name
 
 Each message was a sentence that began with `httpwire:`. It is a name now, and what the sentence said beyond the name stands in the new field `detail`, where the name does not say it by itself. The level and the other fields are as before, but `httpwire.rule.field_unknown` says `code_bytes` in place of `code` for a code that is no field code, when the findings have no row to hold the code against. If a test, an alert or a log query of yours looks for an old message, look for the name. [Log lines](logs.md) says when each one comes.

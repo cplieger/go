@@ -125,16 +125,18 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 }
 
 // Left names what an app that ran here before has left: the folder "backups" beside the live
-// one, and the files and folders of [Config.Signs]. It is for the log after [ErrLost], and for a
+// one and a folder in it that a person has put backups into, and the files and folders of
+// [Config.Signs]. It is for the log after [ErrLost], and for a
 // setup that offers the backups while [Set.Lost] says so. An error says what could not be read,
-// and the rest is named with it too.
+// with its name for [PlaceOf], and the rest is named with it too.
 func Left(ctx context.Context, c Config) (at []string, err error) {
-	for _, sign := range append([]string{filepath.Join(filepath.Dir(filepath.Clean(c.Dir)), "backups")}, c.Signs...) {
+	own := filepath.Join(filepath.Dir(filepath.Clean(c.Dir)), "backups")
+	for _, sign := range append([]string{own, filepath.Join(own, "*", "*.db")}, c.Signs...) {
 		all, e := silent.Call(ctx, silent.Look, func() ([]string, error) { return starred(sign) })
-		err = errors.Join(err, e)
+		err = errors.Join(err, placed(sign, e))
 		for _, p := range all {
 			is, e := silent.Call(ctx, silent.Look, func() (bool, error) { return leftAt(p, p != sign) })
-			err = errors.Join(err, e)
+			err = errors.Join(err, placed(p, e))
 			if dir, names := filepath.Split(p); strings.Contains(names, "*") {
 				p = filepath.Clean(dir)
 			}
@@ -200,7 +202,7 @@ func leftAt(p string, shared bool) (is bool, err error) {
 	}
 	for _, e := range all {
 		one := !shared && e.Name() == "elsewhere"
-		if ours(e.Name()) {
+		if ours(e.Name()) && !e.IsDir() {
 			var failed error
 			one, failed = isSQLite(filepath.Join(p, e.Name()))
 			err = errors.Join(err, failed)
@@ -231,7 +233,7 @@ func isSQLite(p string) (bool, error) {
 // storeIn lists what a folder holds of a store.
 func storeIn(dir string) ([]string, error) {
 	return list(dir, func(name string) bool {
-		return numberOf(name) > 0 || strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".db-wal")
+		return numberOf(name) > 0 || strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".db-wal") || strings.HasSuffix(name, ".db-shm")
 	})
 }
 
@@ -544,6 +546,34 @@ func FileOf(err error) string {
 		return e.name
 	}
 	return ""
+}
+
+// PlaceOf is the folder or the file that [Left], and so [Create], could not look into, and empty
+// for any other error. What was there before nobody can say then, so no store is made.
+func PlaceOf(err error) string {
+	if e, is := errors.AsType[*placeError](err); is {
+		return e.place
+	}
+	return ""
+}
+
+type placeError struct {
+	place string
+	err   error
+}
+
+func (e *placeError) Error() string { return e.place + ": " + e.err.Error() }
+func (e *placeError) Unwrap() error { return e.err }
+
+// placed names what a sign stands for: the folder above the names of files, or above a star.
+func placed(sign string, err error) error {
+	if err == nil {
+		return nil
+	}
+	for strings.Contains(sign, "*") {
+		sign = filepath.Dir(sign)
+	}
+	return &placeError{sign, err}
 }
 
 // fileError is about one file, such as damage that shows only while it is changed as a whole.
