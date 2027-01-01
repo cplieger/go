@@ -72,6 +72,9 @@ var (
 	ErrBusy = errors.New("sqlitestore: the store is busy")
 	// ErrFull: the disk or the file's limit is full. Nothing was saved.
 	ErrFull = errors.New("sqlitestore: no room to save")
+	// ErrDisk: the disk or the system refuses it, as a disk that has turned read-only or is
+	// failing. Nothing was saved.
+	ErrDisk = errors.New("sqlitestore: the disk does not take it")
 	// ErrGone: the file or its log was deleted or replaced while it was open, or the disk
 	// below it has gone, so what is saved now would be lost. Nothing was saved, or it has gone with
 	// the file at this moment. Reads go on over what is open, and saves as soon as the same
@@ -124,6 +127,9 @@ func known(err error) error {
 	}
 	if cannotRead(err) {
 		return fmt.Errorf("%w: the disk cannot give back a part of it: %w", ErrDamaged, err)
+	}
+	if slices.Contains([]int{lib.SQLITE_IOERR, lib.SQLITE_CANTOPEN, lib.SQLITE_READONLY}, code(err)) {
+		return fmt.Errorf("%w: %w", ErrDisk, err)
 	}
 	return err
 }

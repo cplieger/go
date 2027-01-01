@@ -58,7 +58,7 @@ No text of an error holds a path or a stored value. When a function of your app 
 | --- | --- | --- |
 | an error of your function | no | what it meant |
 | the context's error | no | nothing |
-| `ErrFull`, `ErrBusy` | no | answers "try again later" |
+| `ErrFull`, `ErrBusy`, `ErrDisk` | no | answers "try again later". When it goes on, the condition `store_saves_failing` says so |
 | `ErrGone` | no | goes on with what it can do without a save, and says that the data folder is not in its place |
 | `Conflict(err)` is true | no | answers what was not unique, or what a row still points at |
 | `ErrClosed` | no | nothing, it is closing |
