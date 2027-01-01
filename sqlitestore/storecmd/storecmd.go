@@ -243,6 +243,9 @@ func (r *run) list(ctx context.Context) error {
 	if err == nil && len(f.Backups) == 0 {
 		r.say("There is no backup in %s.", f.Dir)
 	}
+	if r.from == "" && len(f.Backups) == 0 {
+		r.elsewhere(ctx, b, f.Dir)
+	}
 	past, e := sqlitestore.Earlier(ctx, r.c.Store)
 	for _, x := range past {
 		until := x.Until.Format(time.DateOnly)
@@ -263,6 +266,39 @@ func (r *run) list(ctx context.Context) error {
 		r.say("%s  replaced at %s by: %s  %s  stays until %s", x.Name, x.At.Format(time.DateTime+" MST"), x.By, strings.Join(x.Files, ", "), until)
 	}
 	return errors.Join(err, e)
+}
+
+// elsewhere lists the backups in the other folders that are mounted. After a loss the app's own
+// folder is often empty, and nobody remembers which one had been chosen.
+func (r *run) elsewhere(ctx context.Context, b *backup.Backups, own string) {
+	at, err := sqlitestore.Left(ctx, r.c.Store)
+	for _, dir := range at {
+		if dir == own {
+			continue
+		}
+		f, e := b.From(dir).List(ctx)
+		if errors.Is(e, sqlitestore.ErrSilent) || !errors.Is(e, backup.ErrFolderGone) { // one is the file with the key
+			err = errors.Join(err, e)
+		}
+		if len(f.Backups) == 0 {
+			continue
+		}
+		r.say("In %s. To take one back, add %s:", dir, quoted(from+dir))
+		for _, x := range f.Backups {
+			r.say("%s", line(x))
+		}
+	}
+	if err != nil {
+		r.say("Not every folder that can have backups could be read: %v", err)
+	}
+}
+
+// quoted is a word as a person has to type it, in a shell.
+func quoted(word string) string {
+	if !strings.ContainsAny(word, " \t\n\"'`$&|;<>()*?[]#~\\!{}") {
+		return word
+	}
+	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }
 
 func line(x backup.Backup) string {
@@ -430,7 +466,7 @@ func explain(app, program string, err error) string {
 		{sqlitestore.ErrLocked, app + " is running. Stop it first."},
 		{sqlitestore.ErrLogAlone, "the file is gone, and its log beside it, whose name ends in -wal, can hold the newest data. Put the file back there. If it is lost: move the log to another folder and keep it there, then take a backup back."},
 		{sqlitestore.ErrNotMounted, "the data folder is not mounted: what " + app + " saves would be gone with the container. Mount a folder of the machine or a volume with a name there. Only to try " + app + ", mount a tmpfs. " + err.Error()},
-		{sqlitestore.ErrLost, "the data of " + app + " is gone, and a backup or its key is still there. Is the right disk mounted? If it is: " + program + " store backups lists the backups, and " + program + " store restore NAME takes one back. To begin with nothing: " + program + " store reset FILE. Without a command line, move the folder of the backups and the key file somewhere else instead."},
+		{sqlitestore.ErrLost, "the data of " + app + " is gone, and a backup or its key is still there. Is the right disk mounted? If it is: " + program + " store backups lists the backups, and " + program + " store restore NAME takes one back, with the " + from + "FOLDER that the list names, if it names one. To begin with nothing: " + program + " store reset FILE. Without a command line, move the folder of the backups and the key file somewhere else instead."},
 		{sqlitestore.ErrMissing, "there is no such file. Is the disk mounted? Else take a backup back: " + program + " store backups lists them."},
 		{sqlitestore.ErrSilent, "a folder with backups does not answer. Is the share there? Nobody can tell whether " + app + " had data before, so it makes no new store."},
 		{sqlitestore.ErrNetworkFolder, "the folder is on a network share. The store needs a local disk. Backups may be on a share."},

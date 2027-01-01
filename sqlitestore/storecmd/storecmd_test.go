@@ -228,6 +228,41 @@ func TestRun_theShareIsGone(t *testing.T) {
 	store(t, c, storecmd.Usage, "backups does not take one of these options. Write it as: notes store backups [--from=FOLDER]", "backups", "--from=")
 }
 
+// The disk with the data is gone, and the backups are on a stick. The app says "store backups lists
+// the backups", and that has to be true.
+func TestRun_listsWhatOtherFoldersHave(t *testing.T) {
+	c := config(t)
+	mounts := filepath.Join(filepath.Dir(c.Dir), "mounted")
+	usb := filepath.Join(mounts, "my book")
+	if err := errors.Join(os.MkdirAll(usb, 0o700), os.Mkdir(filepath.Join(mounts, "empty"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	c.Store.Signs = []string{filepath.Join(mounts, "*", "notes-*.db")}
+	with(t, c, sqlitestore.Create, "a")
+	name := first(store(t, c, storecmd.Done, "", "backup"))[0]
+	store(t, c, storecmd.Done, name, "backups")
+	if out := store(t, c, storecmd.Done, "", "backups"); strings.Contains(out, "--from") {
+		t.Errorf("with backups in its own folder the command speaks of others: %s", out)
+	}
+	all, err := filepath.Glob(filepath.Join(c.Dir, "*.db"))
+	if err != nil || len(all) != 2 {
+		t.Fatalf("there are %v, %v, want two backups", all, err)
+	}
+	for _, p := range all {
+		if err := os.Rename(p, filepath.Join(usb, filepath.Base(p))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.RemoveAll(c.Store.Dir); err != nil {
+		t.Fatal(err)
+	}
+	out := store(t, c, storecmd.Done, "In "+usb+". To take one back, add '--from="+usb+"':\n"+name, "backups")
+	if strings.Contains(out, "empty") {
+		t.Errorf("a folder without backups is named: %s", out)
+	}
+	store(t, c, storecmd.Done, "Taken back", "restore", name, "--from="+usb)
+}
+
 func TestRun_otherVersions(t *testing.T) {
 	c := config(t)
 	with(t, c, sqlitestore.Create, "a")
