@@ -28,7 +28,7 @@ conditionLog.Record(all)            // of health.NewConditionLog
 
 You write the words for each code on your page. The library has none.
 
-Some of them turn the health of your app red, because it cannot write where it has to, or its data is not where it was: `store_lost`, `store_end_unknown`, `store_gone`, `store_saves_failing`, `backup_failed`, and `backup_folder_gone` once a backup could not be written there. They have `Unhealthy` set. Give the checks of your condition log to your `/healthz` for that, as [`health`](../../health/docs/conditions.md) shows.
+Some of them turn the health of your app red, because it cannot write where it has to, or its data is not where it was: `store_lost`, `store_end_unknown`, `store_gone`, `store_saves_failing`, `backup_failed`, and `backup_folder_gone` once a backup could not be written there. They have `Unhealthy` set. After a failed backup by hand the last two end to be red as soon as the folder takes a small file, which the library tries every 15 minutes. Give the checks of your condition log to your `/healthz` for that, as [`health`](../../health/docs/conditions.md) shows.
 
 ## Those of a file
 
