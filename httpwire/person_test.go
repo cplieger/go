@@ -275,7 +275,7 @@ func (g keyMayGuard) KeyMay(ctx context.Context, action string) bool {
 }
 
 // Somebody has given a key the right to an action. The guard knows that, and is asked for it
-// where the row takes keys at all.
+// where the row takes keys at all and its handler says that a key may have the right.
 func TestAGuardLetsAKeyTakeAnAction(t *testing.T) {
 	for name, tc := range map[string]struct {
 		principal, path, action string
@@ -283,11 +283,12 @@ func TestAGuardLetsAKeyTakeAnAction(t *testing.T) {
 		status                  int
 		code                    errcode.Code
 		reason                  string
-		asked                   bool
+		asked, strict           bool // strict is by RequirePerson
 	}{
 		"a key with the right":      {principal: "key", path: "/api/settings/change", action: "secret_retarget", may: true, status: 204, asked: true},
 		"a key with the right, Raw": {principal: "key", path: "/api/archive/export", action: "accounts_archive", may: true, status: 200, asked: true},
 		"a key without it":          {principal: "key", path: "/api/settings/change", action: "secret_retarget", status: 403, code: "person_required", reason: "secret_retarget", asked: true},
+		"an action for a person":    {principal: "key", path: "/api/settings/change", action: "secret_retarget", may: true, strict: true, status: 403, code: "person_required", reason: "secret_retarget"},
 		"an action the row lacks":   {principal: "key", path: "/api/settings/change", action: "admin_account", may: true, status: 500, code: "internal_error"},
 		"a session goes by Person":  {principal: "stale session", path: "/api/settings/change", action: "secret_retarget", may: true, status: 403, code: "auth_recent_auth_required"},
 		"a PersonOnly row":          {principal: "key", path: "/api/keys/rotate", action: "key_rotate", may: true, status: 403, code: "person_required"},
@@ -295,7 +296,9 @@ func TestAGuardLetsAKeyTakeAnAction(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var asked []string
 			pc := newPersonCase(t, httpwire.WithLogger(slog.New(slog.DiscardHandler)), httpwire.WithGuard(keyMayGuard{asked: &asked, may: tc.may}))
-			pc.action = tc.action
+			if pc.action = tc.action; !tc.strict {
+				pc.with = func(ctx context.Context) error { return httpwire.RequirePersonOrKey(ctx, tc.action) }
+			}
 			rec := answer(pc.api, request(http.MethodPost, tc.path, "", "Principal", tc.principal))
 			if rec.Code != tc.status {
 				t.Fatalf("answered %d %q, want %d", rec.Code, rec.Body.String(), tc.status)
