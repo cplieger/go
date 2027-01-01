@@ -71,6 +71,17 @@ type PersonGuard interface {
 	Person(ctx context.Context, action string) error
 }
 
+// KeyActionGuard is the optional part of a PersonGuard that lets an API key take
+// an action a row lists in PersonActions, such as a key that somebody has given
+// the right for it. [RequirePerson] asks it for a key. Without it every key is
+// refused with person_required, as each is on a PersonOnly row in any case.
+type KeyActionGuard interface {
+	PersonGuard
+	// KeyMay reports whether the key in ctx may take action now. A key that may
+	// not gets person_required.
+	KeyMay(ctx context.Context, action string) bool
+}
+
 // RefusalAuditor is the optional part of a Guard that records a 403 the
 // guard did not decide itself, the app's own answer about the caller. The
 // binder calls Refused once, synchronously, just before it sends each such

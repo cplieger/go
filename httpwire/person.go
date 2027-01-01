@@ -75,6 +75,9 @@ func (s *scope) decide(ctx context.Context, action string) (e *Error, refused er
 	}
 	var err error
 	if s.p.kind != ShapeSession {
+		if kg, ok := a.o.guard.(KeyActionGuard); ok && s.p.kind == ShapeKey && !ep.Access.PersonOnly && kg.KeyMay(ctx, action) {
+			return nil, "", false
+		}
 		err = &Error{Code: CodePersonRequired, Message: "this action needs a signed-in session"}
 	} else if pg, ok := a.o.guard.(PersonGuard); ok {
 		err, byGuard = pg.Person(ctx, action), true
