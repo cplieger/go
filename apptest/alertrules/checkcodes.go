@@ -11,18 +11,22 @@ import (
 
 // CheckCodes checks the condition codes in dir/promql.yaml for an app that cannot hand
 // [CheckPromQL] its registry, such as one whose shared server keeps it to itself. Each of codes
-// is selected by a rule on family, the app's condition family such as "myapp_condition", or is
+// is selected by a rule on name, the app's condition family such as "myapp_condition", or is
 // a key of noRule with its reason, and no rule selects any other. It makes what the checks 4
 // and 5 of docs/alert-rules.md ask of the rules, with the code kept in each alert, and a finding
-// names a code by its place in codes, as PromQL.Codes[n]. CheckPromQL makes them too, so an app
-// needs one of the two.
-func CheckCodes(t testing.TB, dir, family string, codes health.Codes, noRule map[string]string) {
+// names a code by its place in codes, as PromQL.Codes[n]. It reads the alerts that name that
+// family themselves, and not one over a series that a recording rule makes of it. CheckPromQL makes
+// these checks too, so an app needs one of the two.
+func CheckCodes(t testing.TB, dir, name string, codes health.Codes, noRule map[string]string) {
 	t.Helper()
 	rules, err := load(promqlRole, filepath.Join(dir, promqlRole.name))
 	if err != nil {
 		t.Fatalf("alertrules: %v", err)
 	}
-	c := &promChecker{cond: family, codes: codes, named: map[string]bool{}, firing: map[int][]string{}}
+	c := &promChecker{
+		page: map[string]family{name: {labels: []string{"code", "id"}}},
+		cond: name, codes: codes, named: map[string]bool{}, firing: map[int][]string{},
+	}
 	var findings []string
 	for i := range rules {
 		e, err := metricsql.Parse(rules[i].Expr)
@@ -32,11 +36,9 @@ func CheckCodes(t testing.TB, dir, family string, codes health.Codes, noRule map
 		}
 		for k, s := range selectorsOf(e) {
 			at := site(fmt.Sprintf("%s: selector %d", rules[i].at, k+1))
-			switch name, ok := metricName(s.m); {
-			case !ok:
-				findings = append(findings, string(at)+" names no metric by =, so its family cannot be known")
-			case name == family:
-				findings = append(findings, c.condition(i, at, s.path, numbered(s.m))...)
+			if read, ok := metricName(s.m); !ok || read == name {
+				_, problems := c.selector(i, at, s)
+				findings = append(findings, problems...)
 			}
 		}
 	}

@@ -7,7 +7,7 @@ import (
 	"github.com/cplieger/go/health/v2"
 )
 
-// The same file gives the same findings on the codes as with the app's registry.
+// Each code has to be decided on, by the rules as they stand in the file.
 func TestCheckCodes(t *testing.T) {
 	codes := health.Codes{
 		{Name: "store_full", Level: health.LevelProblem},
@@ -50,6 +50,11 @@ func TestCheckCodes(t *testing.T) {
 			rules:  []alertRule{{"AppStoreFull", `{__name__=~"app_.*",code="store_full"} == 1`}},
 			noRule: map[string]string{"store_full": "x", "key_refused": "x", "certificate_old": "x"},
 			want:   []string{"alertrules: rule 1 (line 4) of promql.yaml: selector 1 names no metric by =, so its family cannot be known"},
+		},
+		"a label that no condition has": {
+			rules:  []alertRule{{"AppStoreFull", `app_condition{code="store_full",severity="problem"} == 1`}},
+			noRule: map[string]string{"key_refused": "x", "certificate_old": "x"},
+			want:   []string{"alertrules: rule 1 (line 4) of promql.yaml: selector 1 matcher 2 matches a label app_condition does not declare"},
 		},
 		"an alert that does not say which code": {
 			rules:  []alertRule{{"AppStoreFull", `max(app_condition{code="store_full"} == 1)`}},
