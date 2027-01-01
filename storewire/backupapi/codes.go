@@ -70,6 +70,7 @@ func Owner() *httpwire.Owner {
 		{"ErrAsked", backup.ErrAsked, CodeRunning},
 		{"ErrFolderGone", backup.ErrFolderGone, CodeFolderGone},
 		{"ErrNotOurs", backup.ErrNotOurs, CodeUnknown},
+		{"ErrNoAccess", backup.ErrNoAccess, CodeNoAccess},
 		{"ErrNotKept", backup.ErrNotKept, ""},
 		{"ErrConfig", backup.ErrConfig, ""},
 		// What the store says of a backup or an earlier state, not of the app's own file.
