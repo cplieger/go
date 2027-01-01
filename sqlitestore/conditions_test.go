@@ -69,7 +69,7 @@ func TestState_conditions(t *testing.T) {
 	if err != nil || gone.Why == nil || !reflect.DeepEqual(gone.Unasked, []string{sqlitestore.CondFull, sqlitestore.CondNearFull, sqlitestore.CondDiskLow, sqlitestore.CondLogLong}) {
 		t.Errorf("State() without its folder: %v, %v and nothing told of %v, want no error, a reason and what goes by a size", err, gone.Why, gone.Unasked)
 	}
-	if got := codes(t, gone.Conditions); !slices.Equal(got, []string{sqlitestore.CondGone}) {
+	if got := codes(t, gone.Conditions); !slices.Equal(got, []string{sqlitestore.CondGone}) || !gone.Conditions[0].Unhealthy || near.Unhealthy {
 		t.Errorf("State() without its folder has %v, want %s", got, sqlitestore.CondGone)
 	}
 	if err := os.Rename(c.Dir+"-away", c.Dir); err != nil {

@@ -30,12 +30,20 @@ func TestRun_theDataFolderIsAway(t *testing.T) {
 			t.Errorf("the last good backup of %s was at %v while nobody can look, want %v still", name, f.LastGood, good[name].LastGood)
 		}
 	}
+	red := func(want bool) {
+		t.Helper()
+		if s := a.b.State(time.Now()); len(s.Conditions) != 1 || s.Conditions[0].Code != backup.CondFolderGone || s.Conditions[0].Unhealthy != want {
+			t.Errorf("the backups say %+v, want %s alone, red: %t", s.Conditions, backup.CondFolderGone, want)
+		}
+	}
+	red(false) // it can be a NAS that sleeps
 	if f, err := a.b.List(t.Context()); !errors.Is(err, backup.ErrFolderGone) {
 		t.Errorf("List() = %v, %v, want %v", f, err, backup.ErrFolderGone)
 	}
 	if _, err := a.b.Run(t.Context(), backup.Nightly, ""); !errors.Is(err, backup.ErrFolderGone) {
 		t.Errorf("Run() error = %v, want %v", err, backup.ErrFolderGone)
 	}
+	red(true)
 	if err := a.b.MoveTo(t.Context(), ""); !errors.Is(err, backup.ErrFolderGone) {
 		t.Errorf("MoveTo() error = %v, want %v", err, backup.ErrFolderGone)
 	}

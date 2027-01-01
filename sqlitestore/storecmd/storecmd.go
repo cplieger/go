@@ -290,23 +290,21 @@ func (r *run) restore(ctx context.Context) error {
 // settings says what the app goes by from its next start on. What was brought back is there
 // in any case, so an error is only told.
 func (r *run) settings(ctx context.Context) {
-	if r.c.Settings == nil {
-		return
-	}
-	name := r.c.Settings.Part().Name
-	i := slices.IndexFunc(r.c.Store.Files, func(f sqlitestore.File) bool {
-		return slices.ContainsFunc(f.Parts, func(p sqlitestore.Part) bool { return p.Name == name })
-	})
-	if i < 0 {
-		return
-	}
 	var lines []string
-	err := sqlitestore.ReadClosed(ctx, r.c.Store, r.c.Store.Files[i].Name, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		lines, err = r.c.Settings.Lines(ctx, tx)
-		return err
-	})
-	if err != nil {
-		r.say("\nThis is done, but the settings cannot be shown here: %v", err)
+	for _, f := range r.c.Store.Files {
+		all := r.c.Settings[f.Name]
+		if all == nil {
+			continue
+		}
+		if err := sqlitestore.ReadClosed(ctx, r.c.Store, f.Name, func(ctx context.Context, tx *sqlitestore.Tx) error {
+			some, err := all.Lines(ctx, tx)
+			lines = append(lines, some...)
+			return err
+		}); err != nil {
+			r.say("\nThis is done, but the settings in %s cannot be shown here: %v", f.Name, err)
+		}
+	}
+	if len(lines) == 0 {
 		return
 	}
 	r.say("\nThe settings that count from the next start on. You change them in %s:", r.app)
