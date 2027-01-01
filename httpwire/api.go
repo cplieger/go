@@ -177,27 +177,14 @@ func requestIDOf(r *http.Request) (out *http.Request, id string) {
 	}
 	// Before admission the request is read as sent, every spelling of the
 	// field counted: its first value.
-	if vs := field.Values(r.Header, httpserver.HeaderRequestID); len(vs) == 0 || !httpserver.ValidRequestID(vs[0]) {
+	valid := false
+	if vs := field.Values(r.Header, httpserver.HeaderRequestID); len(vs) > 0 {
+		id, valid = httpserver.RequestID(vs[0])
+	}
+	if !valid {
 		id = httpserver.NewRequestID()
-	} else {
-		id = spelt(vs[0])
 	}
 	return r.WithContext(httpserver.WithRequestID(r.Context(), id)), id
-}
-
-// idLetters are those of httpserver.ValidRequestID.
-const idLetters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
-
-// spelt is a valid id written anew from idLetters. GitHub's code scan takes an inbound text for
-// a stranger's until then, whatever has checked it, and reports each log line that has it.
-func spelt(id string) string {
-	out := make([]byte, 0, len(id))
-	for i := range len(id) {
-		if at := strings.IndexByte(idLetters, id[i]); at >= 0 {
-			out = append(out, idLetters[at])
-		}
-	}
-	return string(out)
 }
 
 // runID mints a Keyed request's own id before its claim, since a kept body
