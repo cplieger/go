@@ -514,8 +514,8 @@ func TestAYesIsToWhatSomebodyHasSeen(t *testing.T) {
 	}
 }
 
-// Somebody goes back to the state before an update. The yes in it is of then, and what was new
-// then is old now, so the job would delete it at once.
+// Somebody goes back to the state before an update, which has changed these tables too. The yes in
+// it is of then, and what was new then is old now, so the job would delete it at once.
 func TestTheWayBackAsksOnceMore(t *testing.T) {
 	a := newApp(t, func(s *settingsapi.Set) {
 		for _, r := range s.Rows {
@@ -528,22 +528,38 @@ func TestTheWayBackAsksOnceMore(t *testing.T) {
 	if got := a.call(t, http.MethodPost, "confirm", a.tag(t), ""); got.status != http.StatusNoContent || !a.confirmed(t) {
 		t.Fatalf("%d %s", got.status, got.body)
 	}
-	a.later = []sqlitestore.Step{{SQL: "create table links(text text primary key) strict"}}
-	a.again(t)
-	a.begin(t, true)
-	if !a.confirmed(t) {
-		t.Fatal("the update asks, though nothing has changed")
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error { // another effect waits
+		_, err := tx.ExecContext(ctx, "insert into settingsapi_waits values('trusts', 1)")
+		return err
+	})
+	before := a.config
+	a.config = func() sqlitestore.Config {
+		c := before()
+		for i := range c.Files[0].Parts {
+			if p := &c.Files[0].Parts[i]; p.Name == "settingsapi" {
+				p.Steps = append(p.Steps, sqlitestore.Step{SQL: "create table settingsapi_later(text text primary key) strict"})
+			}
+		}
+		return c
 	}
+	a.again(t)
 	if err := a.set.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	a.later = nil
+	a.config = before
 	if err := sqlitestore.Back(t.Context(), a.config(), ""); err != nil {
 		t.Fatal(err)
 	}
 	var err error
 	if a.set, err = sqlitestore.Open(t.Context(), a.config()); err != nil {
 		t.Fatal(err)
+	}
+	var rows int
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		return tx.QueryRowContext(ctx, "select (select count(*) from settingsapi_confirmed) + (select count(*) from settingsapi_waits)").Scan(&rows)
+	})
+	if rows != 0 {
+		t.Errorf("%d rows of then are still there", rows)
 	}
 	a.begin(t, true)
 	if open := a.waits(t); !slices.Equal(open, []settingsapi.Effect{settingsapi.Deletes}) {

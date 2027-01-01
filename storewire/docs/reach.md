@@ -56,6 +56,16 @@ The calls are `signin.reach.get`, `signin.reach.save` and `signin.reach.save.che
 ports, err := reach.OpenPorts(ctx, &httpserver.PortsConfig{Name: "notes", DataDir: "/config", Addrs: addrs /* ... */})
 ```
 
+**The sign-in has to know the proxies too.** Give `access.New` a `ClientAddr` that asks the ports:
+
+```go
+ClientAddr: func(r *http.Request) access.ClientAddr {
+	return clientAddr(r, httpserver.ResolveClient(r, ports.TrustedProxies().Live()...))
+},
+```
+
+`clientAddr` is the function on [the page of access](https://github.com/cplieger/access/blob/dev/docs/configuration.md#authenticator-configuration) that turns the one answer into the other. Without it everybody behind the proxy counts as one visitor, so ten wrong passwords of a stranger hold up the owner as well. And a sign-in that the proxy hands on over HTTP is refused. The proxy has to write `X-Forwarded-Proto` itself, in place of what a visitor sends, as Caddy does.
+
 When the file is damaged and the settings or the names cannot be read, the ports open without them and the log says `reach.settings.unreadable`. Your app then answers by its IP address and can say what is wrong. Call `reach.Apply` when they can be read again.
 
 A program that keeps its people without `accesswire/signin` puts the section into its own set: `reach.Definition()` into `settings.New`, `reach.Row()` into the `Rows` and `reach.Apply` into `Landed` of its [`settingsapi.Set`](settings.md). It calls `reach.Apply` after each save of its names as well.
