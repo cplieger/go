@@ -46,6 +46,16 @@ func TestCheckCodes(t *testing.T) {
 			noRule: map[string]string{"key_refused": "x", "certificate_old": "x"},
 			want:   []string{"alertrules: PromQL.Codes[0] is selected by no rule and is not a NoRule key"},
 		},
+		"a family that is not named": {
+			rules:  []alertRule{{"AppStoreFull", `{__name__=~"app_.*",code="store_full"} == 1`}},
+			noRule: map[string]string{"store_full": "x", "key_refused": "x", "certificate_old": "x"},
+			want:   []string{"alertrules: rule 1 (line 4) of promql.yaml: selector 1 names no metric by =, so its family cannot be known"},
+		},
+		"an alert that does not say which code": {
+			rules:  []alertRule{{"AppStoreFull", `max(app_condition{code="store_full"} == 1)`}},
+			noRule: map[string]string{"key_refused": "x", "certificate_old": "x"},
+			want:   []string{"alertrules: rule 1 (line 4) of promql.yaml: selector 1 selects codes but the alert drops the code label, so it cannot say which code fired"},
+		},
 		"a rule that is no PromQL": {
 			rules:  []alertRule{{"AppStoreFull", `app_condition{code=`}},
 			noRule: map[string]string{"store_full": "x", "key_refused": "x", "certificate_old": "x"},
