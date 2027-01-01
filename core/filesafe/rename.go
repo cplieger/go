@@ -2,6 +2,7 @@ package filesafe
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,7 +26,12 @@ func closeTempBeforeRename(tmp *os.File, dest string) error {
 // PhaseRename WriteError. Once the rename succeeds the data is at name; a
 // failed directory fsync is logged at Warn and gives durable=false with a nil
 // error. The rename's *os.LinkError names the temp, so its cause is reduced.
+// With WithExpected another file at name is left alone, and the temp goes.
 func commitTempInRoot(_ context.Context, parent *os.Root, _ *os.File, tmpName, name, dest string, c *cfg) (durable bool, err error) {
+	if seenErr := c.stillExpected(parent, filepath.Base(name), dest); seenErr != nil {
+		removeTempInRoot(parent, tmpName, c.logger)
+		return false, seenErr
+	}
 	if rnErr := rootRename(parent, filepath.Base(tmpName), filepath.Base(name)); rnErr != nil {
 		// The rename can report an error after taking effect: an EIO once the
 		// new name is in place, or an NFS replay answering ENOENT after the
@@ -43,6 +49,23 @@ func commitTempInRoot(_ context.Context, parent *os.Root, _ *os.File, tmpName, n
 		return false, nil
 	}
 	return true, nil
+}
+
+// stillExpected answers nil while name, an entry of parent, is the file WithExpected named.
+func (c *cfg) stillExpected(parent *os.Root, name, dest string) error {
+	if !c.expectSet {
+		return nil
+	}
+	at, err := parent.Lstat(name)
+	switch {
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return &NameError{name: new(dest), Detail: "look at the file before it is replaced", cause: holdCause(ReduceOSError(err))}
+	case c.expect == nil && err != nil:
+		return nil
+	case c.expect != nil && err == nil && os.SameFile(at, c.expect) && at.Size() == c.expect.Size() && at.ModTime().Equal(c.expect.ModTime()):
+		return nil
+	}
+	return &NameError{name: new(dest), Class: ErrRaced, Detail: "the name holds another file than the one to replace"}
 }
 
 // refuseReadOnlyTarget accepts every mode: rename(2) replaces a target

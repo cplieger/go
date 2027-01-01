@@ -15,7 +15,11 @@ This page covers where to put the key file, how one process holds it and how its
 
 `OpenKeyFile` never creates the key file or a directory. For an existing key file it creates the lock file beside it when that is missing, as [One process holds the file](#one-process-holds-the-file) describes. It writes an existing key file again, with the same bytes, asking filesafe for the same permission bits. A setuid, setgid or sticky bit is not kept, and for a file at 0000, which only a privileged user can read, it asks for 0400 instead.
 
-`OpenKeyFile` hands out its keys only once that write is durable, or on a full disk once the disk has confirmed the file it found, as [Writes that survive a power loss](durability.md#writes-that-survive-a-power-loss) describes. So change the key file only while every process that opens it is stopped. The next open can overwrite a file anything but sealed writes to the key path while the app runs, with the file that open read.
+`OpenKeyFile` hands out its keys only once that write is durable, or on a full disk once the disk has confirmed the file it found, as [Writes that survive a power loss](durability.md#writes-that-survive-a-power-loss) describes. A file that somebody puts there during the open is not lost: the open leaves it alone and reads it in its turn. Three in a row end it with `ErrKeyFileChanged`.
+
+Change the key file only while the app is stopped all the same. The app goes by the keys it has read, and sees another file at its next start alone.
+
+An app that starts without its right key file and waits for it looks with [`OpenKeyFileReadOnly`](#a-second-process-that-only-opens-values), as often as it likes. That writes nothing. `KeyIDs` of the `Opener` says which key lies there. Call `OpenKeyFile` once it is the right one.
 
 Where nothing is at the path, it returns a `KeyFile` holding no key. Its `Sealer` answers `ErrNoKey` from every otherwise valid call that needs a key.
 
@@ -46,7 +50,7 @@ A `KeyFile` that holds a key holds an exclusive lease on the lock file, from `Op
 
 A process that only opens values while the app holds the file, such as a git credential helper, opens it with `OpenKeyFileReadOnly`. It reads the file once, takes no lease and writes nothing, not even a lock file. Where no key file is, it answers `ErrNoKey`. It refuses an unsafe key file, key directory or lock file with the errors `OpenKeyFile` gives. A missing lock file passes, because only the process that takes the lease needs one.
 
-Its `Opener` has the `Sealer`'s `Open`, `OpenExpiring` and `OpenAtRest`, under the keys the file held at the read. An `Opener` it returns always holds the file's current key, so a store that only opens checks that the `Opener` is not nil. Open the file again after a rotation. The `Opener` cannot seal. `admin retire-key` waits out the longest ttl of the processes that hold the lease, from their `WithLongestTTL`, so a value sealed elsewhere could outlive the key a retire removes.
+Its `Opener` has the `Sealer`'s `Open`, `OpenExpiring`, `OpenAtRest` and `KeyIDs`, under the keys the file held at the read. An `Opener` it returns always holds the file's current key, so a store that only opens checks that the `Opener` is not nil. Open the file again after a rotation. The `Opener` cannot seal. `admin retire-key` waits out the longest ttl of the processes that hold the lease, from their `WithLongestTTL`, so a value sealed elsewhere could outlive the key a retire removes.
 
 A read during a rotation finds the old file or the new one whole, since every write renames a new file into place. A read that finds the file replaced between its check and its open reads it again, up to three times. If the third read still finds it replaced, the open fails with an error matching `filesafe.ErrRaced`. Open it again.
 
@@ -97,7 +101,7 @@ The errors `rotate-key` and `RetireKey` add are in [What it prints](rotation.md#
 | `ErrKeyFileFormat` | Not a key file this release reads, or over 512 bytes | Restore the key file from a backup, or run the release that wrote it |
 | `ErrKeyFileInUse` | Another `KeyFile` held the lease until the context ended | Stop the other holder, or wait longer |
 | `ErrKeyExists` | `Create` found a key in the `KeyFile`, or another file at the path than its own `ErrNotDurable` write, which on a retry also matches `ErrKeyFileChanged` | Open the existing file instead |
-| `ErrKeyFileChanged` | Someone changed, moved or removed the key file, its lock file, its directory or a directory above it | Decide which file is right, then restart |
+| `ErrKeyFileChanged` | Someone changed, moved or removed the key file, its lock file, its directory or a directory above it, or put another file there during a write, which then wrote nothing | Decide which file is right, then restart |
 | `ErrNotDurable` | filesafe could not report a write durable, a rename failed, or the write again of a file already at the path failed, as in the write `OpenKeyFile` makes of the file it found, unless that write only had no room and the disk confirmed the file | Fix the disk. After `OpenKeyFile`, open again, and after `rotate-key`, run it again. After `Create` or `RetireKey`, retry it on the same `KeyFile` |
 | `io.ErrUnexpectedEOF` | The key file was shorter at the read than at its open | Open again, or retry. If it stays short, restore the key file |
 | `fs.ErrClosed` | A write on a `KeyFile` whose `Close` has begun | Nothing at shutdown, since nothing was written |
