@@ -64,7 +64,7 @@ ClientAddr: func(r *http.Request) access.ClientAddr {
 },
 ```
 
-`clientAddr` is the function on [the page of access](https://github.com/cplieger/access/blob/dev/docs/configuration.md#authenticator-configuration) that turns the one answer into the other. Without it everybody behind the proxy counts as one visitor, so ten wrong passwords of a stranger hold up the owner as well. And a sign-in that the proxy hands on over HTTP is refused.
+`clientAddr` is the function on [the page of access](https://github.com/cplieger/access/blob/dev/docs/configuration.md#authenticator-configuration) that turns the one answer into the other. Without it everybody behind the proxy counts as one visitor, so ten wrong passwords of a stranger hold up the owner as well. And a sign-in that the proxy hands on over HTTP is refused. The proxy has to write `X-Forwarded-Proto` itself, in place of what a visitor sends, as Caddy does.
 
 When the file is damaged and the settings or the names cannot be read, the ports open without them and the log says `reach.settings.unreadable`. Your app then answers by its IP address and can say what is wrong. Call `reach.Apply` when they can be read again.
 

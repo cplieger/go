@@ -528,6 +528,10 @@ func TestTheWayBackAsksOnceMore(t *testing.T) {
 	if got := a.call(t, http.MethodPost, "confirm", a.tag(t), ""); got.status != http.StatusNoContent || !a.confirmed(t) {
 		t.Fatalf("%d %s", got.status, got.body)
 	}
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error { // another effect waits
+		_, err := tx.ExecContext(ctx, "insert into settingsapi_waits values('trusts', 1)")
+		return err
+	})
 	before := a.config
 	a.config = func() sqlitestore.Config {
 		c := before()
@@ -539,10 +543,6 @@ func TestTheWayBackAsksOnceMore(t *testing.T) {
 		return c
 	}
 	a.again(t)
-	a.begin(t, true)
-	if !a.confirmed(t) {
-		t.Fatal("the update asks, though nothing has changed")
-	}
 	if err := a.set.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -553,6 +553,13 @@ func TestTheWayBackAsksOnceMore(t *testing.T) {
 	var err error
 	if a.set, err = sqlitestore.Open(t.Context(), a.config()); err != nil {
 		t.Fatal(err)
+	}
+	var rows int
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		return tx.QueryRowContext(ctx, "select (select count(*) from settingsapi_confirmed) + (select count(*) from settingsapi_waits)").Scan(&rows)
+	})
+	if rows != 0 {
+		t.Errorf("%d rows of then are still there", rows)
 	}
 	a.begin(t, true)
 	if open := a.waits(t); !slices.Equal(open, []settingsapi.Effect{settingsapi.Deletes}) {

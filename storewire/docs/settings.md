@@ -243,7 +243,7 @@ Name them in `Effects` of the section. In a section that is a map the fields are
 
 `Begin` finds this out by itself, from `Effects` and from the values that the app goes by. A `Default` therefore gives the same each time: a number of days, and never the day that it means now.
 
-When your data is in another file than the settings, a restore can bring that one back alone. What it brings can be older than the settings allow, so it would be gone within the hour. Give that file a table with one row that neither a backup nor the way back to an earlier state has (`Part.NoBackup` and `Part.NotBack`). When the row is missing at a start and there is data, call `settingsapi.AskAgain` before `Begin`, and write the row again once the save of the settings has gone through.
+When your data is in another file than the settings, a restore can bring that one back alone. What it brings can be older than the settings allow, so it would be gone within the hour. Give that file a table with one row that neither a backup nor the way back to an earlier state has (`Part.NoBackup` and `Part.NotBack`). When the row is missing at a start and there is data, call `settingsapi.AskAgain` before `Begin`, in the same save, and write the row again once that save is on the disk.
 
 The way back to an earlier state, such as by `store back`, is asked about too. What was new in that state is weeks older now, so a yes of then would let it go at once.
 
