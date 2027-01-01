@@ -182,9 +182,11 @@ func TestEveryChangeIsNoted(t *testing.T) {
 	var heard []string
 	var full error
 	a := newApp(t, func(s *settingsapi.Set) {
-		s.Noted = func(_ context.Context, _ *sqlitestore.Tx, section string, changed []string) error {
-			heard = append(heard, section+" "+strings.Join(changed, " "))
-			return full
+		s.Noted = func(ctx context.Context, tx *sqlitestore.Tx, section string, changed []string) error {
+			// Its tx is that of the save: nobody else can see the new port yet.
+			port, _, err := sqlitestore.One(ctx, tx, func(r *sql.Rows) (p string, err error) { err = r.Scan(&p); return p, err }, "select json_extract(body, '$.port') from settings_sections where name = ?", section)
+			heard = append(heard, section+" "+strings.Join(changed, " ")+" "+port)
+			return errors.Join(err, full)
 		}
 	})
 	save := func(section, body string) answer {
@@ -203,7 +205,7 @@ func TestEveryChangeIsNoted(t *testing.T) {
 	if got := a.call(t, http.MethodPut, "mail", tag, body); got.status != http.StatusOK {
 		t.Fatalf("%d %s", got.status, got.body)
 	}
-	wants("a save with a password", "mail host port secrets.password")
+	wants("a save with a password", "mail host port secrets.password 26")
 	a.call(t, http.MethodPut, "mail", tag, body)
 	wants("the same save sent again")
 	save("mail", `{"value":{"host":"mail.example.org","port":26,"user":"","headers":{}}}`)
@@ -216,7 +218,7 @@ func TestEveryChangeIsNoted(t *testing.T) {
 	if got := a.call(t, http.MethodPost, "import", "", other); other == file || got.status != http.StatusOK {
 		t.Fatalf("%d %s", got.status, got.body)
 	}
-	wants("a file, which brings no password to another port", "mail port secrets.password")
+	wants("a file, which brings no password to another port", "mail port secrets.password 27")
 	full = errors.New("the log is full")
 	if got := save("mail", `{"value":{"host":"mail.example.org","port":28,"user":"","headers":{}}}`); got.status != http.StatusInternalServerError {
 		t.Errorf("a save that nobody can write down: %d %s", got.status, got.body)
