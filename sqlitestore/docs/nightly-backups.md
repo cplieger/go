@@ -15,9 +15,11 @@ backups, err := backup.New(backup.Config{
 
 The backups go into the folder `backups` beside the one of the store, until a person chooses another. If yours lies elsewhere, name it in `Dir`.
 
-A file keeps 7 nightly backups, 7 by hand and 3 by an API key. `Keep` names what is different, and `backup.None` makes none of a kind.
+A file keeps 7 nightly backups, 7 by hand and 3 by an API key. `Keep` names what is different, and `backup.None` makes none of a kind. What is beyond the number goes when the next one of its kind is made, and in each night, also when the nightly backups are off.
 
 How many stay is a setting for your users too. Call `SetKeep` at your start and when that setting changes. With `Nightly: backup.None` for every file the nightly backups are off, and nothing is late. Those that are there stay until a person removes them.
+
+A lower number removes backups with the next run. Where nobody could take that back, give `KeepAll`: all backups stay while it returns true, and for 24 hours after that. An app with accounts returns true while they do not open or its key file is gone, since nobody can sign in then. It says only what is so now. The library writes it down in `keep-all.json` beside the live files, so the 24 hours hold over a restart too, as when somebody puts the key file back and starts the app. The next run after them removes all that is beyond the number.
 
 When your app needs something in the store that another program keeps in a file, `Before` puts it there before each run that has a backup to make. An error in it makes the run a failed one. It must not call `Run`.
 
@@ -49,7 +51,7 @@ A night that was missed is due at once after the next start. After a failure the
 
 `SameDisk` says that the backups lie on the same file system as the live files. One broken disk takes both then, so tell the person to choose another folder.
 
-A file with the name of a backup that cannot be read is in the list as `store_damaged`. No run removes it. Damage further in shows only at a restore, which then changes nothing.
+A file with the name of a backup that cannot be read is in the list as `store_damaged`, and one that your app may not read as `store_no_access`, as after a copy made by root. No run removes either. Damage further in shows only at a restore, which then changes nothing.
 
 `OthersCanChange` and `OthersCanRead` say what the rights of the file and its folders let other people do. Show it in one line, and leave the rest to the person: how they keep their backups is theirs to decide, and no restore is refused because of it. A backup in which somebody has added a table or a trigger is refused, as `foreign`.
 
@@ -108,9 +110,13 @@ An app that has lost its store and still has backups is not new. `Create` return
 config.Signs = []string{"/config/notes.key"}
 ```
 
-Make the key of a first start after `Create`. A key that is made before is a sign itself, and the app would say at its very first start that its data is gone. Where other apps can have their backups in the same folder, name yours alone: `/backups/notes-*.db`.
+Make the key of a first start after `Create`, as [The key of your app](key.md) has it. A key that is made before is a sign itself, and the app would say at its very first start that its data is gone. Where other apps can have their backups in the same folder, name yours alone: `/backups/notes-*.db`. A person can mount several folders there and choose one for the backups. Then name `/backups/*/notes-*.db` too: the store looks into each of them.
+
+`sqlitestore.Left(ctx, config)` names the folders and the key file that it has found, for your log and for a setup that offers the backups. `backups.From(folder)` lists those in one of them.
 
 End the start with that error, and log `storecmd.Explain`. It names the commands to take a backup back and to begin with nothing. An app whose setup shows the backups to whoever sets it up goes on with `CreateAnew`.
+
+The store remembers that then, so the next start knows it too. `Set.Lost` says so, each file has the condition `store_lost`, and no backup is made or late. A restore ends it, also for a file that had no backup. When the person chooses to begin with nothing, call `Set.StartFresh`.
 
 ## The settings of a backup alone
 

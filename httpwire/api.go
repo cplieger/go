@@ -177,10 +177,12 @@ func requestIDOf(r *http.Request) (out *http.Request, id string) {
 	}
 	// Before admission the request is read as sent, every spelling of the
 	// field counted: its first value.
-	if vs := field.Values(r.Header, httpserver.HeaderRequestID); len(vs) == 0 || !httpserver.ValidRequestID(vs[0]) {
+	valid := false
+	if vs := field.Values(r.Header, httpserver.HeaderRequestID); len(vs) > 0 {
+		id, valid = httpserver.RequestID(vs[0])
+	}
+	if !valid {
 		id = httpserver.NewRequestID()
-	} else {
-		id = vs[0]
 	}
 	return r.WithContext(httpserver.WithRequestID(r.Context(), id)), id
 }

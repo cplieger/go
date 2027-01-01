@@ -38,10 +38,11 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 	if !filepath.IsAbs(to) {
 		return errors.New("sqlitestore: a backup needs an absolute path")
 	}
-	if e := d.enter(); e != nil {
+	u, e := d.enter("backup")
+	if e != nil {
 		return e
 	}
-	defer d.leave()
+	defer d.leave(u)
 	ctx, ended := d.long(ctx)
 	defer ended(&err)
 	done, err := d.noBackup(ctx)
@@ -288,7 +289,7 @@ func numbered(ctx context.Context, c *conn) error {
 	return err
 }
 
-// exists looks for the tables and columns that stay out of a backup.
+// exists looks for the tables and columns that a part names.
 func (p *Part) exists(ctx context.Context, c *conn) error {
 	for _, t := range p.NoBackup {
 		if is, err := texts(ctx, c, "select name from sqlite_schema where type = 'table' and name = ?", t); err != nil || len(is) == 0 {
@@ -321,7 +322,7 @@ func (d *DB) strip(ctx context.Context, p string) error {
 		if err := leaveOut(ctx, c, d.parts, true); err != nil {
 			return err
 		}
-		return c.do(ctx, "drop table if exists sqlitestore_from; drop table if exists sqlitestore_keys") // of this machine alone
+		return c.do(ctx, "drop table if exists sqlitestore_from; drop table if exists sqlitestore_keys; drop table if exists sqlitestore_lost") // of this machine alone
 	})
 }
 
@@ -437,10 +438,11 @@ func check(ctx context.Context, c *conn) ([]string, error) {
 // under way, and lets none begin. [State.DamagedSince]
 // has the outcome until the next one.
 func (d *DB) Check(ctx context.Context) (problems []string, err error) {
-	if e := d.enter(); e != nil {
+	u, e := d.enter("check")
+	if e != nil {
 		return nil, e
 	}
-	defer d.leave()
+	defer d.leave(u)
 	ctx, ended := d.long(ctx)
 	defer ended(&err)
 	done, err := d.noBackup(ctx) // nor a rewrite, whose log could not get shorter
@@ -458,13 +460,18 @@ func (d *DB) Check(ctx context.Context) (problems []string, err error) {
 	if e := d.inPlace(); e != nil { // it can have been another file
 		return nil, e
 	}
+	d.judged(problems, err)
+	return problems, err
+}
+
+// judged keeps what a check says, when it says anything about the file.
+func (d *DB) judged(problems []string, err error) {
 	switch {
 	case err == nil:
 		d.found(problems)
 	case errors.Is(err, ErrDamaged):
 		d.found([]string{err.Error()})
 	}
-	return problems, err
 }
 
 // Restoring names a backup and the file it takes the place of.
@@ -643,8 +650,10 @@ func (s *Set) takeOver(ctx context.Context, x *incoming, today string) error {
 			func() error { return refill(ctx, c) },
 			func() error { return stayWith(ctx, c, today, x.as.New) },
 			// Those of the machine that made the backup say nothing here.
-			func() error { return c.do(ctx, "drop table if exists sqlitestore_keys") },
-			func() error { return carryKeys(ctx, c, today) },
+			func() error {
+				return c.do(ctx, "drop table if exists sqlitestore_keys; drop table if exists sqlitestore_lost")
+			},
+			func() error { return carryKeys(ctx, c, today, f.Parts) },
 			func() error {
 				of := func(p Part) hook { return p.Restored }
 				err := s.hooks(ctx, c, f, today, of, false)

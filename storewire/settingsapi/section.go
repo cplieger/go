@@ -219,7 +219,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 					return v, err
 				}
 				err = set.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-					v, err = viewed(s.put(ctx, tx, set.Who(ctx), c.Body, c.IfMatch))
+					v, err = viewed(s.put(ctx, tx, set, c.Body, c.IfMatch))
 					return err
 				})
 				return v, err
@@ -491,13 +491,13 @@ func both[E comparable](lists ...[]E) (out []E) {
 func viewed[T any](st settings.Stored[T], err error) (View[T], error) { return ViewOf(st), err } //nolint:gocritic // the store gives it by value
 
 // put saves body in tx. A repeat of a save that has landed changes nothing.
-func (s *Section[T, S]) put(ctx context.Context, tx *sqlitestore.Tx, who string, body Save[T, S], tag string) (settings.Stored[T], error) {
+func (s *Section[T, S]) put(ctx context.Context, tx *sqlitestore.Tx, set *Set, body Save[T, S], tag string) (settings.Stored[T], error) {
 	old, err := s.Section.Stored(ctx, tx)
 	if err != nil {
 		return old, err
 	}
 	in := s.input(ctx, body, tag)
-	st, err := s.Section.Set(ctx, tx, who, in)
+	st, err := s.Section.Set(ctx, tx, set.Who(ctx), in)
 	bad, isBad := errors.AsType[errcode.FieldErrors](err)
 	if err != nil && !isBad || st.Repeated {
 		return st, err
@@ -519,6 +519,9 @@ func (s *Section[T, S]) put(ctx context.Context, tx *sqlitestore.Tx, who string,
 	}
 	if err = s.Shorter(ctx, tx, &old, body.Value); err == nil && s.Saved != nil {
 		err = s.Saved(ctx, tx, st)
+	}
+	if err == nil {
+		err = set.noted(ctx, tx, s.Section.Name, st.Changed)
 	}
 	return st, err
 }

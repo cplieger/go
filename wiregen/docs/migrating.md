@@ -10,6 +10,10 @@ In the same way `Format() string` with the answer `"uri"` marks a text as an add
 
 A type of yours that already has a method `Untrusted() string` or `Format() string` now means these marks. `Generate` refuses them on a struct, a map, a list or a number, and a `Format` that answers another word, so give the method another name there.
 
+## A code whose reasons are not listed reads as one
+
+You have to do nothing but generate again. In the table "Reasons of" of a call, a code without listed reasons says "reasons not listed here". Its cell began with a comma before.
+
 ## The reference begins with an index of the calls
 
 You have to do nothing but generate again. In the contents list of `api-reference.md` and `api-reference.html`, the line of each call now ends with its `Summary`, so a reader finds a call without reading the page.

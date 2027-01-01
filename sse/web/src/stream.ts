@@ -2,7 +2,6 @@ import type { HeldDiscardCause, LifecycleEvent, RevalidateCause } from "./lifecy
 import { type OnlineManager, createOnlineManager } from "./online.js";
 import {
   type ClientEvent,
-  type ClientState,
   type Effect,
   type StreamEnd,
   type Timer,
@@ -390,7 +389,7 @@ export function createStream(opts: StreamOptions): Stream {
   const maxWire = opts.maxWire ?? WIRE;
   const everyBeats = Math.max(1, opts.alive?.everyBeats ?? cfg.aliveEveryBeats);
 
-  let state: ClientState = initialState();
+  let state = initialState();
   let cursor: Cursor | null = null;
   const timers = new Map<Timer, ReturnType<typeof setTimeout>>();
 

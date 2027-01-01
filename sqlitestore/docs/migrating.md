@@ -2,6 +2,36 @@
 
 This page lists, newest first, each change of sqlitestore that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff sqlitestore/<your version>..sqlitestore/<new version> -- sqlitestore/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## Backups on any mount are signs of a lost store
+
+An app whose data was gone took itself for a new one when its backups lay in a folder that is mounted below `/backups`.
+
+1. If a person can choose such a folder in your app, name `/backups/*/notes-*.db` in `Config.Signs`, with the name of your app.
+2. If your app looks through these folders itself, take that out. `sqlitestore.Left(ctx, config)` names what is there.
+
+## A store that was begun anew after a loss remembers it
+
+After `CreateAnew` beside a backup or a key of a lost store, `Set.Lost` is true at every start until a person has chosen, and each file has the new condition `store_lost`. No backup is made meanwhile, and `Backups.Run` by hand returns `ErrLost`.
+
+1. When the person chooses to begin with nothing, call `Set.StartFresh`. A restore needs no call.
+2. Show your first setup for as long as `Set.Lost` says so, and not only after `ErrLost`.
+3. Give the code `store_lost` its words in your page.
+
+## A state that cannot be read whole is no error
+
+`DB.State` returned an error when the disk below the store was gone, and the conditions beside it. An app that ended its look at that error lost just what it needed on that day. The reason is in `State.Why` now, and the error means that the store is closed or the context has ended.
+
+1. If you log that error, log `State.Why`.
+2. If your app takes the conditions in spite of an error, end at the error now.
+3. If your app shows the sizes of `State`, show none while `State.Why` is set. One that could not be read is 0, and "0 bytes free" would send a person to the wrong place.
+
+## A key file from before a later key
+
+`Set.CheckKey` took the key file from before for the right one, also when the store had got a new key since. `Key.Newer` tells it now. See [The key of your app](key.md#look-at-the-start).
+
+1. Ask for `k.Newer` right after `k.Foreign`, and treat it the same way: say which key file is missing, and save no new secret.
+2. Where a person goes on with the old key all the same, call `set.NewKey` with it.
+
 ## The store counts what is sealed
 
 `settings.Sealed` is gone. `Set.CheckKey` counts in all files and parts, and says as well when the key file is that of another installation. See [The key of your app](key.md).
@@ -9,6 +39,7 @@ This page lists, newest first, each change of sqlitestore that asks you to edit 
 1. Name each column that your key has sealed in `Part.Sealed`.
 2. Call `set.CheckKey(ctx, sealer)` after `Open`, outside of a save, in place of `settings.Sealed`. You need no names of columns and no numbers of other libraries there.
 3. Where a person gives the old key up, call `set.NewKey` with the sealer of the new one.
+4. Where your app makes the key of a first start, call `set.NewKey` right after it. Else the file of another installation that somebody puts there before the next start is not told apart.
 
 ## Settings that are not valid give no value
 
@@ -30,11 +61,11 @@ A save into a file that somebody has deleted or replaced said that all was well,
 
 `Create` returns the new error `ErrLost` when there is no store, and a backup or a key beside its place says that there was one.
 
-1. Name the file with your app's key in `Config.Signs`, and your folder for the backups if it is not `backups` beside the live one.
+1. Name the file with your app's key in `Config.Signs`, and your folder for the backups if it is not `backups` beside the live one. Where other apps can have their backups in the same folder, name yours alone: `/backups/notes-*.db`.
 2. End the start with `ErrLost`, and log `storecmd.Explain`.
 3. If your setup shows the backups to whoever sets your app up, call `CreateAnew` in place of `Create`.
 4. `Open` returns `ErrNotMounted` in place of `ErrMissing` when nobody has mounted the data folder. If you call `Create` after `ErrMissing` alone and end the start with every other error, there is nothing to do.
-5. If a version before kept its data in another database, its key is there at the first start with this one, and nothing is lost. So look for the old file, and call `CreateAnew` when it is there. Its old copies count for nothing in any case.
+5. If a version before kept its data in another database, its key is there at the first start with this one, and nothing is lost. So look for the old file, and call `CreateAnew` and then `Set.StartFresh` when it is there. Its old copies count for nothing in any case.
 
 ## Conditions come as those of health
 

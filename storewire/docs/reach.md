@@ -21,8 +21,8 @@ var signIn *signin.Set
 reach, err := reachapi.New(&reachapi.Config{
 	File: accountsFile, // func() (*sqlitestore.DB, error), the file of the accounts
 	Save: httpwire.Access{
-		Class: httpwire.Session, Schemes: []string{"session"}, Scope: access.RightOwner,
-		PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn,
+		Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "sign_in",
+		RecentAuth: httpwire.RecentFullSignIn,
 	},
 	Names: func(ctx context.Context) (public, aliases []string, err error) {
 		db, err := accountsFile()
@@ -48,13 +48,23 @@ catalog, err := httpwire.NewCatalog(reachapi.Specs(), yourSpecs)
 
 The calls are `signin.reach.get`, `signin.reach.save` and `signin.reach.save.check`, the same in every app. `Landed` runs after a save of the app's address too, so the ports know the new name before the answer goes out.
 
-`Save` is an owner alone, in their own session, after a recent full sign-in. `New` refuses anything less. The section decides whom your app believes and which certificate every browser gets, and its answers tell which files the machine has.
+`Save` is an owner after a recent full sign-in, and an API key that an owner has given the right for it. `New` refuses an access without a right or without that sign-in. Name a right that nothing else in your app asks for, or a key from before could save the section too. It decides whom your app believes and which certificate every browser gets, and its answers tell which files the machine has. If no key is to save it, make it a `Session` with `PersonOnly`.
 
 `reach.OpenPorts` is `httpserver.OpenPorts` with what is saved. Call it once the file of the accounts is open and `signIn.Open` has run, or the ports open without what is saved:
 
 ```go
 ports, err := reach.OpenPorts(ctx, &httpserver.PortsConfig{Name: "notes", DataDir: "/config", Addrs: addrs /* ... */})
 ```
+
+**The sign-in has to know the proxies too.** Give `access.New` a `ClientAddr` that asks the ports:
+
+```go
+ClientAddr: func(r *http.Request) access.ClientAddr {
+	return clientAddr(r, httpserver.ResolveClient(r, ports.TrustedProxies().Live()...))
+},
+```
+
+`clientAddr` is the function on [the page of access](https://github.com/cplieger/access/blob/dev/docs/configuration.md#authenticator-configuration) that turns the one answer into the other. Without it everybody behind the proxy counts as one visitor, so ten wrong passwords of a stranger hold up the owner as well. And a sign-in that the proxy hands on over HTTP is refused. The proxy has to write `X-Forwarded-Proto` itself, in place of what a visitor sends, as Caddy does.
 
 When the file is damaged and the settings or the names cannot be read, the ports open without them and the log says `reach.settings.unreadable`. Your app then answers by its IP address and can say what is wrong. Call `reach.Apply` when they can be read again.
 

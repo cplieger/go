@@ -3,6 +3,7 @@ package sqlitestore_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -194,8 +195,8 @@ func TestEarlier_goesAfterItsTime(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(c.Dir, all[1].Name, "files"), then, then); err != nil {
 		t.Fatal(err)
 	}
-	if got := earlier(t, c); len(got) != 1 {
-		t.Errorf("Earlier() = %+v, want none that the next start removes", got)
+	if got := earlier(t, c); len(got) != 2 || !got[1].Until.Before(time.Now()) {
+		t.Errorf("Earlier() = %+v, want both, since a person can go back before the next start", got)
 	}
 	// One that was removed only in part has no list any more.
 	if err := errors.Join(os.Mkdir(filepath.Join(c.Dir, "before-7"), 0o700), os.WriteFile(filepath.Join(c.Dir, "before-7", "app.db"), nil, 0o600)); err != nil {
@@ -372,6 +373,51 @@ func TestBack_eachPartHasTodayByItsOwnSteps(t *testing.T) {
 	if !told["lib"] || told["app"] {
 		t.Errorf("who can read today's file: %v, want lib alone", told)
 	}
+}
+
+// A person said yes to a deletion, for the data of then. Weeks later it comes back, and has grown
+// old: nobody has said yes to that.
+func TestNotBack_asksAgain(t *testing.T) {
+	yes := sqlitestore.Part{Name: "yes", Steps: []sqlitestore.Step{{SQL: "create table confirmed(what text primary key) strict"}}, NoBackup: []string{"confirmed"}, NotBack: []string{"confirmed"}}
+	f := file("app", people...)
+	f.Parts = append(f.Parts, yes)
+	c := config(t, f)
+	confirmed := func(when, want string) {
+		t.Helper()
+		s := open(t, c)
+		defer closed(t, s)
+		if got := ask(t, db(t, s, "app"), "select (select count(*) from confirmed) || ' ' || (select count(*) from people)"); got != want {
+			t.Errorf("%s: confirmed and people = %s, want %s", when, got, want)
+		}
+	}
+	s := create(t, c)
+	if err := add(db(t, s, "app"), "a"); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	b := backupOf(t, c, "b")
+	s = open(t, c)
+	run(t, db(t, s, "app"), "insert into confirmed values('delete after 60 days')")
+	closed(t, s)
+	confirmed("before", "1 2")
+
+	restore(t, c, b)
+	c.Files[0].Parts[1].Steps = append(c.Files[0].Parts[1].Steps, sqlitestore.Step{SQL: "create table waits(what text primary key) strict"})
+	confirmed("after an update of the part", "0 2")
+	if err := sqlitestore.Back(t.Context(), c, "before-1"); err != nil {
+		t.Fatalf("Back() error = %v", err)
+	}
+	confirmed("after going back", "0 2")
+
+	s = open(t, c)
+	run(t, db(t, s, "app"), "insert into confirmed values('delete after 60 days')")
+	moved := copyRunning(t, c, "app.db", "app.db-wal")
+	closed(t, s)
+	c.Dir = moved.Dir
+	if err := sqlitestore.Confirm(t.Context(), c, "app", false); err != nil {
+		t.Fatalf("Confirm() error = %v", err)
+	}
+	confirmed("after a person has confirmed the file", "0 2")
 }
 
 func TestConfirm_leavesADamagedFileAsItIs(t *testing.T) {
@@ -741,6 +787,50 @@ func TestOpen_olderUpdatesMakeRoom(t *testing.T) {
 	holdsNow(t, four, "a")
 	if got, want := fmt.Sprint(names()), "[before-4 update before-3 update before-1 restore]"; got != want {
 		t.Errorf("Earlier() has %s, want the oldest update's gone and the restore's there: %s", got, want)
+	}
+}
+
+// One file of two is gone, and somebody brings it or the other one back on a disk that is nearly full.
+// What could make room has the last copy of the one that is gone, and a backup can still turn out to be bad.
+func TestRestore_leavesTheLastCopy(t *testing.T) {
+	t.Run("the other one", func(t *testing.T) { leavesTheLastCopy(t, "accounts") })
+	t.Run("the one that is gone", func(t *testing.T) { leavesTheLastCopy(t, "app") })
+}
+
+func leavesTheLastCopy(t *testing.T, name string) {
+	t.Helper()
+	one, two, three := versions(t)
+	s := create(t, one)
+	b := filepath.Join(t.TempDir(), "b.db")
+	if err := errors.Join(add(db(t, s, name), "a"), db(t, s, name).Backup(t.Context(), b)); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	closed(t, open(t, two))
+	closed(t, open(t, three))
+	last := filepath.Join(one.Dir, "before-1", "app.db")
+	large := make([]byte, 1<<20)
+	if _, err := rand.Read(large); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.WriteFile(last, large, 0o600), os.Remove(filepath.Join(one.Dir, "app.db"))); err != nil {
+		t.Fatal(err)
+	}
+	counted(t, one.Dir)
+	defer testhook.FreeRoom.Store(nil)
+	for free := int64(4096); ; free *= 2 {
+		has := func() int64 { return free }
+		testhook.FreeRoom.Store(&has)
+		err := sqlitestore.Restore(t.Context(), three, sqlitestore.Restoring{File: name, Backup: b})
+		if _, gone := os.Stat(last); gone != nil {
+			t.Fatalf("with %d bytes free the last copy has made room: %v", free, gone)
+		}
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, sqlitestore.ErrNoRoom) || free > 1<<30 {
+			t.Fatalf("Restore() with %d bytes free error = %v", free, err)
+		}
 	}
 }
 

@@ -17,15 +17,18 @@ Then ask each file and the backups in the one function that says what is wrong w
 ```go
 s, err := db.State(ctx)
 if err != nil {
-    logger.Warn("app.state.unread", "error", err)
+    return err // the store is closed, or ctx has ended
 }
 all := slices.Concat(s.Conditions, backups.State(time.Now()).Conditions)
-conditionLog.Record(all, s.Unasked...) // of health.NewConditionLog
+all = known.Fill(all, s.Unasked...) // known is one health.LastKnown for the app
+conditionLog.Record(all)            // of health.NewConditionLog
 ```
 
-Beside an error `Conditions` has what is known all the same, such as saves that fail. `Unasked` has the codes of which nobody can tell now, such as the room on a disk that has gone. One of them was perhaps there before, so do not say that it is over.
+`Unasked` has the codes of which nobody can tell now, such as the room on a disk that has gone. One of them was perhaps there before, so do not say that it is over. `health.LastKnown` keeps it, for your status page, your figures and the log alike. `Why` is the reason, for your log. `State` returns no error for it, because `Conditions` has all the rest, such as saves that fail.
 
 You write the words for each code on your page. The library has none.
+
+Some of them turn the health of your app red, because it cannot write where it has to, or its data is not where it was: `store_lost`, `store_end_unknown`, `store_gone`, `store_saves_failing`, `backup_failed`, and `backup_folder_gone` once a backup could not be written there. They have `Unhealthy` set. After a failed backup by hand the last two end to be red as soon as the folder takes a small file, which the library tries every 15 minutes. Give the checks of your condition log to your `/healthz` for that, as [`health`](../../health/docs/conditions.md) shows.
 
 ## Those of a file
 
@@ -33,10 +36,11 @@ The `ID` is the name of the file, so two files of one app stay apart. The one th
 
 | Code | Level | What it means | Facts |
 | --- | --- | --- | --- |
+| `store_lost` | problem | the data that was here is gone, and nobody has chosen yet between a backup and a fresh start | |
 | `store_end_unknown` | problem | nobody knows how a save ended, and the file takes no more until it is opened anew | |
 | `store_gone` | problem | the file or its log was deleted or replaced while it was open, or its disk is gone. No save is taken until it is back | |
 | `store_damaged` | problem | the last check has found damage. Bring back a backup | |
-| `store_saves_failing` | problem | for two minutes SQLite or the disk has refused every save | |
+| `store_saves_failing` | problem | for two minutes SQLite or the disk has refused every save. The store also writes a small file beside itself once an hour, so a full or read-only disk shows in an app that seldom saves | |
 | `store_limit_reached` | problem | the file has reached its limit, or has a hundredth of it left | `in_use_bytes`, `max_bytes` |
 | `store_limit_near` | warning | the file holds more than four fifths of its limit | `in_use_bytes`, `max_bytes` |
 | `store_disk_low` | warning | the disk has less room than the file is large, or less than 256 MB. An update or a backup may not fit | `disk_free_bytes`, `needed_bytes` |
@@ -63,4 +67,4 @@ A backup that has failed is tried again after 15 minutes. So let an alert for `b
 
 | Code | Level | What it means | Facts |
 | --- | --- | --- | --- |
-| `settings_invalid` | problem | a stored value is not valid any more, such as after an update. What rests on it does not run until a person has saved the section anew | `fields_count` |
+| `settings_invalid` | problem | a stored value is not valid any more, such as after an update. What rests on it does not run, or goes by a safe value of your app, until a person has saved the section anew | `fields_count` |
