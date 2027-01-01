@@ -943,11 +943,12 @@ func (*refBuilder) reasons(op *refOp, m map[string]any, at string) error {
 			listed = append(listed, []refInline{code(fmt.Sprint(l))})
 		}
 		runs := joined(listed, ", ")
-		switch {
-		case r["open"] == true && len(listed) == 0:
-			runs = []refInline{text("reasons not listed here")}
-		case r["open"] == true:
-			runs = append(runs, text(", and reasons not listed here"))
+		if r["open"] == true {
+			others := "reasons not listed here"
+			if len(listed) > 0 {
+				others = ", and " + others
+			}
+			runs = append(runs, text(others))
 		}
 		op.Reasons = append(op.Reasons, refReason{Code: c, Reasons: runs})
 	}
