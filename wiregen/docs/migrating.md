@@ -2,6 +2,10 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## A code whose reasons are not listed reads as one
+
+You have to do nothing but generate again. In the table "Reasons of" of a call, a code without listed reasons says "reasons not listed here". Its cell began with a comma before.
+
 ## The reference begins with an index of the calls
 
 You have to do nothing but generate again. In the contents list of `api-reference.md` and `api-reference.html`, the line of each call now ends with its `Summary`, so a reader finds a call without reading the page.

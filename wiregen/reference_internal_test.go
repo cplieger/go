@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -128,6 +129,25 @@ func TestReferenceCompleteness(t *testing.T) {
 				t.Fatalf("err = %v, want %s", err, want)
 			}
 		})
+	}
+}
+
+// A code can have reasons of which the row lists none, or some.
+func TestReferenceReasonsNotListed(t *testing.T) {
+	op := &refOp{}
+	err := (&refBuilder{}).reasons(op, map[string]any{"x-reasons": map[string]any{
+		"forge_unreachable": map[string]any{"open": true},
+		"job_refused":       map[string]any{"listed": []any{"busy", "late"}, "open": true},
+	}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []refReason{
+		{Code: "forge_unreachable", Reasons: []refInline{text("reasons not listed here")}},
+		{Code: "job_refused", Reasons: []refInline{code("busy"), text(", "), code("late"), text(", and reasons not listed here")}},
+	}
+	if !reflect.DeepEqual(op.Reasons, want) {
+		t.Errorf("the reasons are %+v, want %+v", op.Reasons, want)
 	}
 }
 

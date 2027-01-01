@@ -1,3 +1,11 @@
+A call that is refused answers one JSON object. A script needs three of its members:
+
+- `code` says what is wrong. Go by it, and never by the words of `message`, which can change.
+- `remediation` says what to do.
+- `retry_after_ms`, where it is there, says how many milliseconds to wait before you send the same request again.
+
+The rest of this part is for whoever writes a client.
+
 Every refusal is one JSON object of at most 65,536 bytes (`MaxEnvelopeBytes` in Go, `MAX_ENVELOPE_BYTES` in TypeScript), decoded from its bytes by the same rules in Go (`DecodeEnvelope`) and TypeScript (`decodeEnvelope`): UTF-8 text with no byte order mark, nested at most 10,000 deep, naming no member twice in any object ([RFC 7493](https://www.rfc-editor.org/rfc/rfc7493) section 2.3), and each integer member a number whose exact value is a whole number, so `1.5e3` is 1500 and `1.00000000000000001` is no `retry_after_ms`. A reader reads an error body to that budget at most and treats a longer one as a failed read; the binder cuts a refusal's `fields` to fit it. The budget is apart from any download limit.
 
 Its members are:
