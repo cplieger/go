@@ -111,6 +111,8 @@ The names at the end say what a finding rests on. When none of them has changed,
 
 `Saved` writes what has to be saved in the same step, and gets the fields that are new. Its error takes the whole save back. What has to happen afterwards, such as starting a source anew, hears of it by `DB.OnSaved` with the name `settings.mail`.
 
+`Who` of the `Set` gives the name for the history. Name an API key beside its person, such as `owner@example.org (API key Setup)`, since one person can have several.
+
 Three functions of the `Set` stand around every write:
 
 - **`Saving` is asked first,** inside the write: for a save, for one that is sent again, and for a file, also one that changes nothing. Use it for what has to be true in the moment of the write, such as that the caller is still an owner. It reads with the write's own `tx` and writes nothing. Its error takes the write back. Name its codes in the set's `Codes`, or map your errors in its `Owners`. A section with `OwnCalls` is saved by your own calls, so ask the same there.

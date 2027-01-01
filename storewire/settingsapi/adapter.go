@@ -28,7 +28,8 @@ type Set struct {
 	// May says whether whoever makes the call has a right. A set needs it where Read and Save
 	// ask for two rights, or a section or a table for another one.
 	May func(ctx context.Context, right string) bool
-	// Who is the name that stands in the history for whoever makes the call.
+	// Who is the name that stands in the history for whoever makes the call. An API key stands
+	// beside its person, "owner@example.org (API key Setup)", since one can have several.
 	Who func(ctx context.Context) string
 	// Saving is asked first in every write of the set, inside it and before
 	// anything is read or written: a save, a save that is sent again, and a file,
