@@ -19,7 +19,7 @@ A file keeps 7 nightly backups, 7 by hand and 3 by an API key. `Keep` names what
 
 How many stay is a setting for your users too. Call `SetKeep` at your start and when that setting changes. With `Nightly: backup.None` for every file the nightly backups are off, and nothing is late. Those that are there stay until a person removes them.
 
-A lower number removes backups with the next run. Where nobody could take that back, give `KeepAll`: it is asked each time before one is removed, and all stay while it returns true. An app with accounts returns true while they do not open, since nobody can sign in then. The next run after that removes what is beyond the number.
+A lower number removes backups with the next run. Where nobody could take that back, give `KeepAll`: it is asked each time before one is removed, and all stay while it returns true. An app with accounts returns true while they do not open, since nobody can sign in then, and for 24 hours after that. The next run removes all that is beyond the number at once.
 
 When your app needs something in the store that another program keeps in a file, `Before` puts it there before each run that has a backup to make. An error in it makes the run a failed one. It must not call `Run`.
 
@@ -110,7 +110,7 @@ An app that has lost its store and still has backups is not new. `Create` return
 config.Signs = []string{"/config/notes.key"}
 ```
 
-Make the key of a first start after `Create`. A key that is made before is a sign itself, and the app would say at its very first start that its data is gone. Where other apps can have their backups in the same folder, name yours alone: `/backups/notes-*.db`.
+Make the key of a first start after `Create`, as [The key of your app](key.md) has it. A key that is made before is a sign itself, and the app would say at its very first start that its data is gone. Where other apps can have their backups in the same folder, name yours alone: `/backups/notes-*.db`.
 
 End the start with that error, and log `storecmd.Explain`. It names the commands to take a backup back and to begin with nothing. An app whose setup shows the backups to whoever sets it up goes on with `CreateAnew`.
 

@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -41,13 +42,13 @@ func Run(ctx context.Context, c backup.Config, args []string, out, errs io.Write
 	}
 	i := slices.IndexFunc(verbs, func(v verb) bool { return v.name == args[0] })
 	if i < 0 {
-		fmt.Fprintf(errs, "store: there is no command %q. %s store help lists them.\n", args[0], r.program)
+		fmt.Fprintf(errs, "store: there is no such command. %s store help lists them.\n", r.program) // the word can be a secret
 		return Usage
 	}
 	v := verbs[i]
 	r.verb = v.name
-	if a := r.take(v, args[1:]); a != "" {
-		fmt.Fprintf(errs, "store: %s takes no %s.\n", v.name, a)
+	if !r.take(v, args[1:]) {
+		fmt.Fprintf(errs, "store: %s does not take one of these options. Write it as: %s store %s\n", v.name, r.program, v.usage())
 		return Usage
 	}
 	if len(r.names) < v.least || len(r.names) > v.most {
@@ -78,8 +79,8 @@ type run struct {
 	dir     string // where the backups are
 }
 
-// take sorts the words after the verb, and returns one the verb does not know.
-func (r *run) take(v verb, words []string) (unknown string) {
+// take sorts the words after the verb, and says whether the verb knows all of them.
+func (r *run) take(v verb, words []string) bool {
 	for _, a := range words {
 		dir, is := strings.CutPrefix(a, from)
 		file, yes := strings.CutPrefix(a, withoutToday)
@@ -93,10 +94,10 @@ func (r *run) take(v verb, words []string) (unknown string) {
 		case !strings.HasSuffix(a, "=") && slices.Contains(v.flags, a):
 			r.flags = append(r.flags, a)
 		default:
-			return a
+			return false
 		}
 	}
-	return ""
+	return true
 }
 
 type verb struct {
@@ -277,8 +278,41 @@ func (r *run) restore(ctx context.Context) error {
 	if err := b.Restore(ctx, backup.Choice{Names: r.names, WithoutToday: r.today}); err != nil {
 		return err
 	}
-	r.say("Taken back. Start %s: it says which passwords and keys it needs again. %s", r.app, r.setAside(ctx))
+	start := "Start " + r.app
+	if r.hasSecrets() {
+		start += ": it says which passwords and keys it needs again"
+	}
+	r.say("Taken back. %s. %s", start, r.setAside(ctx))
+	r.settings(ctx)
 	return nil
+}
+
+// settings says what the app goes by from its next start on. What was brought back is there
+// in any case, so an error is only told.
+func (r *run) settings(ctx context.Context) {
+	if r.c.Settings == nil {
+		return
+	}
+	name := r.c.Settings.Part().Name
+	i := slices.IndexFunc(r.c.Store.Files, func(f sqlitestore.File) bool {
+		return slices.ContainsFunc(f.Parts, func(p sqlitestore.Part) bool { return p.Name == name })
+	})
+	if i < 0 {
+		return
+	}
+	var lines []string
+	err := sqlitestore.ReadClosed(ctx, r.c.Store, r.c.Store.Files[i].Name, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		lines, err = r.c.Settings.Lines(ctx, tx)
+		return err
+	})
+	if err != nil {
+		r.say("\nThis is done, but the settings cannot be shown here: %v", err)
+		return
+	}
+	r.say("\nThe settings that count from the next start on. You change them in %s:", r.app)
+	for _, l := range lines {
+		r.say("  %s", l)
+	}
 }
 
 // setAside says where what was replaced is now.
@@ -303,6 +337,7 @@ func (r *run) back(ctx context.Context) error {
 		return err
 	}
 	r.say("Done. %s A newer version has to do that itself if it has updated the store.", r.setAside(ctx))
+	r.settings(ctx)
 	return nil
 }
 
@@ -336,8 +371,19 @@ type sentence struct {
 	says string
 }
 
+// hasSecrets says that a backup leaves passwords or keys of the app out.
+func (r *run) hasSecrets() bool {
+	return slices.ContainsFunc(r.c.Store.Files, func(f sqlitestore.File) bool {
+		return slices.ContainsFunc(f.Parts, func(p sqlitestore.Part) bool { return len(p.Secret)+len(p.Sealed) > 0 })
+	})
+}
+
 // words says what a person can do about an error of this command.
 func (r *run) words(err error) string {
+	such := ""
+	if r.hasSecrets() {
+		such = ", such as passwords for other services"
+	}
 	app, program := r.app, r.program
 	today, file := errors.Is(err, sqlitestore.ErrToday), sqlitestore.FileOf(err)
 	switch {
@@ -346,7 +392,7 @@ func (r *run) words(err error) string {
 	case today && r.verb == goingBack:
 		return "this version cannot read all of today's file " + file + ". Who or what was removed since, such as a person or an API key, would be there again. If that is fine: add " + withoutToday + file + ", and look through them afterwards."
 	case today: // why today's file cannot be read is not the question here
-		return "this version cannot read today's file " + file + ". What only that has would be lost, such as passwords for other services. If that is fine: add " + withoutToday + file + "."
+		return "this version cannot read today's file " + file + ". What only that has would be lost" + such + ". If that is fine: add " + withoutToday + file + "."
 	case r.verb == restoring && errors.Is(err, sqlitestore.ErrNewer):
 		return "a newer version of " + app + " made this backup. Install that version, then take it back."
 	case r.verb == restoring && errors.Is(err, sqlitestore.ErrDamaged):
@@ -356,12 +402,13 @@ func (r *run) words(err error) string {
 	case errors.Is(err, fs.ErrPermission):
 		return "the system does not let this command read or write there. Run it as the user " + app + " runs as. docker compose run does that."
 	}
+	own := cmp.Or(r.c.Dir, filepath.Join(filepath.Dir(filepath.Clean(r.c.Store.Dir)), "backups"))
 	for _, x := range []sentence{
 		{sqlitestore.ErrForeign, "somebody has changed this backup: it has tables or triggers that " + app + " never makes. Nothing was changed. Take another one."},
 		{sqlitestore.ErrOlder, "an older version of " + app + " wrote what was before. Run this command with that version."},
 		{sqlitestore.ErrNothingBefore, "there is nothing to go back to."},
 		{backup.ErrNotOurs, "there is no such backup. " + program + " store backups lists them."},
-		{backup.ErrFolderGone, "the folder for the backups, " + r.dir + ", is not there. Is the share mounted? What was made before that folder was chosen: " + program + " store backups " + from + r.c.Dir},
+		{backup.ErrFolderGone, "the folder for the backups, " + r.dir + ", is not there. Is the share mounted? What was made before that folder was chosen: " + program + " store backups " + from + own},
 	} {
 		if errors.Is(err, x.is) {
 			return x.says
