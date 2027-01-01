@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of sqlitestore that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff sqlitestore/<your version>..sqlitestore/<new version> -- sqlitestore/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## Backups on any mount are signs of a lost store
+
+An app whose data was gone took itself for a new one when its backups lay in a folder that is mounted below `/backups`.
+
+1. If a person can choose such a folder in your app, name `/backups/*/notes-*.db` in `Config.Signs`, with the name of your app.
+2. If your app looks through these folders itself, take that out. `sqlitestore.Left(ctx, config)` names what is there.
+
 ## A store that was begun anew after a loss remembers it
 
 After `CreateAnew` beside a backup or a key of a lost store, `Set.Lost` is true at every start until a person has chosen, and each file has the new condition `store_lost`. No backup is made meanwhile, and `Backups.Run` by hand returns `ErrLost`.

@@ -40,7 +40,7 @@ The `ID` is the name of the file, so two files of one app stay apart. The one th
 | `store_end_unknown` | problem | nobody knows how a save ended, and the file takes no more until it is opened anew | |
 | `store_gone` | problem | the file or its log was deleted or replaced while it was open, or its disk is gone. No save is taken until it is back | |
 | `store_damaged` | problem | the last check has found damage. Bring back a backup | |
-| `store_saves_failing` | problem | for two minutes SQLite or the disk has refused every save | |
+| `store_saves_failing` | problem | for two minutes SQLite or the disk has refused every save. The store also writes a small file beside itself once an hour, so a full or read-only disk shows in an app that seldom saves | |
 | `store_limit_reached` | problem | the file has reached its limit, or has a hundredth of it left | `in_use_bytes`, `max_bytes` |
 | `store_limit_near` | warning | the file holds more than four fifths of its limit | `in_use_bytes`, `max_bytes` |
 | `store_disk_low` | warning | the disk has less room than the file is large, or less than 256 MB. An update or a backup may not fit | `disk_free_bytes`, `needed_bytes` |
