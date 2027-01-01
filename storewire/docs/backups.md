@@ -19,6 +19,7 @@ backups, err := backup.New(backup.Config{
 	Store: config, App: "notes", Dir: "/data/backups",
 	Open:    func() *sqlitestore.Set { return app.store() },
 	Changed: func() { calls.Changed() },              // tells the open pages
+	KeepAll: app.nobodyCanSignIn,                     // then none is removed
 })
 calls, err = backupapi.New(backupapi.Config{
 	Backups: backups, Store: config, Open: func() *sqlitestore.Set { return app.store() },
@@ -85,6 +86,8 @@ When this version of your app cannot read a saved number any more, such as after
 **After a save with fewer, all backups stay for a day.** Whoever has typed 3 in place of 30 sets it right and has lost none. Whoever needs the room at once deletes single backups by hand, so say that where your page warns of a full disk.
 
 No backup is removed either before somebody has [confirmed the settings](settings.md#settings-that-nobody-has-looked-at). Somebody keeps 30 backups, the store is damaged, and they bring the newest backup back. The number belongs to the installation, so it is only offered then, and the start value 7 would remove the other 23 at the next run. After the yes they stay for one more day.
+
+And none is removed while nobody can sign in, if your app says so with `KeepAll` of its `backup.Config`. Say true while the accounts are lost or cannot be read, and while the key file is missing, since a second factor does not work then. A script with an API key can still make backups on such a day, and would push the older ones out. `KeepAll` is asked before each removal. After it says false again, the next run removes at once what is beyond the number. So say false only after somebody has signed in, or a day later.
 
 Give `Settings` to everybody who has `Restore`, or somebody who brings a backup back cannot choose the folder it lies in.
 
