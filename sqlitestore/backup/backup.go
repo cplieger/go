@@ -77,6 +77,10 @@ type Config struct {
 	// Keep says how many stay, by the name of the file, where it is not the default. A
 	// person can change it with [Backups.SetKeep].
 	Keep map[string]Keep
+	// KeepAll is asked each time before a backup is removed, and with true all stay. It is for
+	// a moment in which nobody could take back what they have chosen, such as while the accounts
+	// do not open. Nil is never.
+	KeepAll func() bool
 	// KeyID names the key that seals the app's secrets, and never is that key. It
 	// is nil when the app seals nothing.
 	KeyID func() string
@@ -149,6 +153,9 @@ var (
 
 // New lists nothing yet, so a share that hangs keeps the app from starting for a minute at most.
 func New(c Config) (*Backups, error) {
+	if c.KeepAll == nil {
+		c.KeepAll = func() bool { return false }
+	}
 	c.Dir = cmp.Or(c.Dir, filepath.Join(filepath.Dir(filepath.Clean(c.Store.Dir)), "backups"))
 	if c.Open == nil || c.App == "" || strings.Trim(c.App, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" || !filepath.IsAbs(c.Dir) {
 		return nil, fmt.Errorf("%w: it needs the open store, the name of the app, of lower case letters, digits, - and _, and an absolute folder", ErrConfig)
@@ -661,6 +668,9 @@ func contents(ctx context.Context, db *sqlitestore.DB, q sqlitestore.Queryer) (w
 // count: a new one in the place of a lost one must not push out what is left of
 // that, nor one machine the backups of another.
 func (b *Backups) thin(dir string, x Backup, have []Backup, most int) (err error) {
+	if b.c.KeepAll() {
+		return nil
+	}
 	kept := 1
 	for _, o := range inOrder(have) {
 		if o.Fits == StoreDamaged || o.File != x.File || o.Store != x.Store || o.Why != x.Why {

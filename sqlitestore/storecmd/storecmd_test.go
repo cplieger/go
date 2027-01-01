@@ -106,6 +106,21 @@ func TestRun_aDayWithTheStore(t *testing.T) {
 	}
 }
 
+// The app keeps one backup by hand of a file, and none of the other. The command does not go by
+// the number, for it can be one from before a person has chosen another.
+func TestRun_aBackupRemovesNone(t *testing.T) {
+	c := config(t)
+	c.Keep = map[string]backup.Keep{"notes": {ByHand: 1}, "accounts": {ByHand: backup.None}}
+	with(t, c, sqlitestore.Create, "a")
+	for range 3 {
+		store(t, c, storecmd.Done, "by_hand", "backup")
+	}
+	all, err := filepath.Glob(filepath.Join(c.Dir, "*.db"))
+	if err != nil || len(all) != 3 {
+		t.Errorf("three times store backup have left %d backups, %v, want 3 of the one file", len(all), err)
+	}
+}
+
 func TestRun_whatAPersonHasToKnow(t *testing.T) {
 	c := config(t)
 	store(t, c, storecmd.Failed, "Is the disk mounted?", "check")
@@ -281,6 +296,18 @@ func TestRun_namesTheProgram(t *testing.T) {
 			t.Errorf("store %s says %q", strings.Join(args, " "), said)
 		}
 	}
+}
+
+// Without a shell in the image the whole line stands before "store". A sentence about the app has
+// its name alone.
+func TestRun_namesTheAppWithoutTheWayToIt(t *testing.T) {
+	c := config(t)
+	c.Program = "docker compose run --rm notes"
+	with(t, c, sqlitestore.Create, "a")
+	store(t, c, storecmd.Done, "Stop notes before you use these commands.", "help")
+	store(t, c, storecmd.Done, "docker compose run --rm notes store check", "help")
+	name, _, _ := strings.Cut(store(t, c, storecmd.Done, "by_hand", "backup"), " ")
+	store(t, c, storecmd.Done, "Start notes: it says", "restore", name)
 }
 
 func TestExplain(t *testing.T) {
