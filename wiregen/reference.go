@@ -523,7 +523,7 @@ var recencyText = map[string]string{
 }
 
 func (*refBuilder) access(op *refOp, m map[string]any, at string) error {
-	a, err := object(m["x-access"], at+"/x-access", "class", "passive", "person_only", "recent_auth", "scope")
+	a, err := object(m["x-access"], at+"/x-access", "class", "or", "passive", "person_only", "recent_auth", "scope")
 	if err != nil {
 		return err
 	}
@@ -534,6 +534,9 @@ func (*refBuilder) access(op *refOp, m map[string]any, at string) error {
 	runs := []refInline{text(desc)}
 	if s := str(a, "scope"); s != "" {
 		runs = append(runs, text(" with scope "), code(s))
+		for _, v := range list(a, "or") {
+			runs = append(runs, text(" or "), code(fmt.Sprint(v)))
+		}
 	}
 	if v, ok := a["recent_auth"]; ok {
 		s, _ := v.(string)
@@ -557,6 +560,7 @@ func (*refBuilder) access(op *refOp, m map[string]any, at string) error {
 
 func (b *refBuilder) security(op *refOp, m map[string]any, at string) error {
 	var alts [][]refInline
+	before := ""
 	for i, v := range list(m, "security") {
 		req, ok := v.(map[string]any)
 		if !ok {
@@ -565,6 +569,12 @@ func (b *refBuilder) security(op *refOp, m map[string]any, at string) error {
 		if len(req) == 0 {
 			alts = append(alts, []refInline{text("no credential")})
 		}
+		scheme, scope := oneScope(req)
+		if scheme != "" && scheme == before {
+			alts[len(alts)-1] = append(alts[len(alts)-1], text(" or "), code(scope))
+			continue
+		}
+		before = scheme
 		for _, name := range sortedKeys(req) {
 			run, err := b.schemeRun(name, list(req, name), at)
 			if err != nil {
@@ -577,6 +587,16 @@ func (b *refBuilder) security(op *refOp, m map[string]any, at string) error {
 		op.Facts = append(op.Facts, refFact{"Credentials", joined(alts, " or ")})
 	}
 	return nil
+}
+
+// oneScope is what req asks for where that is one scheme with one scope.
+func oneScope(req map[string]any) (scheme, scope string) {
+	for _, name := range sortedKeys(req) {
+		if roles := list(req, name); len(req) == 1 && len(roles) == 1 {
+			return name, fmt.Sprint(roles[0])
+		}
+	}
+	return "", ""
 }
 
 func (b *refBuilder) schemeRun(name string, roles []any, at string) ([]refInline, error) {

@@ -263,15 +263,16 @@ func (g *generator) eventsOf(e *endpoint) []Event {
 }
 
 // accessSecurity is the requirement list of a row's Access: one
-// requirement per typed scheme the row accepts, each with the row's Scope
-// as its role, and an empty one when the row also accepts a SchemeNone
-// scheme, whose request carries no credential OpenAPI names. A
+// requirement per typed scheme the row accepts and scope that opens the row,
+// since the roles of one requirement are asked for together, and an empty one
+// when the row also accepts a SchemeNone scheme, whose request carries no
+// credential OpenAPI names. A
 // SchemeAmbient scheme asks nothing of the client, so it adds no
 // requirement, not even the empty one.
 func accessSecurity(schemes map[string]httpwire.Scheme, a httpwire.Access) []securityRequirement {
-	var scopes []string
-	if a.Scope != "" {
-		scopes = []string{a.Scope}
+	roles := [][]string{nil}
+	if s := a.Scopes(); len(s) > 0 {
+		roles = slices.Collect(slices.Chunk(s, 1))
 	}
 	var out []securityRequirement
 	untyped := false
@@ -281,7 +282,9 @@ func accessSecurity(schemes map[string]httpwire.Scheme, a httpwire.Access) []sec
 			untyped = true
 		case httpwire.SchemeAmbient:
 		default:
-			out = append(out, securityRequirement{name: scopes})
+			for _, r := range roles {
+				out = append(out, securityRequirement{name: r})
+			}
 		}
 	}
 	if untyped && len(out) > 0 {
@@ -297,11 +300,15 @@ var classNames = map[httpwire.Class]string{
 var recencyNames = map[httpwire.Recency]string{httpwire.RecentStepUp: "step_up", httpwire.RecentFullSignIn: "full_sign_in"}
 
 // accessValue is an Access as the document's x-access object: its class,
-// and its scope, its recency form and each flag only when set.
+// and its scope, the scopes that open it as well, its recency form and each
+// flag only when set.
 func accessValue(a httpwire.Access) map[string]any {
 	m := map[string]any{"class": classNames[a.Class]}
 	if a.Scope != "" {
 		m["scope"] = a.Scope
+	}
+	if len(a.Or) > 0 {
+		m["or"] = slices.Clone(a.Or)
 	}
 	if a.RecentAuth != 0 {
 		m["recent_auth"] = recencyNames[a.RecentAuth]

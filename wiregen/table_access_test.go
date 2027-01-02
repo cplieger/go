@@ -81,7 +81,8 @@ func TestAccessSecurity(t *testing.T) {
 	d := derivedTable(t, func(tbl *httpwire.Table) {
 		tbl.Endpoints = append(tbl.Endpoints,
 			jobRow("keys.scoped", "/keys/scoped", httpwire.Access{Class: httpwire.Key, Scope: "read"}),
-			jobRow("keys.any", "/keys/any", httpwire.Access{Class: httpwire.Key}))
+			jobRow("keys.any", "/keys/any", httpwire.Access{Class: httpwire.Key}),
+			jobRow("keys.either", "/keys/either", httpwire.Access{Class: httpwire.Scoped, Scope: "read", Or: []string{"edit"}}))
 	})
 	doc := tableDoc(t, d)
 	for name, want := range map[string]string{
@@ -89,6 +90,7 @@ func TestAccessSecurity(t *testing.T) {
 		"notes.get":      `[{"session":[]}]`,
 		"keys.scoped":    `[{"key":["read"]}]`,
 		"keys.any":       `[{"key":[]}]`,
+		"keys.either":    `[{"session":["read"]},{"session":["edit"]},{"key":["read"]},{"key":["edit"]}]`,
 		"jobs.start":     `[{"key":["operate"]}]`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -224,7 +226,8 @@ func TestAccessExtension(t *testing.T) {
 			jobRow("flags.full", "/flags/full", httpwire.Access{Class: s, RecentAuth: httpwire.RecentFullSignIn}),
 			jobRow("flags.passive", "/flags/passive", httpwire.Access{Class: s, Passive: true}),
 			jobRow("flags.person", "/flags/person", httpwire.Access{Class: s, PersonOnly: true}),
-			jobRow("flags.scope", "/flags/scope", httpwire.Access{Class: httpwire.Key, Scope: "read"}))
+			jobRow("flags.scope", "/flags/scope", httpwire.Access{Class: httpwire.Key, Scope: "read"}),
+			jobRow("flags.scopes", "/flags/scopes", httpwire.Access{Class: httpwire.Key, Scope: "read", Or: []string{"edit", "admin"}}))
 	})
 	doc := tableDoc(t, d)
 	for name, want := range map[string]string{
@@ -236,6 +239,7 @@ func TestAccessExtension(t *testing.T) {
 		"flags.passive":  `{"class":"session","passive":true}`,
 		"flags.person":   `{"class":"session","person_only":true}`,
 		"flags.scope":    `{"class":"key","scope":"read"}`,
+		"flags.scopes":   `{"class":"key","or":["edit","admin"],"scope":"read"}`,
 		"files.get":      `{"class":"key"}`,
 	} {
 		t.Run(name, func(t *testing.T) {

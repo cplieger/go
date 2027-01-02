@@ -2,6 +2,10 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## The document names every right that opens a read
+
+You have to do nothing. A row whose `Access` has `Or` gets the member `or` in its `x-access`, and one more entry in `security` for each of these rights and each way to sign in. The reference says `with scope view or settings`. `apiversion.Check` counts a right that is added as an addition and one that is gone as a break. It now names the right, so `the call asks for another scope` reads `the call no longer takes the scope "view"`.
+
 ## The reference says once what calls have in common
 
 You have to do nothing but generate again. `api-reference.md` and `api-reference.html` have a part "In common", with each header that several calls take in the same way, and with the codes that every call can answer. A call names its headers, says that it can answer the codes of every call, and lists only its own. The page of an app with 226 calls gets 19 percent smaller. The OpenAPI document stays as it is.

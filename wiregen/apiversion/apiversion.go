@@ -403,10 +403,11 @@ func (c *check) access(was, is map[string]any) {
 	// A scoped call takes both a session and a key, and its scope binds the
 	// key alone, which is new where only sessions called.
 	fromSession := str(old, "class") == classSession && str(now, "class") == classScoped
+	c.scopes(scopesOf(old), scopesOf(now), fromSession)
 	for _, k := range bothKeys(old, now) {
 		_, demands := now[k]
 		switch {
-		case reflect.DeepEqual(old[k], now[k]), k == "scope" && fromSession && old[k] == nil:
+		case k == "scope", k == "or", reflect.DeepEqual(old[k], now[k]):
 		case k == "class" && str(now, "class") == classScoped:
 			c.second("the call also takes %s", map[any]string{classSession: "an API key", "key": "a session"}[old[k]])
 		case !demands:
@@ -414,6 +415,31 @@ func (c *check) access(was, is map[string]any) {
 		default:
 			c.first("the call asks for another %s", k)
 		}
+	}
+}
+
+// scopesOf is the scopes of an x-access, each of which opens the call.
+func scopesOf(access map[string]any) map[string]any {
+	out := set(list(access, "or"))
+	if s := str(access, "scope"); s != "" {
+		out[s] = true
+	}
+	return out
+}
+
+func (c *check) scopes(was, is map[string]any, fromSession bool) {
+	switch {
+	case len(was) == 0:
+		if len(is) > 0 && !fromSession {
+			c.first("the call asks for another scope")
+		}
+	case len(is) == 0:
+		c.second("the call no longer asks for scope")
+	default:
+		each(was, is,
+			func(k string) { c.first("the call no longer takes the scope %q", k) },
+			func(k string) { c.second("the call takes the scope %q", k) },
+			func(string) {})
 	}
 }
 

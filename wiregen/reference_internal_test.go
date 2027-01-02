@@ -152,6 +152,32 @@ func TestReferenceReasonsNotListed(t *testing.T) {
 	}
 }
 
+func TestReferenceNamesEveryScopeThatOpensACall(t *testing.T) {
+	d := refDoc(t)
+	op := refAt(d, "paths", "/api/jobs", "post")
+	refAt(op, "x-access")["or"] = []any{"edit", "admin"}
+	op["security"] = []any{
+		map[string]any{"key": []any{"operate"}},
+		map[string]any{"key": []any{"edit"}},
+		map[string]any{"key": []any{"admin"}},
+		map[string]any{"session": []any{}},
+		map[string]any{"session": []any{"edit"}},
+	}
+	page, err := refHTML(refEncode(t, d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const scopes = "with scope <code>operate</code> or <code>edit</code> or <code>admin</code>"
+	for _, want := range []string{
+		"an API key " + scopes,
+		"<code>key</code> (HTTP bearer) " + scopes + " or <code>session</code> (cookie <code>fixture_session</code>) or <code>session</code> (cookie <code>fixture_session</code>) with scope <code>edit</code>",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %s", want)
+		}
+	}
+}
+
 func TestReferenceRecency(t *testing.T) {
 	for form, want := range map[string]string{"step_up": ", after a recent step-up", "full_sign_in": ", after a recent full sign-in"} {
 		t.Run(form, func(t *testing.T) {

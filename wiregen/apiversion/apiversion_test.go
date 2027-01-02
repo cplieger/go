@@ -196,8 +196,17 @@ func TestCheckSaysWhichNumberAChangeNeeds(t *testing.T) {
 		"a new call shadows another": {change{func(t *testing.T, d object) {
 			at(t, d, "paths")["/api/jobs/stats"] = object{"get": get(t, document(t))}
 		}, "GET /api/jobs/stats (jobs.get, from jobhttp): the new call takes a path that another one answered before"}, first, false},
-		"a call has another name":          {change{func(t *testing.T, d object) { get(t, d)["operationId"] = "jobs.read" }, "GET /api/jobs/{id} (jobs.read, from jobhttp): the call was named jobs.get"}, first, false},
-		"a call asks for another right":    {change{func(t *testing.T, d object) { at(t, get(t, d), "x-access")["scope"] = "admin" }, inGet + "the call asks for another scope"}, first, false},
+		"a call has another name":       {change{func(t *testing.T, d object) { get(t, d)["operationId"] = "jobs.read" }, "GET /api/jobs/{id} (jobs.read, from jobhttp): the call was named jobs.get"}, first, false},
+		"a call asks for another right": {change{func(t *testing.T, d object) { at(t, get(t, d), "x-access")["scope"] = "admin" }, inGet + `the call no longer takes the scope "read"`}, first, false},
+		"a call takes another right too": {change{func(t *testing.T, d object) {
+			at(t, get(t, d), "x-access")["or"] = []any{"admin"}
+		}, inGet + `the call takes the scope "admin"`}, second, false},
+		"a call takes one of its rights no more": {change{func(t *testing.T, d object) {
+			at(t, get(t, d), "x-access")["or"] = []any{"admin"}
+		}, inGet + `the call no longer takes the scope "admin"`}, first, true},
+		"a call names its right second": {change{func(t *testing.T, d object) {
+			at(t, get(t, d), "x-access")["scope"], at(t, get(t, d), "x-access")["or"] = "admin", []any{"read"}
+		}, inGet + `the call takes the scope "admin"`}, second, false},
 		"a call asks for a recent sign-in": {change{func(t *testing.T, d object) { at(t, post(t, d), "x-access")["recent_auth"] = "step_up" }, inPost + "the call asks for another recent_auth"}, first, false},
 		"a call no longer asks for one":    {change{func(t *testing.T, d object) { at(t, post(t, d), "x-access")["recent_auth"] = "step_up" }, inPost + "the call no longer asks for recent_auth"}, second, true},
 		"a call no longer takes a key": {change{func(t *testing.T, d object) {
