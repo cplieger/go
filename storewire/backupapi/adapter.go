@@ -128,8 +128,9 @@ type Calls struct {
 	acting   sync.Mutex  // see alone
 	applying sync.Mutex  // see Apply
 	hour     atomic.Int64
-	hung     atomic.Int32 // looks at the folder that nobody has answered
-	looking  atomic.Int32 // the same for Found
+	saved    atomic.Pointer[Settings] // nil while nobody can read them
+	hung     atomic.Int32             // looks at the folder that nobody has answered
+	looking  atomic.Int32             // the same for Found
 }
 
 const (
@@ -314,7 +315,7 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 	add(true, httpwire.Endpoint{
 		Name: "state", Method: http.MethodGet, Path: "/backups/state", Access: c.c.Read, Response: reflect.TypeFor[State](),
 		Summary:     "Read how the backups stand",
-		Description: "Answers when the last good one was made, whether one is being made, what is wrong, how many of each thing there are now, in which time zone the hour of the nightly one is, and how the last way back went.",
+		Description: "Answers when the last good one was made, whether one is being made, what is wrong, how many of each thing there are now, at which hour the nightly one is made, in which time zone and how many of each kind are to stay, and how the last way back went.",
 	}, func(name string) httpwire.Binding {
 		return httpwire.Bind(name, func(ctx context.Context, _ httpwire.NoParts) (State, error) {
 			return c.state(ctx, name == area+".state")
@@ -416,7 +417,7 @@ func when(t time.Time) *time.Time {
 // state leaves the RestartNote out unless noted says that somebody is signed in.
 func (c *Calls) state(ctx context.Context, noted bool) (State, error) {
 	s := c.c.Backups.State(time.Now())
-	out := State{Counts: map[string]Number{}, Conditions: make([]Condition, len(s.Conditions)), TimeZone: settingsapi.ZoneName(c.zone())}
+	out := State{Counts: map[string]Number{}, Conditions: make([]Condition, len(s.Conditions)), TimeZone: settingsapi.ZoneName(c.zone()), Settings: c.saved.Load()}
 	out.LastGood, out.LastFailed = c.ends(s)
 	for i := range s.Conditions {
 		out.Conditions[i] = Condition(s.Conditions[i].Code)

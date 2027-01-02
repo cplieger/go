@@ -231,6 +231,7 @@ func (c *Calls) Apply(ctx context.Context) error {
 	}
 	now := st.Value
 	c.hour.Store(int64(now.Hour))
+	c.saved.Store(readable(st))
 	keep := backup.Keep{Nightly: number("nightly", now.Nightly), ByHand: number("by_hand", now.ByHand), ByKey: number("by_key", now.ByKey)}
 	c.again(spared)
 	if err = c.c.Backups.SetKeep(keepEach(&c.c, keep)); err == nil {
@@ -266,6 +267,14 @@ func keepEach(c *Config, k backup.Keep) map[string]backup.Keep {
 		all[f.Name] = k
 	}
 	return all
+}
+
+// readable is what was saved, and nil where a part of it says nothing.
+func readable(st settings.Stored[Settings]) *Settings {
+	if len(st.Invalid) > 0 {
+		return nil
+	}
+	return &st.Value
 }
 
 // Night is the hour of the nightly backup and the time zone it is in, for
