@@ -32,6 +32,7 @@ type refSampler struct {
 	every, keepCols, capacity, mostSets, mostBases, most int
 	column                                               int
 	by, rebase                                           bool
+	dropped                                              bool // a label set or a key was past a cap
 }
 
 // lastOf is the last n of s.
@@ -84,58 +85,26 @@ func (m *refSampler) step(edge int64, fam *measure.Family) {
 	for key := range m.rings {
 		held[key] = true
 	}
-	release := func() {
-		for set, pl := range m.places {
-			if m.column-pl.last >= m.capacity {
-				delete(m.places, set)
-			}
+	// A place held with a point is kept, then one whose newest point has left
+	// its ring is freed, then new label sets of held keys take the places left.
+	for _, p := range pts {
+		if _, ok := m.places[p.set]; ok {
+			take(p)
 		}
 	}
-	before := maps.Clone(m.places)
-	gapKeys := map[string]bool{}
-	for {
-		// A place held with a point is kept, then one whose newest point has
-		// left its ring is freed, then new label sets of held keys take the
-		// places left. The step starts over without the keys whose value is a
-		// gap and that were refused no place, or else without the first gap
-		// key in key order.
-		m.places = maps.Clone(before)
-		sums = map[string][]float64{}
-		refused := map[string]bool{}
-		for _, p := range pts {
-			if _, ok := m.places[p.set]; ok && !gapKeys[p.key] {
-				take(p)
-			}
+	for set, pl := range m.places {
+		if m.column-pl.last >= m.capacity {
+			delete(m.places, set)
 		}
-		release()
-		for _, p := range pts {
-			if _, ok := m.places[p.set]; ok || !held[p.key] || gapKeys[p.key] {
-				continue
-			}
-			if len(m.places) < m.mostSets {
-				take(p)
-			} else {
-				refused[p.key] = true
-			}
-		}
-		var gaps, final []string
-		for key, sum := range sums {
-			if m.value(sum) == nil {
-				gaps = append(gaps, key)
-				if !refused[key] {
-					final = append(final, key)
-				}
-			}
-		}
-		if len(gaps) == 0 {
-			break
-		}
-		if len(final) == 0 {
-			slices.Sort(gaps)
-			final = gaps[:1]
-		}
-		for _, key := range final {
-			gapKeys[key] = true
+	}
+	for _, p := range pts {
+		_, ok := m.places[p.set]
+		switch {
+		case ok || !held[p.key]:
+		case len(m.places) < m.mostSets:
+			take(p)
+		default:
+			m.dropped = true
 		}
 	}
 	m.column--
@@ -150,12 +119,18 @@ func (m *refSampler) step(edge int64, fam *measure.Family) {
 	for _, key := range slices.Sorted(maps.Keys(fresh)) {
 		var taken []pt
 		for _, p := range pts {
-			if p.key == key && len(taken) < m.mostSets-len(m.places) {
+			switch {
+			case p.key != key:
+			case len(taken) < m.mostSets-len(m.places):
 				taken = append(taken, p)
 				sums[key] = plus(sums[key], p.v)
+			default:
+				m.dropped = true
 			}
 		}
-		if v := m.value(sums[key]); v != nil && len(m.rings) < m.most {
+		v := m.value(sums[key])
+		m.dropped = m.dropped || v != nil && len(m.rings) >= m.most
+		if v != nil && len(m.rings) < m.most {
 			m.rings[key] = append(make([][]float64, min(len(m.cols)-1, m.capacity-1)), v)
 			for _, p := range taken {
 				m.places[p.set] = place{key: key, last: m.column}
@@ -175,6 +150,7 @@ func (m *refSampler) step(edge int64, fam *measure.Family) {
 			}
 		}
 		delete(next, oldest)
+		m.dropped = true
 	}
 	m.bases = next
 }
@@ -373,7 +349,7 @@ func (sc *scenario) next() {
 				for range n {
 					bucket := sc.rng.IntN(len(sc.bounds) + 1)
 					if sc.bounds[1] == 1e301 && k < 2 && bucket == 1 {
-						bucket = 0 // below 1 or past 1e301: a median that is no gap
+						bucket = 0
 					}
 					sc.obs[set][bucket]++
 				}
@@ -453,6 +429,7 @@ func FuzzSampler_matchesItsReference(f *testing.F) {
 				fired = next.Add(time.Duration(rng.IntN(keepCols+2))*every + every/3)
 			}
 			edge := s.due(next, fired)
+			ts.capped, m.dropped = false, false // each step tells anew
 			if _, _, err := s.tick(t.Context(), edge); err != nil {
 				t.Fatalf("tick: %v", err)
 			}
@@ -479,6 +456,9 @@ func FuzzSampler_matchesItsReference(f *testing.F) {
 // differ describes where s's track ts and the reference m disagree, or is
 // empty.
 func differ(s *Sampler, ts *tracked, m *refSampler) string {
+	if ts.capped != m.dropped {
+		return fmt.Sprintf("told of a drop: %v, want %v", ts.capped, m.dropped)
+	}
 	got := map[string][]float64{}
 	if m.form == formBins {
 		f, err := s.Bins(ts.Track)

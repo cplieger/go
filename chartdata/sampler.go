@@ -499,9 +499,8 @@ func isNoBuckets(v []float64) bool { return v == nil }
 // in Gather's order, and reports whether it dropped a label set or key. It
 // gives places, at most mostSets, first to label sets holding one, then to
 // new label sets of keys holding a ring, then to new keys' label sets, in key
-// order, while fewer than most rings are held. While a held key's sum is a
-// gap, the gap keys finalGaps picks lose their points and the step's places
-// are settled again from the start, so their places go to the others.
+// order, while fewer than most rings are held. A held key whose sum is a gap
+// keeps the places its points took.
 func settle[P, T any](ts *tracked, column, earlier int, rings map[string]*ring[T], pts []point[P], sh shape[P, T]) bool {
 	var held, fresh []point[P]
 	for _, p := range pts {
@@ -511,15 +510,7 @@ func settle[P, T any](ts *tracked, column, earlier int, rings map[string]*ring[T
 			fresh = append(fresh, p)
 		}
 	}
-	before := maps.Clone(ts.places)
-	sums, refused := placeHeld(ts, column, held, sh.add)
-	for gaps := gapKeys(sums, sh); len(gaps) > 0; gaps = gapKeys(sums, sh) {
-		drop := finalGaps(gaps, refused)
-		held = slices.DeleteFunc(held, func(p point[P]) bool { return drop[p.key] })
-		ts.places = maps.Clone(before)
-		sums, refused = placeHeld(ts, column, held, sh.add)
-	}
-	dropped := len(refused) > 0
+	sums, dropped := placeHeld(ts, column, held, sh.add)
 	for key, r := range rings {
 		v := sh.gap
 		if sum, ok := sums[key]; ok {
@@ -533,40 +524,12 @@ func settle[P, T any](ts *tracked, column, earlier int, rings map[string]*ring[T
 	return addFresh(ts, column, earlier, rings, fresh, sh) || dropped
 }
 
-// gapKeys holds the keys of sums whose sum is a gap.
-func gapKeys[P, T any](sums map[string]P, sh shape[P, T]) map[string]bool {
-	gaps := map[string]bool{}
-	for key, sum := range sums {
-		if sh.isGap(sh.value(sum)) {
-			gaps[key] = true
-		}
-	}
-	return gaps
-}
-
-// finalGaps is the gap keys to drop first: those refused no label set, whose
-// sums no freed place can change, or, when every one was refused one, the
-// first in key order, since a place another gap key frees may end its gap.
-func finalGaps(gaps, refused map[string]bool) map[string]bool {
-	final := map[string]bool{}
-	for key := range gaps {
-		if !refused[key] {
-			final[key] = true
-		}
-	}
-	if len(final) == 0 {
-		final[slices.Min(slices.Collect(maps.Keys(gaps)))] = true
-	}
-	return final
-}
-
 // placeHeld sums by key the points of pts, all of keys holding a ring, whose
-// label sets hold or take a place, and returns the keys it refused a label
-// set a place. Each held place is renewed before release runs, so a place is
+// label sets hold or take a place, and reports whether it refused one a
+// place. Each held place is renewed before release runs, so a place is
 // never freed in the step its label set gives a point, whatever the ring's
 // capacity.
-func placeHeld[P any](ts *tracked, column int, pts []point[P], add func(sum, v P) P) (sums map[string]P, refused map[string]bool) {
-	refused = map[string]bool{}
+func placeHeld[P any](ts *tracked, column int, pts []point[P], add func(sum, v P) P) (sums map[string]P, refused bool) {
 	sums = map[string]P{}
 	for _, p := range pts {
 		if _, ok := ts.places[p.set]; ok {
@@ -580,7 +543,7 @@ func placeHeld[P any](ts *tracked, column int, pts []point[P], add func(sum, v P
 			continue
 		}
 		if len(ts.places) >= ts.mostSets {
-			refused[p.key] = true
+			refused = true
 			continue
 		}
 		ts.places[p.set] = place{key: p.key, last: column}
@@ -610,6 +573,7 @@ func addFresh[P, T any](ts *tracked, column, earlier int, rings map[string]*ring
 			sum = sh.add(sum, p.v)
 		}
 		v := sh.value(sum)
+		dropped = dropped || len(taken) < len(all)
 		if sh.isGap(v) {
 			continue
 		}
@@ -617,7 +581,6 @@ func addFresh[P, T any](ts *tracked, column, earlier int, rings map[string]*ring
 			dropped = true
 			continue
 		}
-		dropped = dropped || len(taken) < len(all)
 		r := newRing[T](ts.capacity)
 		for range min(earlier, ts.capacity-1) {
 			r.push(sh.gap)
@@ -651,8 +614,7 @@ func (ts *tracked) release(column int) {
 }
 
 // unplace frees the place of each label set whose key holds no ring, such as
-// one whose ring missed edges left with no usable point, or whose sum was a
-// gap.
+// one whose ring missed edges or sums that are gaps left with no usable point.
 func (ts *tracked) unplace() {
 	for set, p := range ts.places {
 		if !ts.holds(p.key) {
@@ -851,8 +813,7 @@ func bucketIncrease(cur, prev []float64) []float64 {
 
 func isObserved(d float64) bool { return d > 0 }
 
-// addBuckets is sum plus v, bucket by bucket, in a new slice: a key's sum
-// starts as its first point's slice, and settle sums the same points again.
+// addBuckets is sum plus v, bucket by bucket, in a new slice.
 func addBuckets(sum, v []float64) []float64 {
 	out := slices.Clone(sum)
 	for k := range out {

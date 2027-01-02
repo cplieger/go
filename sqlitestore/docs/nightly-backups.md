@@ -19,7 +19,7 @@ A file keeps 7 nightly backups, 7 by hand and 3 by an API key. `Keep` names what
 
 How many stay is a setting for your users too. Call `SetKeep` at your start and when that setting changes. With `Nightly: backup.None` for every file the nightly backups are off, and nothing is late. Those that are there stay until a person removes them.
 
-A lower number removes backups with the next run. Where nobody could take that back, give `KeepAll`: all backups stay while it returns true, and for 24 hours after that. An app with accounts returns true while they do not open or its key file is gone, since nobody can sign in then. It says only what is so now. The library writes it down in `keep-all.json` beside the live files, so the 24 hours hold over a restart too, as when somebody puts the key file back and starts the app. The next run after them removes all that is beyond the number.
+A lower number removes backups with the next run. Where nobody could take that back, give `KeepAll`: all backups stay while it returns true, and for 24 hours after that. An app with accounts returns true while they do not open, since nobody can sign in then. An app with a key file also gives `KeyGone`, which says that the file has gone while the app runs, and then no backup is removed either. It says only what is so now. Let `Nights` run on meanwhile, or `Next` at least once an hour, also when the accounts did not open at the start: a backup of what is there does no harm, and only they write down that nobody can sign in. The library writes it down in `keep-all.json` beside the live files, so the 24 hours hold over a restart too, as when somebody puts the key file back and starts the app. The next run after them removes all that is beyond the number.
 
 When your app needs something in the store that another program keeps in a file, `Before` puts it there before each run that has a backup to make. An error in it makes the run a failed one. It must not call `Run`.
 
@@ -62,7 +62,7 @@ A store that is open cannot be replaced. So your app writes down what a person w
 ```go
 // in the handler, while the app runs
 err := backups.Ask(ctx, backup.Choice{Names: names, Who: "Alice"}) // names of the list
-// then end the process, or start again inside it
+// without an error: end the process, or start again inside it
 
 // at every start
 err := backups.CarryOut(ctx) // without a wish it does nothing
@@ -84,7 +84,7 @@ An app that can close its store and open it again while it runs calls `Restore` 
 
 Backups of one run have the same `Run` and belong together. Show them as one line, and name one for each file. Do not put them together by `Made`: two servers can use one folder, and both begin at the same second. Only a backup by an older version has no `Run`. Those with the same `Made` belong together when no file is there twice. They come back all together or not at all.
 
-`Ask` refuses at once what can be seen before. The other errors come from `CarryOut` and `Restore`, and `Last` has the code:
+`Ask` refuses at once what can be seen before. It is `backup.ErrNoAccess` for a backup that your app may not read, and `backup.ErrKeyGone` while `Config.KeyGone` says true: your app alone still has the key then, and the start that carries out the wish would lose it. Say that the key file has to be put back first. The other errors come from `CarryOut` and `Restore`, and `Last` has the code:
 
 | Error | Code | What it means | What your app does |
 | --- | --- | --- | --- |
