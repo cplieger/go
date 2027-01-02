@@ -241,7 +241,7 @@ const (
 	sharedTitle     = "In common"
 	findingsTitle   = "Findings"
 	// Also in reference_html.tmpl.
-	findingsNote      = "Each of these codes can stand at a field of a refused save, or in the answer of its check, at a field or among the warnings. One that is not under Errors is never an answer of its own."
+	findingsNote      = "Each of these codes can stand at a field of a refused request, or in the answer of a check, at a field or among the warnings. One that is not under Errors is never an answer of its own."
 	sharedHeadersNote = "Each call says which of these headers it requires. Any other is optional, unless its description says when to send it or to leave it out."
 )
 

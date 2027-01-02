@@ -877,11 +877,11 @@ func (b *refBuilder) response(op *refOp, status string, v any, at string) error 
 		for _, c := range codes {
 			names = append(names, []refInline{code(fmt.Sprint(c))})
 		}
-		where := []refInline{text(", each at a field of an "), code(string(httpwire.CodeInvalidBody))}
+		where := ", each at a field of a refused request; "
 		if !strings.HasPrefix(status, "4") {
-			where = []refInline{text(", each at a field or as a warning")}
+			where = ", each at a field or as a warning; "
 		}
-		op.Facts = append(op.Facts, refFact{findingsTitle, slices.Concat(joined(names, ", "), where, []refInline{text("; "), anchorLink("findings", text(findingsTitle)), text(" says what each means")})})
+		op.Facts = append(op.Facts, refFact{findingsTitle, append(joined(names, ", "), text(where), anchorLink("findings", text(findingsTitle)), text(" says what each means"))})
 	}
 	err = b.headers(r["headers"], at+"/headers")
 	if err != nil {

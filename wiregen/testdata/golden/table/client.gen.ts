@@ -672,7 +672,7 @@ export const ERROR_CODES = {
   "note_missing": { status: 404, remediation: "Read the note list again; this note is gone.", noEffect: false, preLookup: false },
 } as const;
 
-/** Each code of the app's that stands at a field of a refused save or among the warnings of its check: its remediation. */
+/** Each code of the app's that stands at a field of a refused request or among the warnings of a check: its remediation. */
 export const FINDING_CODES = {
   "kind_unknown": { remediation: "Choose a kind that the list of jobs has." },
 } as const;

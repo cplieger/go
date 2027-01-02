@@ -107,7 +107,7 @@ type endpoint struct {
 	Description  string
 	Errors       []errorRef
 	// findings are the codes that stand in the findings of the answer with the
-	// status findingsAt: at a field of a refused save, and in a check also as a
+	// status findingsAt: at a field of a refused request, and in a check also as a
 	// warning. ownFindings are those that are no code of an error.
 	findings, ownFindings []string
 	findingsAt            int

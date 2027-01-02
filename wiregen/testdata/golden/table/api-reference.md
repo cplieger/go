@@ -434,7 +434,7 @@ After a lost answer\: [`x-resend`](#sending-a-write-again) a client sends it aga
 
 Request body\: JSON [`JobStart`](#shape-jobstart)
 
-Findings\: `kind_unknown`, each at a field of an `invalid_body`; [Findings](#findings) says what each means
+Findings\: `kind_unknown`, each at a field of a refused request; [Findings](#findings) says what each means
 
 Headers\: `Wire-Version` required, `Account-Expect`, `Client-Version`; [In common](#in-common) says when to send each
 
@@ -669,7 +669,7 @@ Every error code
 
 ## Findings
 
-Each of these codes can stand at a field of a refused save, or in the answer of its check, at a field or among the warnings. One that is not under Errors is never an answer of its own.
+Each of these codes can stand at a field of a refused request, or in the answer of a check, at a field or among the warnings. One that is not under Errors is never an answer of its own.
 
 Every code of a finding
 

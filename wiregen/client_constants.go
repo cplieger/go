@@ -65,7 +65,7 @@ func (g *generator) emitTableMaps(w *strings.Builder) {
 	for _, code := range codes {
 		entries = append(entries, "{ remediation: "+tsQuote(findingText(t.Catalog, code))+" }")
 	}
-	writeRecord(w, "Each code of the app's that stands at a field of a refused save or among the warnings of its check: its remediation.", "FINDING_CODES", codes, entries)
+	writeRecord(w, "Each code of the app's that stands at a field of a refused request or among the warnings of a check: its remediation.", "FINDING_CODES", codes, entries)
 }
 
 // writeRecord writes an exported const object of keys to values, each value

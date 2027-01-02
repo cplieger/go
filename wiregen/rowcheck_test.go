@@ -30,7 +30,7 @@ func connections(t *testing.T) *httpwire.Table {
 		tb.Endpoints = append(tb.Endpoints, httpwire.Endpoint{
 			Name: "links.set", Method: http.MethodPost, Path: "/links/{id}/set", Summary: "Save a link", Description: "Saves a link.",
 			Params: reflect.TypeFor[table.NoteParams](), Request: reflect.TypeFor[table.Link](), Response: reflect.TypeFor[table.Note](), Access: fixtureSession,
-			Codes: []errcode.Code{"note_missing", "name_taken"}, Check: true, Warns: []errcode.Code{"slow_link", "open_link", "note_missing", "range"},
+			Codes: []errcode.Code{"note_missing", "name_taken"}, Check: true, Warns: []errcode.Code{"slow_link", "open_link", "note_missing"},
 		})
 	})
 }
@@ -38,7 +38,7 @@ func connections(t *testing.T) *httpwire.Table {
 func TestTheDocumentNamesTheCheckOfASave(t *testing.T) {
 	d := connections(t)
 	doc := tableDoc(t, d)
-	if got, want := jsonOf(t, operationOf(doc, rowNamed(t, d, "links.set"))["x-check"]), `{"operation":"links.set.check","warns":["note_missing","open_link","range","slow_link"]}`; got != want {
+	if got, want := jsonOf(t, operationOf(doc, rowNamed(t, d, "links.set"))["x-check"]), `{"operation":"links.set.check","warns":["note_missing","open_link","slow_link"]}`; got != want {
 		t.Errorf("x-check is %s, want %s", got, want)
 	}
 	for _, ep := range tableRows(d) {
@@ -129,7 +129,7 @@ func TestTheReferenceSaysWhatACheckIs(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"takes the same request, changes nothing and says what this call would refuse; it warns with `note_missing`, `open_link`, `range`, `slow_link`",
+		"takes the same request, changes nothing and says what this call would refuse; it warns with `note_missing`, `open_link`, `slow_link`",
 		"a secret, sent and never answered",
 	} {
 		if !strings.Contains(string(page), want) {

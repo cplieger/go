@@ -213,10 +213,9 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		e.Errors = append(e.Errors, ref)
 	}
 	e.ownFindings = textsOf(row.Findings)
-	e.findings, e.findingsAt = e.ownFindings, http.StatusBadRequest
-	if row.Checks != "" {
-		warns := slices.DeleteFunc(textsOf(row.Warns), func(c string) bool { return findingText(t.Catalog, c) == "" })
-		e.findings, e.findingsAt = slices.Concat(e.findings, warns), http.StatusOK
+	e.findings, e.findingsAt = e.ownFindings, httpwire.FindingsAt(row)
+	if e.findingsAt == http.StatusOK {
+		e.findings = slices.Concat(e.findings, textsOf(row.Warns))
 	}
 	slices.Sort(e.findings)
 	e.findings = slices.Compact(e.findings)
@@ -231,8 +230,8 @@ func textsOf(codes []errcode.Code) []string {
 	return out
 }
 
-// findingText is the remediation of code, "" for a field code of errcode's,
-// which the document explains in the concept of the error envelope.
+// findingText is the remediation of code, a finding or an error that a check
+// warns with.
 func findingText(c *httpwire.Catalog, code string) string {
 	if say, ok := c.Finding(errcode.Code(code)); ok {
 		return say
