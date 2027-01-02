@@ -7,21 +7,20 @@ import (
 	"strings"
 )
 
-// maxPathValue is the longest value of a path that is asked about. A known one is a short
-// name or an id.
+// maxPathValue is the longest value of a path that is asked about, also for all the rest of one.
 const maxPathValue = 128
 
 // WithPathValue lets a part of a route stand in the log. The path of a request that a route
 // answers is recorded as the route with its values, and a value counts as a possible key: so
-// `/hooks/{key}` stays as it is written there. A number of up to 19 digits stands in the log
-// by itself, and so does every value for which known says yes, as in
-// WithPathValue("beat", beats.Known) for `/api/beats/{beat}/ping`. known gets the decoded
-// value of a part called name in any route, one of at most 128 bytes, once for each line. It
-// runs while the line is written, so it asks memory and no disk. The last call for a name
+// `/hooks/{key}` stays as it is written there. For a part that is named here known alone
+// decides, as in WithPathValue("beat", beats.Known) for `/api/beats/{beat}/ping`. In any other
+// part a number of up to 19 digits stands in the log. known gets the decoded
+// value of a part called name in any route, all the rest for a {name...}, once for each line. A
+// value of more than 128 bytes is not asked about and reads as the part. known runs while the line is written, so it asks memory and no disk. The last call for a name
 // wins, and a nil known is ignored.
 //
-// A route that ends in a slash or in {name...} takes what it does not name. That is recorded
-// as the mux read it, without double slashes and dot segments where the route has a {part}.
+// A route that ends in a slash or in {name...} takes all the rest. Where no option names it, that
+// is recorded as the mux read it, without double slashes and dot segments where the route has a {part}.
 // The whole path is recorded as it was sent where Logging sees no route: for an address that
 // none answers, a method that does not fit, a request that was refused before the mux, and
 // behind a middleware that hands on a copy of the request without its Pattern.
@@ -70,6 +69,9 @@ func (c *logConfig) routePath(r *http.Request, asked askedPath) string {
 		switch {
 		case part == "{$}":
 		case part == "", strings.HasSuffix(part, "...}"):
+			if name := strings.Trim(part, "{.}"); c.pathValues[name] != nil && value != "" && !c.shown(name, value) {
+				value = part
+			}
 			b.WriteString(value)
 			return b.String()
 		case part[0] != '{':
@@ -107,9 +109,8 @@ func (c *logConfig) shown(name, value string) bool {
 	if value == "" || len(value) > maxPathValue {
 		return false
 	}
-	if len(value) <= 19 && strings.Trim(value, "0123456789") == "" {
-		return true
+	if known := c.pathValues[name]; known != nil {
+		return known(value) // also for a number: a key can be made of digits alone
 	}
-	known := c.pathValues[name]
-	return known != nil && known(value)
+	return len(value) <= 19 && strings.Trim(value, "0123456789") == ""
 }
