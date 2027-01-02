@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,9 +29,24 @@ type refPage struct {
 	Facts    []refFact
 	Overview []refBlock
 	Concepts []refConcept
+	Shared   *refShared
 	Areas    []refArea
 	Errors   []refError
 	Shapes   []refShape
+}
+
+// refShared is what calls have in common, which the page says once: the headers
+// that several take in the same way, and the codes that every call can answer.
+type refShared struct {
+	Headers []refHeader
+	Errors  []refAnswer
+}
+
+// refHeader is a header as several calls take it. Way is " (2)" for the second way to take a
+// header of that name, and empty for the first.
+type refHeader struct {
+	Way string
+	refParam
 }
 
 // refInline is one inline node: Kind is text, break, code, em, strong or
@@ -78,8 +94,11 @@ type refOp struct {
 	Answers                             []refAnswer
 	Events                              []refEvent
 	Reasons                             []refReason
-	Errors                              []refAnswer // each status with its codes
+	Errors                              []refAnswer // each status with the codes that not every call has
+	codes                               []refCode
 }
+
+type refCode struct{ status, code string }
 
 type refParam struct {
 	Name, In, Required, Description string
@@ -286,7 +305,7 @@ func buildReference(doc []byte) (*refPage, error) {
 		return nil, err
 	}
 	b := &refBuilder{variants: map[string]any{}, page: &refPage{anchors: map[string]bool{"top": true}, Digest: httpwire.DocumentDigest(doc)}}
-	steps := []func(map[string]any) error{b.header, b.components, b.overview, b.concepts, b.areas, b.errors, b.shapes, b.checkLinks}
+	steps := []func(map[string]any) error{b.header, b.components, b.overview, b.concepts, b.areas, b.shared, b.errors, b.shapes, b.checkLinks}
 	for _, step := range steps {
 		if err := step(root); err != nil {
 			return nil, err
@@ -887,12 +906,132 @@ func (b *refBuilder) refusal(op *refOp, r map[string]any, status int, codes []an
 			maps.Copy(b.variants, mapping)
 		}
 	}
-	names := make([][]refInline, 0, len(codes))
 	for _, c := range codes {
-		names = append(names, []refInline{anchorLink("errors", code(fmt.Sprint(c)))})
+		op.codes = append(op.codes, refCode{strings.TrimSpace(strconv.Itoa(status) + " " + http.StatusText(status)), fmt.Sprint(c)})
 	}
-	op.Errors = append(op.Errors, refAnswer{Status: strings.TrimSpace(strconv.Itoa(status) + " " + http.StatusText(status)), Body: joined(names, ", ")})
 	return nil
+}
+
+// shared takes what calls have in common out of them. Each call still names the headers it
+// takes, and says that it can answer the codes of every call.
+func (b *refBuilder) shared(map[string]any) error {
+	var ops []*refOp
+	for i := range b.page.Areas {
+		for j := range b.page.Areas[i].Ops {
+			ops = append(ops, &b.page.Areas[i].Ops[j])
+		}
+	}
+	every := codesOfEach(ops)
+	s := refShared{Headers: headersOfSeveral(ops), Errors: errorRows(every)}
+	for _, op := range ops {
+		op.nameHeaders(s.Headers)
+		op.Errors = errorRows(slices.DeleteFunc(op.codes, func(c refCode) bool { return slices.Contains(every, c) }))
+		if len(every) == 0 {
+			continue
+		}
+		said := []refInline{text("those of every call, listed under "), anchorLink("shared", text(sharedTitle))}
+		if len(op.Errors) > 0 {
+			said = append(said, text(", and those below"))
+		}
+		op.Facts = append(op.Facts, refFact{Label: "Errors", Value: said})
+	}
+	if len(s.Headers)+len(s.Errors) > 0 {
+		b.page.Shared = &s
+		b.page.anchors["shared"] = true
+	}
+	return nil
+}
+
+// nameHeaders leaves only the names of the headers that are among the shared ones.
+func (op *refOp) nameHeaders(shared []refHeader) {
+	var names [][]refInline
+	op.Params = slices.DeleteFunc(op.Params, func(p refParam) bool {
+		i := slices.IndexFunc(shared, func(h refHeader) bool { return h.sameHeader(p) })
+		if i < 0 {
+			return false
+		}
+		name := shared[i].title()
+		if p.Required == yesNo(true) {
+			name = append(name, text(" required"))
+		}
+		names = append(names, name)
+		return true
+	})
+	if len(names) > 0 {
+		op.Facts = append(op.Facts, refFact{Label: "Headers", Value: append(joined(names, ", "), text("; "), anchorLink("shared", text(sharedTitle)), text(" says when to send each"))})
+	}
+}
+
+// title is the name of h, and which way it is.
+func (h refHeader) title() []refInline {
+	if h.Way == "" {
+		return []refInline{code(h.Name)}
+	}
+	return []refInline{code(h.Name), text(h.Way)}
+}
+
+// codesOfEach are the codes that each of several calls can answer.
+func codesOfEach(ops []*refOp) []refCode {
+	if len(ops) < 2 {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(ops[0].codes), func(c refCode) bool {
+		return slices.ContainsFunc(ops, func(op *refOp) bool { return !slices.Contains(op.codes, c) })
+	})
+}
+
+// errorRows is one row for each status, with its codes.
+func errorRows(codes []refCode) []refAnswer {
+	var rows []refAnswer
+	for _, c := range codes {
+		link := anchorLink("errors", code(c.code))
+		if n := len(rows); n > 0 && rows[n-1].Status == c.status {
+			rows[n-1].Body = append(rows[n-1].Body, text(", "), link)
+			continue
+		}
+		rows = append(rows, refAnswer{Status: c.status, Body: []refInline{link}})
+	}
+	return rows
+}
+
+// headersOfSeveral are the headers that two calls or more take in the same way, by name and
+// then the way of the most calls first.
+func headersOfSeveral(ops []*refOp) []refHeader {
+	type way struct {
+		refParam
+		calls int
+	}
+	var ways []way
+	for _, op := range ops {
+		for _, p := range op.Params {
+			if i := slices.IndexFunc(ways, func(w way) bool { return w.sameHeader(p) }); i >= 0 {
+				ways[i].calls++
+			} else if p.In == "header" {
+				ways = append(ways, way{p, 1})
+			}
+		}
+	}
+	slices.SortStableFunc(ways, func(a, b way) int { return cmp.Or(strings.Compare(a.Name, b.Name), b.calls-a.calls) })
+	ways = slices.DeleteFunc(ways, func(w way) bool { return w.calls < 2 })
+	out := make([]refHeader, len(ways))
+	nth := 1
+	for i, w := range ways {
+		out[i].refParam = w.refParam
+		if i == 0 || ways[i-1].Name != w.Name {
+			nth = 1
+			continue
+		}
+		nth++
+		out[i].Way = fmt.Sprintf(" (%d)", nth)
+	}
+	return out
+}
+
+// sameHeader says whether p and q are one header that two calls take in the same way, but for
+// whether a call needs it.
+func (p refParam) sameHeader(q refParam) bool {
+	q.Required = p.Required
+	return p.In == "header" && reflect.DeepEqual(p, q)
 }
 
 // errors adds one row for each code the operations answer, naming its
