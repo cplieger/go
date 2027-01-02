@@ -83,6 +83,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <li><a href="#conceptClientAnswers">How the TypeScript client reads an answer</a></li>
 </ul>
 </li>
+<li><a href="#shared">In common</a></li>
 <li><a href="#areaAuth">Area <code>auth</code></a>
 <ul>
 <li><a href="#opAuthSso"><code>GET /api/auth/sso</code> auth.sso</a> - Sign in elsewhere</li>
@@ -250,6 +251,33 @@ footer { margin-top: 3rem; color: var(--muted); }
 <h4>Body reads that fail</h4>
 <p>A body read that fails after the headers, under rule 6 or 7, is <code>truncated</code>, or <code>cancelled</code> or <code>timeout</code> when the caller&#39;s signal or the timeout aborted it.</p>
 </section>
+<section aria-labelledby="shared">
+<h2 id="shared">In common</h2>
+<table>
+<caption>Headers that several calls take</caption>
+<thead>
+<tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Constraints</th><th scope="col">Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>Account-Expect</code></td><td>string</td><td>at least <code>2</code> characters; pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td>The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, &#34;&#34; signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch.</td></tr>
+<tr><td><code>Client-Version</code></td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
+<tr><td><code>Wire-Version</code></td><td>string</td><td><code>3</code> to <code>13</code> characters; pattern <code>&#34;^[1-9][0-9]{0,5}\\.(?:0|[1-9][0-9]{0,5})$&#34;</code></td><td></td></tr>
+</tbody>
+</table>
+<table>
+<caption>Errors that every call can answer</caption>
+<thead>
+<tr><th scope="col">Status</th><th scope="col">Codes</th></tr>
+</thead>
+<tbody>
+<tr><td>400 Bad Request</td><td><a href="#errors"><code>upgrade_required</code></a>, <a href="#errors"><code>non_canonical_path</code></a>, <a href="#errors"><code>forwarded_proto_required</code></a></td></tr>
+<tr><td>403 Forbidden</td><td><a href="#errors"><code>host_not_allowed</code></a>, <a href="#errors"><code>loopback_only</code></a>, <a href="#errors"><code>auth_https_required</code></a>, <a href="#errors"><code>cross_origin_refused</code></a></td></tr>
+<tr><td>404 Not Found</td><td><a href="#errors"><code>not_found</code></a></td></tr>
+<tr><td>405 Method Not Allowed</td><td><a href="#errors"><code>method_not_allowed</code></a></td></tr>
+<tr><td>500 Internal Server Error</td><td><a href="#errors"><code>internal_error</code></a>, <a href="#errors"><code>internal_not_run</code></a></td></tr>
+</tbody>
+</table>
+</section>
 <section aria-labelledby="areaAuth">
 <h2 id="areaAuth">Area <code>auth</code></h2>
 <p>Signing in through the identity provider.</p>
@@ -259,16 +287,11 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dl>
 <dt>Access</dt>
 <dd>public: no credential</dd>
+<dt>Headers</dt>
+<dd><code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dt>Errors</dt>
+<dd><a href="#shared">those of every call</a>, and those below</dd>
 </dl>
-<table>
-<caption>Parameters of auth.sso</caption>
-<thead>
-<tr><th scope="col">Name</th><th scope="col">In</th><th scope="col">Required</th><th scope="col">Type</th><th scope="col">Constraints</th><th scope="col">Description</th></tr>
-</thead>
-<tbody>
-<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
-</tbody>
-</table>
 <table>
 <caption>Answers of auth.sso</caption>
 <thead>
@@ -284,11 +307,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><th scope="col">Status</th><th scope="col">Codes</th></tr>
 </thead>
 <tbody>
-<tr><td>400 Bad Request</td><td><a href="#errors"><code>idempotency_key_unsupported</code></a>, <a href="#errors"><code>upgrade_required</code></a>, <a href="#errors"><code>non_canonical_path</code></a>, <a href="#errors"><code>forwarded_proto_required</code></a></td></tr>
-<tr><td>403 Forbidden</td><td><a href="#errors"><code>host_not_allowed</code></a>, <a href="#errors"><code>loopback_only</code></a>, <a href="#errors"><code>auth_https_required</code></a>, <a href="#errors"><code>cross_origin_refused</code></a></td></tr>
-<tr><td>404 Not Found</td><td><a href="#errors"><code>not_found</code></a></td></tr>
-<tr><td>405 Method Not Allowed</td><td><a href="#errors"><code>method_not_allowed</code></a></td></tr>
-<tr><td>500 Internal Server Error</td><td><a href="#errors"><code>internal_error</code></a>, <a href="#errors"><code>internal_not_run</code></a></td></tr>
+<tr><td>400 Bad Request</td><td><a href="#errors"><code>idempotency_key_unsupported</code></a></td></tr>
 </tbody>
 </table>
 </section>
@@ -301,6 +320,10 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dl>
 <dt>Access</dt>
 <dd>public: no credential</dd>
+<dt>Headers</dt>
+<dd><code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dt>Errors</dt>
+<dd><a href="#shared">those of every call</a>, and those below</dd>
 </dl>
 <table>
 <caption>Parameters of covers.get</caption>
@@ -310,7 +333,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tbody>
 <tr><td><code>id</code></td><td>path</td><td>yes</td><td>string</td><td>at most <code>64</code> bytes</td><td></td></tr>
 <tr><td><code>If-None-Match</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
-<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -329,12 +351,9 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><th scope="col">Status</th><th scope="col">Codes</th></tr>
 </thead>
 <tbody>
-<tr><td>400 Bad Request</td><td><a href="#errors"><code>idempotency_key_unsupported</code></a>, <a href="#errors"><code>upgrade_required</code></a>, <a href="#errors"><code>non_canonical_path</code></a>, <a href="#errors"><code>forwarded_proto_required</code></a></td></tr>
-<tr><td>403 Forbidden</td><td><a href="#errors"><code>host_not_allowed</code></a>, <a href="#errors"><code>loopback_only</code></a>, <a href="#errors"><code>auth_https_required</code></a>, <a href="#errors"><code>cross_origin_refused</code></a></td></tr>
-<tr><td>404 Not Found</td><td><a href="#errors"><code>invalid_path</code></a>, <a href="#errors"><code>not_found</code></a></td></tr>
-<tr><td>405 Method Not Allowed</td><td><a href="#errors"><code>method_not_allowed</code></a></td></tr>
+<tr><td>400 Bad Request</td><td><a href="#errors"><code>idempotency_key_unsupported</code></a></td></tr>
+<tr><td>404 Not Found</td><td><a href="#errors"><code>invalid_path</code></a></td></tr>
 <tr><td>426 Upgrade Required</td><td><a href="#errors"><code>http11_required</code></a></td></tr>
-<tr><td>500 Internal Server Error</td><td><a href="#errors"><code>internal_error</code></a>, <a href="#errors"><code>internal_not_run</code></a></td></tr>
 </tbody>
 </table>
 </section>
@@ -347,16 +366,11 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dl>
 <dt>Access</dt>
 <dd>public: no credential</dd>
+<dt>Headers</dt>
+<dd><code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dt>Errors</dt>
+<dd><a href="#shared">those of every call</a>, and those below</dd>
 </dl>
-<table>
-<caption>Parameters of document.api_catalog</caption>
-<thead>
-<tr><th scope="col">Name</th><th scope="col">In</th><th scope="col">Required</th><th scope="col">Type</th><th scope="col">Constraints</th><th scope="col">Description</th></tr>
-</thead>
-<tbody>
-<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
-</tbody>
-</table>
 <table>
 <caption>Answers of document.api_catalog</caption>
 <thead>
@@ -372,12 +386,8 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><th scope="col">Status</th><th scope="col">Codes</th></tr>
 </thead>
 <tbody>
-<tr><td>400 Bad Request</td><td><a href="#errors"><code>idempotency_key_unsupported</code></a>, <a href="#errors"><code>upgrade_required</code></a>, <a href="#errors"><code>non_canonical_path</code></a>, <a href="#errors"><code>forwarded_proto_required</code></a></td></tr>
-<tr><td>403 Forbidden</td><td><a href="#errors"><code>host_not_allowed</code></a>, <a href="#errors"><code>loopback_only</code></a>, <a href="#errors"><code>auth_https_required</code></a>, <a href="#errors"><code>cross_origin_refused</code></a></td></tr>
-<tr><td>404 Not Found</td><td><a href="#errors"><code>not_found</code></a></td></tr>
-<tr><td>405 Method Not Allowed</td><td><a href="#errors"><code>method_not_allowed</code></a></td></tr>
+<tr><td>400 Bad Request</td><td><a href="#errors"><code>idempotency_key_unsupported</code></a></td></tr>
 <tr><td>426 Upgrade Required</td><td><a href="#errors"><code>http11_required</code></a></td></tr>
-<tr><td>500 Internal Server Error</td><td><a href="#errors"><code>internal_error</code></a>, <a href="#errors"><code>internal_not_run</code></a></td></tr>
 </tbody>
 </table>
 </section>
@@ -392,16 +402,11 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dd>a signed-in session</dd>
 <dt>Credentials</dt>
 <dd><code>session</code> (cookie <code>fixture_session</code>)</dd>
+<dt>Headers</dt>
+<dd><code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dt>Errors</dt>
+<dd><a href="#shared">those of every call</a>, and those below</dd>
 </dl>
-<table>
-<caption>Parameters of events.stream</caption>
-<thead>
-<tr><th scope="col">Name</th><th scope="col">In</th><th scope="col">Required</th><th scope="col">Type</th><th scope="col">Constraints</th><th scope="col">Description</th></tr>
-</thead>
-<tbody>
-<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
-</tbody>
-</table>
 <table>
 <caption>Answers of events.stream</caption>
 <thead>
@@ -428,14 +433,10 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><th scope="col">Status</th><th scope="col">Codes</th></tr>
 </thead>
 <tbody>
-<tr><td>400 Bad Request</td><td><a href="#errors"><code>idempotency_key_unsupported</code></a>, <a href="#errors"><code>upgrade_required</code></a>, <a href="#errors"><code>non_canonical_path</code></a>, <a href="#errors"><code>forwarded_proto_required</code></a></td></tr>
+<tr><td>400 Bad Request</td><td><a href="#errors"><code>idempotency_key_unsupported</code></a></td></tr>
 <tr><td>401 Unauthorized</td><td><a href="#errors"><code>auth_required</code></a></td></tr>
-<tr><td>403 Forbidden</td><td><a href="#errors"><code>host_not_allowed</code></a>, <a href="#errors"><code>loopback_only</code></a>, <a href="#errors"><code>auth_https_required</code></a>, <a href="#errors"><code>cross_origin_refused</code></a></td></tr>
-<tr><td>404 Not Found</td><td><a href="#errors"><code>not_found</code></a></td></tr>
-<tr><td>405 Method Not Allowed</td><td><a href="#errors"><code>method_not_allowed</code></a></td></tr>
 <tr><td>409 Conflict</td><td><a href="#errors"><code>account_mismatch</code></a></td></tr>
 <tr><td>429 Too Many Requests</td><td><a href="#errors"><code>held_limit</code></a></td></tr>
-<tr><td>500 Internal Server Error</td><td><a href="#errors"><code>internal_error</code></a>, <a href="#errors"><code>internal_not_run</code></a></td></tr>
 </tbody>
 </table>
 </section>
@@ -450,6 +451,10 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dd>an API key</dd>
 <dt>Credentials</dt>
 <dd><code>key</code> (HTTP bearer)</dd>
+<dt>Headers</dt>
+<dd><code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dt>Errors</dt>
+<dd><a href="#shared">those of every call</a>, and those below</dd>
 </dl>
 <table>
 <caption>Parameters of files.get</caption>
@@ -458,7 +463,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 </thead>
 <tbody>
 <tr><td><code>name</code></td><td>path</td><td>yes</td><td>string</td><td>at most <code>255</code> bytes</td><td></td></tr>
-<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -476,15 +480,13 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><th scope="col">Status</th><th scope="col">Codes</th></tr>
 </thead>
 <tbody>
-<tr><td>400 Bad Request</td><td><a href="#errors"><code>idempotency_key_unsupported</code></a>, <a href="#errors"><code>upgrade_required</code></a>, <a href="#errors"><code>non_canonical_path</code></a>, <a href="#errors"><code>forwarded_proto_required</code></a></td></tr>
+<tr><td>400 Bad Request</td><td><a href="#errors"><code>idempotency_key_unsupported</code></a></td></tr>
 <tr><td>401 Unauthorized</td><td><a href="#errors"><code>auth_required</code></a></td></tr>
-<tr><td>403 Forbidden</td><td><a href="#errors"><code>auth_forbidden</code></a>, <a href="#errors"><code>host_not_allowed</code></a>, <a href="#errors"><code>loopback_only</code></a>, <a href="#errors"><code>auth_https_required</code></a>, <a href="#errors"><code>cross_origin_refused</code></a></td></tr>
-<tr><td>404 Not Found</td><td><a href="#errors"><code>invalid_path</code></a>, <a href="#errors"><code>not_found</code></a></td></tr>
-<tr><td>405 Method Not Allowed</td><td><a href="#errors"><code>method_not_allowed</code></a></td></tr>
+<tr><td>403 Forbidden</td><td><a href="#errors"><code>auth_forbidden</code></a></td></tr>
+<tr><td>404 Not Found</td><td><a href="#errors"><code>invalid_path</code></a></td></tr>
 <tr><td>409 Conflict</td><td><a href="#errors"><code>account_mismatch</code></a></td></tr>
 <tr><td>426 Upgrade Required</td><td><a href="#errors"><code>http11_required</code></a></td></tr>
 <tr><td>429 Too Many Requests</td><td><a href="#errors"><code>rate_limited</code></a></td></tr>
-<tr><td>500 Internal Server Error</td><td><a href="#errors"><code>internal_error</code></a>, <a href="#errors"><code>internal_not_run</code></a></td></tr>
 </tbody>
 </table>
 </section>
@@ -505,6 +507,10 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dd><a href="#conceptResend"><code>x-resend</code></a> a client sends it again by itself, with the same key</dd>
 <dt>Request body</dt>
 <dd>JSON <a href="#shapeJobStart"><code>JobStart</code></a></dd>
+<dt>Headers</dt>
+<dd><code>Wire-Version</code> required, <code>Account-Expect</code>, <code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dt>Errors</dt>
+<dd><a href="#shared">those of every call</a>, and those below</dd>
 </dl>
 <table>
 <caption>Parameters of jobs.start</caption>
@@ -513,9 +519,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 </thead>
 <tbody>
 <tr><td><code>Idempotency-Key</code></td><td>header</td><td>yes</td><td>string</td><td><code>24</code> to <code>257</code> characters; pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
-<tr><td><code>Wire-Version</code></td><td>header</td><td>yes</td><td>string</td><td><code>3</code> to <code>13</code> characters; pattern <code>&#34;^[1-9][0-9]{0,5}\\.(?:0|[1-9][0-9]{0,5})$&#34;</code></td><td></td></tr>
-<tr><td><code>Account-Expect</code></td><td>header</td><td>no</td><td>string</td><td>at least <code>2</code> characters; pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td>The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, &#34;&#34; signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch.</td></tr>
-<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -533,17 +536,14 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><th scope="col">Status</th><th scope="col">Codes</th></tr>
 </thead>
 <tbody>
-<tr><td>400 Bad Request</td><td><a href="#errors"><code>bad_body</code></a>, <a href="#errors"><code>invalid_body</code></a>, <a href="#errors"><code>idempotency_key_invalid</code></a>, <a href="#errors"><code>idempotency_key_required</code></a>, <a href="#errors"><code>upgrade_required</code></a>, <a href="#errors"><code>non_canonical_path</code></a>, <a href="#errors"><code>forwarded_proto_required</code></a></td></tr>
+<tr><td>400 Bad Request</td><td><a href="#errors"><code>bad_body</code></a>, <a href="#errors"><code>invalid_body</code></a>, <a href="#errors"><code>idempotency_key_invalid</code></a>, <a href="#errors"><code>idempotency_key_required</code></a></td></tr>
 <tr><td>401 Unauthorized</td><td><a href="#errors"><code>auth_required</code></a></td></tr>
-<tr><td>403 Forbidden</td><td><a href="#errors"><code>auth_forbidden</code></a>, <a href="#errors"><code>host_not_allowed</code></a>, <a href="#errors"><code>loopback_only</code></a>, <a href="#errors"><code>auth_https_required</code></a>, <a href="#errors"><code>cross_origin_refused</code></a></td></tr>
-<tr><td>404 Not Found</td><td><a href="#errors"><code>not_found</code></a></td></tr>
-<tr><td>405 Method Not Allowed</td><td><a href="#errors"><code>method_not_allowed</code></a></td></tr>
+<tr><td>403 Forbidden</td><td><a href="#errors"><code>auth_forbidden</code></a></td></tr>
 <tr><td>409 Conflict</td><td><a href="#errors"><code>job_running</code></a>, <a href="#errors"><code>idempotency_in_flight</code></a>, <a href="#errors"><code>idempotency_credential_changed</code></a>, <a href="#errors"><code>wire_mismatch</code></a>, <a href="#errors"><code>account_mismatch</code></a></td></tr>
 <tr><td>413 Request Entity Too Large</td><td><a href="#errors"><code>body_too_large</code></a></td></tr>
 <tr><td>415 Unsupported Media Type</td><td><a href="#errors"><code>unsupported_media_type</code></a></td></tr>
 <tr><td>422 Unprocessable Entity</td><td><a href="#errors"><code>idempotency_key_reused</code></a></td></tr>
 <tr><td>429 Too Many Requests</td><td><a href="#errors"><code>rate_limited</code></a></td></tr>
-<tr><td>500 Internal Server Error</td><td><a href="#errors"><code>internal_error</code></a>, <a href="#errors"><code>internal_not_run</code></a></td></tr>
 <tr><td>502 Bad Gateway</td><td><a href="#errors"><code>arr_failure</code></a>, <a href="#errors"><code>outcome_unknown</code></a></td></tr>
 <tr><td>503 Service Unavailable</td><td><a href="#errors"><code>idempotency_store_full</code></a>, <a href="#errors"><code>store_unavailable</code></a></td></tr>
 </tbody>
@@ -560,6 +560,10 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dd>a signed-in session, not counted as session activity</dd>
 <dt>Credentials</dt>
 <dd><code>session</code> (cookie <code>fixture_session</code>)</dd>
+<dt>Headers</dt>
+<dd><code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dt>Errors</dt>
+<dd><a href="#shared">those of every call</a>, and those below</dd>
 </dl>
 <table>
 <caption>Parameters of lists.live</caption>
@@ -568,7 +572,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 </thead>
 <tbody>
 <tr><td><code>kind</code></td><td>query</td><td>yes</td><td>array of string</td><td><code>1</code> to <code>64</code> items; one name=value per element</td><td></td></tr>
-<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -595,14 +598,10 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><th scope="col">Status</th><th scope="col">Codes</th></tr>
 </thead>
 <tbody>
-<tr><td>400 Bad Request</td><td><a href="#errors"><code>bad_query</code></a>, <a href="#errors"><code>idempotency_key_unsupported</code></a>, <a href="#errors"><code>upgrade_required</code></a>, <a href="#errors"><code>non_canonical_path</code></a>, <a href="#errors"><code>forwarded_proto_required</code></a></td></tr>
+<tr><td>400 Bad Request</td><td><a href="#errors"><code>bad_query</code></a>, <a href="#errors"><code>idempotency_key_unsupported</code></a></td></tr>
 <tr><td>401 Unauthorized</td><td><a href="#errors"><code>auth_required</code></a></td></tr>
-<tr><td>403 Forbidden</td><td><a href="#errors"><code>host_not_allowed</code></a>, <a href="#errors"><code>loopback_only</code></a>, <a href="#errors"><code>auth_https_required</code></a>, <a href="#errors"><code>cross_origin_refused</code></a></td></tr>
-<tr><td>404 Not Found</td><td><a href="#errors"><code>not_found</code></a></td></tr>
-<tr><td>405 Method Not Allowed</td><td><a href="#errors"><code>method_not_allowed</code></a></td></tr>
 <tr><td>409 Conflict</td><td><a href="#errors"><code>account_mismatch</code></a></td></tr>
 <tr><td>429 Too Many Requests</td><td><a href="#errors"><code>held_limit</code></a></td></tr>
-<tr><td>500 Internal Server Error</td><td><a href="#errors"><code>internal_error</code></a>, <a href="#errors"><code>internal_not_run</code></a></td></tr>
 <tr><td>503 Service Unavailable</td><td><a href="#errors"><code>accounts_unavailable</code></a></td></tr>
 </tbody>
 </table>
@@ -614,6 +613,10 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dd>a signed-in session, not counted as session activity</dd>
 <dt>Credentials</dt>
 <dd><code>session</code> (cookie <code>fixture_session</code>)</dd>
+<dt>Headers</dt>
+<dd><code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dt>Errors</dt>
+<dd><a href="#shared">those of every call</a>, and those below</dd>
 </dl>
 <table>
 <caption>Parameters of lists.now</caption>
@@ -622,7 +625,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 </thead>
 <tbody>
 <tr><td><code>kind</code></td><td>query</td><td>yes</td><td>array of string</td><td><code>1</code> to <code>64</code> items; one name=value per element</td><td></td></tr>
-<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -640,13 +642,9 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><th scope="col">Status</th><th scope="col">Codes</th></tr>
 </thead>
 <tbody>
-<tr><td>400 Bad Request</td><td><a href="#errors"><code>bad_query</code></a>, <a href="#errors"><code>idempotency_key_unsupported</code></a>, <a href="#errors"><code>upgrade_required</code></a>, <a href="#errors"><code>non_canonical_path</code></a>, <a href="#errors"><code>forwarded_proto_required</code></a></td></tr>
+<tr><td>400 Bad Request</td><td><a href="#errors"><code>bad_query</code></a>, <a href="#errors"><code>idempotency_key_unsupported</code></a></td></tr>
 <tr><td>401 Unauthorized</td><td><a href="#errors"><code>auth_required</code></a></td></tr>
-<tr><td>403 Forbidden</td><td><a href="#errors"><code>host_not_allowed</code></a>, <a href="#errors"><code>loopback_only</code></a>, <a href="#errors"><code>auth_https_required</code></a>, <a href="#errors"><code>cross_origin_refused</code></a></td></tr>
-<tr><td>404 Not Found</td><td><a href="#errors"><code>not_found</code></a></td></tr>
-<tr><td>405 Method Not Allowed</td><td><a href="#errors"><code>method_not_allowed</code></a></td></tr>
 <tr><td>409 Conflict</td><td><a href="#errors"><code>account_mismatch</code></a></td></tr>
-<tr><td>500 Internal Server Error</td><td><a href="#errors"><code>internal_error</code></a>, <a href="#errors"><code>internal_not_run</code></a></td></tr>
 <tr><td>503 Service Unavailable</td><td><a href="#errors"><code>accounts_unavailable</code></a></td></tr>
 </tbody>
 </table>
@@ -662,6 +660,10 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dd>a signed-in session</dd>
 <dt>Credentials</dt>
 <dd><code>session</code> (cookie <code>fixture_session</code>)</dd>
+<dt>Headers</dt>
+<dd><code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dt>Errors</dt>
+<dd><a href="#shared">those of every call</a>, and those below</dd>
 </dl>
 <table>
 <caption>Parameters of notes.get</caption>
@@ -670,7 +672,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 </thead>
 <tbody>
 <tr><td><code>id</code></td><td>path</td><td>yes</td><td>string</td><td>at most <code>64</code> bytes</td><td></td></tr>
-<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -688,13 +689,10 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><th scope="col">Status</th><th scope="col">Codes</th></tr>
 </thead>
 <tbody>
-<tr><td>400 Bad Request</td><td><a href="#errors"><code>idempotency_key_unsupported</code></a>, <a href="#errors"><code>upgrade_required</code></a>, <a href="#errors"><code>non_canonical_path</code></a>, <a href="#errors"><code>forwarded_proto_required</code></a></td></tr>
+<tr><td>400 Bad Request</td><td><a href="#errors"><code>idempotency_key_unsupported</code></a></td></tr>
 <tr><td>401 Unauthorized</td><td><a href="#errors"><code>auth_required</code></a></td></tr>
-<tr><td>403 Forbidden</td><td><a href="#errors"><code>host_not_allowed</code></a>, <a href="#errors"><code>loopback_only</code></a>, <a href="#errors"><code>auth_https_required</code></a>, <a href="#errors"><code>cross_origin_refused</code></a></td></tr>
-<tr><td>404 Not Found</td><td><a href="#errors"><code>note_missing</code></a>, <a href="#errors"><code>invalid_path</code></a>, <a href="#errors"><code>not_found</code></a></td></tr>
-<tr><td>405 Method Not Allowed</td><td><a href="#errors"><code>method_not_allowed</code></a></td></tr>
+<tr><td>404 Not Found</td><td><a href="#errors"><code>note_missing</code></a>, <a href="#errors"><code>invalid_path</code></a></td></tr>
 <tr><td>409 Conflict</td><td><a href="#errors"><code>account_mismatch</code></a></td></tr>
-<tr><td>500 Internal Server Error</td><td><a href="#errors"><code>internal_error</code></a>, <a href="#errors"><code>internal_not_run</code></a></td></tr>
 </tbody>
 </table>
 </section>
@@ -711,18 +709,11 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dd><a href="#conceptResend"><code>x-resend</code></a> no client sends it again by itself</dd>
 <dt>Request body</dt>
 <dd>JSON <a href="#shapeRegistration"><code>Registration</code></a></dd>
+<dt>Headers</dt>
+<dd><code>Wire-Version</code>, <code>Account-Expect</code>, <code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dt>Errors</dt>
+<dd><a href="#shared">those of every call</a>, and those below</dd>
 </dl>
-<table>
-<caption>Parameters of users.register</caption>
-<thead>
-<tr><th scope="col">Name</th><th scope="col">In</th><th scope="col">Required</th><th scope="col">Type</th><th scope="col">Constraints</th><th scope="col">Description</th></tr>
-</thead>
-<tbody>
-<tr><td><code>Wire-Version</code></td><td>header</td><td>no</td><td>string</td><td><code>3</code> to <code>13</code> characters; pattern <code>&#34;^[1-9][0-9]{0,5}\\.(?:0|[1-9][0-9]{0,5})$&#34;</code></td><td></td></tr>
-<tr><td><code>Account-Expect</code></td><td>header</td><td>no</td><td>string</td><td>at least <code>2</code> characters; pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td>The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, &#34;&#34; signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch.</td></tr>
-<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
-</tbody>
-</table>
 <table>
 <caption>Answers of users.register</caption>
 <thead>
@@ -739,14 +730,10 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><th scope="col">Status</th><th scope="col">Codes</th></tr>
 </thead>
 <tbody>
-<tr><td>400 Bad Request</td><td><a href="#errors"><code>bad_body</code></a>, <a href="#errors"><code>invalid_body</code></a>, <a href="#errors"><code>idempotency_key_unsupported</code></a>, <a href="#errors"><code>upgrade_required</code></a>, <a href="#errors"><code>non_canonical_path</code></a>, <a href="#errors"><code>forwarded_proto_required</code></a></td></tr>
-<tr><td>403 Forbidden</td><td><a href="#errors"><code>host_not_allowed</code></a>, <a href="#errors"><code>loopback_only</code></a>, <a href="#errors"><code>auth_https_required</code></a>, <a href="#errors"><code>cross_origin_refused</code></a></td></tr>
-<tr><td>404 Not Found</td><td><a href="#errors"><code>not_found</code></a></td></tr>
-<tr><td>405 Method Not Allowed</td><td><a href="#errors"><code>method_not_allowed</code></a></td></tr>
+<tr><td>400 Bad Request</td><td><a href="#errors"><code>bad_body</code></a>, <a href="#errors"><code>invalid_body</code></a>, <a href="#errors"><code>idempotency_key_unsupported</code></a></td></tr>
 <tr><td>409 Conflict</td><td><a href="#errors"><code>wire_mismatch</code></a></td></tr>
 <tr><td>413 Request Entity Too Large</td><td><a href="#errors"><code>body_too_large</code></a></td></tr>
 <tr><td>415 Unsupported Media Type</td><td><a href="#errors"><code>unsupported_media_type</code></a></td></tr>
-<tr><td>500 Internal Server Error</td><td><a href="#errors"><code>internal_error</code></a>, <a href="#errors"><code>internal_not_run</code></a></td></tr>
 </tbody>
 </table>
 </section>
@@ -800,8 +787,8 @@ footer { margin-top: 3rem; color: var(--muted); }
 </section>
 <section aria-labelledby="shapes">
 <h2 id="shapes">Shapes</h2>
+<p>An answer may carry members that its shape does not list; a client ignores them. A shape that refuses such a member says so.</p>
 <h3 id="shapeArrFailure">Shape <code>ArrFailure</code></h3>
-<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of ArrFailure</caption>
 <thead>
@@ -814,7 +801,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeEnvelope">Shape <code>Envelope</code></h3>
-<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of Envelope</caption>
 <thead>
@@ -833,7 +819,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeEnvelopeArrFailure">Shape <code>Envelope.arr_failure</code></h3>
-<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of Envelope.arr_failure</caption>
 <thead>
@@ -852,7 +837,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeEnvelopeOutcomeUnknown">Shape <code>Envelope.outcome_unknown</code></h3>
-<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of Envelope.outcome_unknown</caption>
 <thead>
@@ -871,7 +855,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeEnvelopeField">Shape <code>EnvelopeField</code></h3>
-<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of EnvelopeField</caption>
 <thead>
@@ -885,7 +868,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeEnvelopeRange">Shape <code>EnvelopeRange</code></h3>
-<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of EnvelopeRange</caption>
 <thead>
@@ -898,7 +880,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeJob">Shape <code>Job</code></h3>
-<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of Job</caption>
 <thead>
@@ -920,7 +901,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeListsWord">Shape <code>ListsWord</code></h3>
-<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of ListsWord</caption>
 <thead>
@@ -931,7 +911,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeNote">Shape <code>Note</code></h3>
-<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of Note</caption>
 <thead>
@@ -944,7 +923,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeNoteChanged">Shape <code>NoteChanged</code></h3>
-<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of NoteChanged</caption>
 <thead>
@@ -968,7 +946,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeUpstream">Shape <code>Upstream</code></h3>
-<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of Upstream</caption>
 <thead>
@@ -980,7 +957,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeUser">Shape <code>User</code></h3>
-<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of User</caption>
 <thead>

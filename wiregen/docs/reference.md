@@ -20,9 +20,10 @@ One page, in this order:
 1. The title, `info.title` and `info.version`, at most 70 UTF-16 code units together, as html-validate's `long-title` counts, with the version, `Client-Version` when the table sets `ClientVersion`, and a contents list. The list names each operation with its method, path, row name and summary on one line, in the page's order, and the line links to the operation.
 2. Overview: `info.description`, left out when empty.
 3. Shared concepts: one section per `x-concepts` entry.
-4. One section per area, headed `` Area `jobs` ``: the area's description, then each operation in operation-id order, headed by its method, path and row name. An operation lists its summary, description, access, parameters, request, answers by status, idempotency, reasons and the codes of its errors by status, each with a link to its explanation.
-5. Errors: one table of every code the operations answer, with its status, whether the refused request is certain to have had no effect, its body and its remediation.
-6. Shapes: one section per component, headed `` Shape `Peer` ``, with a table of its members. A nested object or array item flattens to `a.b` and `a[].b` rows.
+4. In common: one table of the headers that several operations take in the same way, and one of the codes that every operation can answer. An operation names these headers and says that it can answer these codes, and its own tables have only the rest. A header that some operations take in a second way has a second row, `` `Account-Expect` (2) ``, and they name it so. A table with one operation has no such section.
+5. One section per area, headed `` Area `jobs` ``: the area's description, then each operation in operation-id order, headed by its method, path and row name. An operation lists its summary, description, access, parameters, request, answers by status, idempotency, reasons and the codes of its errors by status, each with a link to its explanation.
+6. Errors: one table of every code the operations answer, with its status, whether the refused request is certain to have had no effect, its body and its remediation.
+7. Shapes: one section per component, headed `` Shape `Peer` ``, with a table of its members. A nested object or array item flattens to `a.b` and `a[].b` rows.
 
 ## The Markdown subset
 
@@ -61,6 +62,7 @@ A link in prose names a logical anchor, which the HTML page writes as an element
 | `concept` and the concept id in camel case, such as `conceptWireVersion` | a shared concept |
 | `area` and the area name in camel case, such as `areaJobRuns` | an area |
 | `op` and the row's TypeScript name with its first letter upper-cased, such as `opJobsList` | an operation |
+| `shared` | what operations have in common |
 | `errors` | the table of every error code |
 | `shape` and the component name, such as `shapePeer` | a shape |
 
