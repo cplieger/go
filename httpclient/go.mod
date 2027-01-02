@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/cplieger/go/core v1.0.0-dev.26
-	github.com/cplieger/go/proxyrule v1.0.0-dev.5
+	github.com/cplieger/go/proxyrule v1.0.0-dev.6
 	golang.org/x/net v0.65.0
 	pgregory.net/rapid v1.3.0
 )
