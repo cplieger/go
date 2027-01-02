@@ -318,6 +318,8 @@ A request that presents no credential passes to your handler and is never counte
 
 Mount it behind your `Host` check and outside `Logging`, so the order is `HostPolicy.Middleware`, this limiter, `Logging`. A page that points a name of its own at your server can send wrong keys from the browser of whoever opened it. Behind the `Host` check none of them counts, and the check writes a line of its own for each request it refuses. On a route below the gates of `OpenPorts` the order is right already.
 
-Outside `Logging` a throttled client stays out of the access log. The middleware does not call `MarkGood`, so with a global window your handler calls that itself.
+In front of `Logging` the `Host` check has no request id yet. Its line `httpserver.host.refused` then names the host and the client, and the 403 carries an id that stands in no line. Where you have to find a refused request by its id, put `Logging` first, then the `Host` check, then the limiter. A throttled client then has a line in the access log for each request.
+
+With the limiter outside `Logging` a throttled client stays out of the access log. The middleware does not call `MarkGood`, so with a global window your handler calls that itself.
 
 The limiter keeps its state in memory, so it resets at a restart and replicas do not share it. It logs nothing and returns no error after construction, so a group name never leaves it.
