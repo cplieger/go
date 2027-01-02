@@ -19,6 +19,7 @@ import (
 type Tx struct {
 	c       *conn
 	epoch   string
+	saves   bool // it is that of a [DB.Save]
 	changes []Change
 
 	mu      sync.Mutex // database/sql closes rows from a goroutine of its own too
@@ -64,7 +65,11 @@ func (t *Tx) QueryRowContext(ctx context.Context, query string, args ...any) *sq
 
 // note keeps the first error, and returns err with this package's in front.
 func (t *Tx) note(err error) error {
-	err = known(err)
+	if t.saves {
+		err = unsaved(err)
+	} else {
+		err = known(err)
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.err == nil {
