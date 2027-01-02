@@ -53,8 +53,9 @@ type ConditionLogOptions struct {
 	Detail func(code string) string
 	// Repeat is how often a condition that stands is written again, for an app
 	// whose alert rules read its log: such a rule sees a condition only while
-	// a line of it lies inside the rule's range. Zero is never; a negative
-	// Repeat is refused.
+	// a line of it lies inside the rule's range. The repeat has the level of the
+	// line it repeats, so that it arrives wherever that one did. Zero is never; a
+	// negative Repeat is refused.
 	Repeat time.Duration
 }
 
@@ -263,7 +264,7 @@ func (l *ConditionLog) write(line *conditionLine) {
 	case stepChanged:
 		logger.LogAttrs(ctx, level, eventConditionChanged, attrs...)
 	case stepStands:
-		logger.LogAttrs(ctx, slog.LevelInfo, eventConditionStands, attrs...)
+		logger.LogAttrs(ctx, level, eventConditionStands, attrs...)
 	case stepEnded:
 		logger.LogAttrs(ctx, slog.LevelInfo, eventConditionEnded, attrs...)
 	}

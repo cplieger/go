@@ -249,15 +249,16 @@ mux.Handle("GET /healthz", health.CheckHandler(append(checks, said.Checks()...).
 
 There is one check for each code of your list. Its reason is the name of the code and the sentence that your `Detail` has for it, so whoever sees a red container reads what helps: `503 {"status":"unhealthy","reasons":["store_gone: The data folder is gone. Mount it again."]}`. Docker's health log has the name alone. `/healthz` answers everybody, so the sentence holds no path, host or name of this installation.
 
-- **The checks read memory alone,** what the last `Record` saw. Before the first one all of them pass. A condition that [nobody can judge now](#what-nobody-can-judge-now) keeps its mark. Give the loop that calls `Record` a place in [`Loops`](status.md#several-work-loops): when it hangs, these checks keep their last answer, and only the loop is late.
+- **The checks read memory alone,** what the last `Record` saw. Before the first one all of them pass, so let `st` count the app as starting until then, or a key file that is missing at the start shows green for a while. A condition that [nobody can judge now](#what-nobody-can-judge-now) keeps its mark. Give the loop that calls `Record` a place in [`Loops`](status.md#several-work-loops): when it hangs, these checks keep their last answer, and only the loop is late.
 - **The mark is on the condition and not on its code,** since one code can be both. A backup folder that is away at night is no fault while no backup is due. It is one when a backup could not be written.
 - **Four codes of the key file need no mark:** `key_file_missing`, `key_file_foreign`, `key_file_older` and `key_file_unusable`. With `key_file_gone` the app still has the key and reads all it has stored. A restart would lose the key, so this one stays 200.
 - **A library can set the mark** in the conditions it gives you.
 - **In an app without a port,** give the `Signal` of each check to `LoopsOptions.Also`.
 
-Two things to tell the people who run your app:
+Three things to tell the people who run your app:
 
 - Traefik's Docker provider sends nobody to a container that is unhealthy. While the app is red, its page opens by its own port.
+- On Kubernetes, `/healthz` is no address for a liveness probe, since that one restarts the app, and a full disk is no reason for it. A `tcpSocket` probe on the port is enough there. `GET /readyz` is for the readiness probe.
 - A tool that restarts each red container ends an app which could have gone on. When the key file went away together with the folder, such a restart loses the key for good.
 
 ## The metric family
@@ -323,12 +324,12 @@ Call `Record` from the one loop that derives your conditions, since two calls at
 | `condition.state.began` | ERROR for a problem, WARN for a warning | The condition is there for the first time. After a restart each one that stands begins once more. |
 | `condition.state.changed` | the same | One of its facts changed. A fact with `Reading: true` moves by itself, so it never counts. |
 | `condition.state.ended` | INFO | The condition is gone. |
-| `condition.state.stands` | INFO | The condition still stands, every `Repeat`. Without a `Repeat` there is no such line. |
+| `condition.state.stands` | as for its begin | The condition still stands, every `Repeat`. Without a `Repeat` there is no such line. |
 
 Each line has the same fields:
 
 - `code` and `id`, the same two as the labels of the metric family, so an alert reads alike over both. A code with no subject has an empty `id`, and an id that is not a `ValidID` is written as `INVALID`.
-- `condition_level`, which is `problem` or `warning`. The line's own level says it only for a begin and a change.
+- `condition_level`, which is `problem` or `warning`. The line's own level says it for all but an end.
 - `standing`, which is 1, and 0 in the line of an end.
 - `stood_seconds`, counted from the condition's `since`. A condition with a zero `since` counts from the first call that had it, so after a restart from there.
 - `detail`, the sentence your `Detail` answers for the code: what it means for a person, or what helps.
@@ -372,10 +373,12 @@ Leave `logfmt` without names there. With `logfmt code, id, standing` Loki 3.7.11
 
 `Repeat` and the range belong together, and `Record` repeats a line only when it is called, so call it more often than that. The range holds at least two repeats and some room, so a line that is lost ends no alert: 5 minutes go with a range of 15. When the app stops, the alert ends with the range, so a rule of its own has to notice that.
 
-The rule needs two things to be so:
+Two things to know about the rule:
 
-- The app logs at `info`. Above it the repeats and the ends are missing.
-- One copy of the app writes them. With several, add the label that tells them apart to `by`, or the end in one ends the alert of another.
+- It works at every level that lets the begin through: `error` for problems, `warn` for warnings too. Only above `info` is the line of an end missing, and the alert ends with its range then.
+- One copy of the app writes the lines. With several, add the label that tells them apart to `by`, or the end in one ends the alert of another.
+
+If your app also has an alert on everything it logs at ERROR, leave `condition.state.began`, `condition.state.changed` and `condition.state.stands` out of it. These have the alert above.
 
 ## Publishing the code list
 
