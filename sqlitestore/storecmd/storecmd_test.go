@@ -310,8 +310,8 @@ func TestRun_onlyTheLogIsLeft(t *testing.T) {
 	if err := errors.Join(os.Remove(filepath.Join(c.Store.Dir, "notes.db")), os.WriteFile(log, []byte("saves"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	store(t, c, storecmd.Failed, "Put the file back there.", "check")
-	store(t, c, storecmd.Failed, "Put the file back there.", "reset", "notes")
+	store(t, c, storecmd.Failed, "Put the very file back that was there", "check")
+	store(t, c, storecmd.Failed, "Put the very file back that was there", "reset", "notes")
 	if b, err := os.ReadFile(log); err != nil || string(b) != "saves" {
 		t.Errorf("the log is %q, %v", b, err)
 	}
@@ -384,6 +384,13 @@ func TestExplain(t *testing.T) {
 		if got := storecmd.Explain("notes", err); strings.Contains(got, "command") || !strings.Contains(got, strconv.Itoa(os.Getuid())) {
 			t.Errorf("Explain(%v) = %q", err, got)
 		}
+	}
+	if got := storecmd.Explain("notes", sqlitestore.ErrExists); !strings.Contains(got, "store backups lists what can come back") || !strings.Contains(got, "store reset FILE") {
+		t.Errorf("Explain(%v) = %q", sqlitestore.ErrExists, got)
+	}
+	// A second server with the same share finds the backups of the first one.
+	if got := storecmd.Explain("notes", sqlitestore.ErrLost); !strings.Contains(got, "only when no other one uses them: move the folder") {
+		t.Errorf("Explain(%v) = %q", sqlitestore.ErrLost, got)
 	}
 	other := errors.New("of somebody else")
 	if got := storecmd.Explain("notes", other); got != other.Error() {

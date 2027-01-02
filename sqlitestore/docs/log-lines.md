@@ -40,6 +40,7 @@ Most of what is wrong is a [condition](conditions.md) too. That is the better ba
 | `sqlitestore.update.done` | INFO | all of them have | `version` |
 | `sqlitestore.update.file_left_out` | WARN | one file could not, because it is damaged. The others have | `file`, `error` |
 | `sqlitestore.step.panic` | ERROR | a function of a step or a part has ended in a panic. Nothing has changed | those of `slogx.PanicAttrs` |
+| `sqlitestore.log.set_aside` | WARN | a log lay beside a file that was closed in order, such as an older copy in the place of a lost one. It is kept in that folder for 30 days | `file`, `in`, `bytes` |
 | `sqlitestore.before.removed_for_room` | WARN | the disk was too full for a change, so an older state that was set aside is gone | `name` |
 | `sqlitestore.change.mark_left` | WARN | a change is done, and the next start clears up after it | `error` |
 | `sqlitestore.numbers.unknown` | WARN | the file of today could not be read, so a number of a row can be given a second time | `error` |

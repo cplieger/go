@@ -1034,6 +1034,51 @@ func TestRestore_logThatIsStillThere(t *testing.T) {
 	holdsNow(t, cut, "a")
 }
 
+// Somebody's file is gone and its log is there. They have an older copy, and put it beside the log. The
+// app starts with the copy, and what only the log has is set aside.
+func TestOpen_anOlderCopyBesideTheLog(t *testing.T) {
+	c := config(t, file("app", people...))
+	s := create(t, c)
+	if err := add(db(t, s, "app"), "a"); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	older := filepath.Join(t.TempDir(), "older.db")
+	cp(t, filepath.Join(c.Dir, "app.db"), older)
+	s = open(t, c)
+	if err := add(db(t, s, "app"), "only in the log"); err != nil {
+		t.Fatal(err)
+	}
+	cut := copyRunning(t, c, "app.db-wal")
+	closed(t, s)
+	log, err := os.ReadFile(filepath.Join(cut.Dir, "app.db-wal"))
+	if err != nil || len(log) == 0 {
+		t.Fatal(len(log), err)
+	}
+	cp(t, older, filepath.Join(cut.Dir, "app.db"))
+	kept := filepath.Join(cut.Dir, "before-1", "app.db-wal")
+	for range 2 {
+		holdsNow(t, cut, "a")
+		if got, err := os.ReadFile(kept); err != nil || !bytes.Equal(got, log) {
+			t.Fatalf("the log that was there is set aside with %d bytes, %v, want %d", len(got), err, len(log))
+		}
+	}
+	if all := earlier(t, cut); len(all) != 0 {
+		t.Errorf("Earlier() = %+v, want none to go back to", all)
+	}
+	if es, err := os.ReadDir(filepath.Dir(kept)); err != nil || len(es) != 2 {
+		t.Errorf("beside the log there is %v, %v, want the list alone", es, err)
+	}
+	then := time.Now().Add(-31 * 24 * time.Hour)
+	if err := os.Chtimes(filepath.Join(cut.Dir, "before-1", "files"), then, then); err != nil {
+		t.Fatal(err)
+	}
+	holdsNow(t, cut, "a")
+	if _, err := os.Stat(kept); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("after its time the log is still there: %v", err)
+	}
+}
+
 // The log of a lost file is as it was after a restore that has failed.
 func TestRestore_undoneBesideALogAlone(t *testing.T) {
 	c := config(t, file("app", people...))
