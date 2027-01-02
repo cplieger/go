@@ -51,6 +51,8 @@ type Section[T, S any] struct {
 	Title string
 	// ReadRight and SaveRight are the rights this section asks for in place of
 	// the set's, as [httpwire.Access.Scope] names them. The set then needs May.
+	// An API key with the right to save may read the section too, since a save
+	// sends the tag of the read.
 	ReadRight, SaveRight string
 	// SaveAccess says who may save it in place of the set's Save, such as only a
 	// person who has just signed in. It is for a section that is Local, which a file
@@ -186,6 +188,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 	if err := errors.Join(err1, err2, err3, err4); err != nil {
 		return part{}, fmt.Errorf("section %q: %w", name, err)
 	}
+	read = readToSave(read, save)
 	title := cmp.Or(s.Title, name)
 	row, path := set.Name+"."+name, "/"+set.Name+"/"+name
 	owners := both([]*httpwire.Owner{Owner(), storewire.Owner()}, set.Owners, s.Owners)
@@ -225,7 +228,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 				return v, err
 			}),
 			httpwire.BindCheck(row+".save", func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, Save[T, S], httpwire.None]) (out httpwire.Checked, err error) {
-				reads := read.Scope == save.Scope || set.may(ctx, read.Scope)
+				reads := read.Scope == save.Scope || slices.Contains(read.Or, save.Scope) || set.may(ctx, read.Scope)
 				err = set.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 					out, err = s.check(ctx, tx, c.Body, reads)
 					return err
@@ -273,6 +276,17 @@ func (s *Section[T, S]) saveCodes(set *Set) []errcode.Code {
 // takesPerson says that a save of the section, or a part of it, is never a key's.
 func (s *Section[T, S]) takesPerson(save httpwire.Access) bool {
 	return save.PersonOnly || save.Class == httpwire.Session || s.RemoveAction != "" && !s.RemoveByKey
+}
+
+// readToSave is read, opened by the right of save as well where a key may save:
+// the save sends the tag of the read. A save for persons alone opens nothing,
+// since a key with its right cannot make it.
+func readToSave(read, save httpwire.Access) httpwire.Access {
+	takesKeys := save.Class == httpwire.Key || save.Class == httpwire.Scoped
+	if takesKeys && read.Scope != "" && save.Scope != "" && !slices.Contains(read.Scopes(), save.Scope) {
+		read.Or = append(slices.Clone(read.Or), save.Scope)
+	}
+	return read
 }
 
 // removing is the actions of the save's row, once what Removes asks for makes sense.

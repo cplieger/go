@@ -75,6 +75,8 @@ type app struct {
 	serve  func(testing.TB)
 	// lacks is a right that the caller does not have.
 	lacks string
+	// only is the one right that the caller has, "" for every one but lacks.
+	only string
 	// later are steps that a newer version of the app has.
 	later []sqlitestore.Step
 	// key says that an API key makes the call, and old that the person has signed in long ago.
@@ -90,10 +92,14 @@ func (a *app) Admit(r *http.Request, _ string, access httpwire.Access, _ bool) h
 	if a.key {
 		p, scheme = httpwire.KeyPrincipal("k:1", nil), "key"
 	}
-	if access.Scope == a.lacks || !slices.Contains(access.Schemes, scheme) {
+	if scopes := access.Scopes(); len(scopes) > 0 && !slices.ContainsFunc(scopes, a.has) || !slices.Contains(access.Schemes, scheme) {
 		return httpwire.Refuse(p, &httpwire.Error{Code: "auth_forbidden", Message: "no"}, "")
 	}
 	return httpwire.Admitted(r.Context(), p, scheme)
+}
+
+func (a *app) has(right string) bool {
+	return a.only == "" && right != a.lacks || right == a.only && right != ""
 }
 
 func (a *app) Person(context.Context, string) error {
@@ -353,8 +359,8 @@ func TestACheckWarnsOfWhatTheSaveDeletes(t *testing.T) {
 		t.Errorf("a form that is refused deletes nothing: %d %s", got.status, got.body)
 	}
 	a.lacks = "history_read"
-	if got := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"hours":23,"report":false}}`); got.status != http.StatusOK || strings.Contains(got.body, "save_deletes") {
-		t.Errorf("whoever may not read the section learns how many hours it has: %d %s", got.status, got.body)
+	if got := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"hours":23,"report":false}}`); !strings.Contains(got.body, "save_deletes") {
+		t.Errorf("whoever may save the section may read it, and hears what the save deletes: %d %s", got.status, got.body)
 	}
 	a.lacks = "nothing"
 	if v := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")); v.Value.Hours != 24 {
@@ -632,7 +638,7 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 		Read: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"},
 		Save: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "settings"},
 		Who:  func(context.Context) string { return "ada" },
-		May:  func(ctx context.Context, right string) bool { a.last = ctx; return right != a.lacks },
+		May:  func(ctx context.Context, right string) bool { a.last = ctx; return a.has(right) },
 		Tables: []settingsapi.Table{{Name: "hosts", Take: func(ctx context.Context, tx *sqlitestore.Tx, rows []map[string]any) error {
 			for _, r := range rows {
 				if _, err := tx.ExecContext(ctx, "insert into hosts values(?) on conflict do nothing", r["name"]); err != nil {
@@ -2117,6 +2123,59 @@ func TestAWarningOfTheSettingsSaysHowMany(t *testing.T) {
 
 // A section of the installation can ask for more than the others: only its own
 // save does, and no file of settings gets past it.
+// Somebody gives an API key one right alone. It reads each section that it may save, and no
+// other one.
+func TestAKeyWithOneRightReadsWhatItSaves(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		r, _ := s.Rows[2].(*settingsapi.Section[scan, settingsapi.NoSecrets])
+		r.ReadRight = "history_read"
+	})
+	httpwiretest.AccessReads(t, a.api)
+	a.key = true
+	saves := map[string]string{"settings": "site scan", "connections": "mail", "read": "", "history_read": "", "other": ""}
+	reads := map[string]string{"settings": "site scan", "connections": "mail", "read": "mail site", "history_read": "scan", "other": ""}
+	values := map[string]string{"mail": `{"value":{"headers":{},"user":"","host":"","port":26}}`, "site": `{"value":{"address":"a.example.org"}}`, "scan": `{"value":{"hours":24,"report":false}}`}
+	for _, right := range []string{"settings", "connections", "read", "history_read", "other"} {
+		a.only = right
+		for section, value := range values {
+			got := a.call(t, http.MethodGet, section, "", "")
+			if want := slices.Contains(strings.Fields(reads[right]), section); (got.status == http.StatusOK) != want {
+				t.Errorf("a key with %s alone reads %s: %d %s", right, section, got.status, got.body)
+			}
+			var v struct {
+				Tag string `json:"tag"`
+			}
+			_ = json.Unmarshal([]byte(got.body), &v) // a refusal has none
+			got = a.call(t, http.MethodPut, section, cmp.Or(v.Tag, "x"), value)
+			if want := slices.Contains(strings.Fields(saves[right]), section); (got.status == http.StatusOK) != want {
+				t.Errorf("a key with %s alone saves %s: %d %s", right, section, got.status, got.body)
+			}
+		}
+	}
+}
+
+// Another right that opens the set's reads opens no section with a right of its own.
+func TestASectionWithARightOfItsOwnIsOpenedByNoOther(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		s.Read.Or = []string{"audit"}
+		r, _ := s.Rows[2].(*settingsapi.Section[scan, settingsapi.NoSecrets])
+		r.ReadRight = "history_read"
+	})
+	want := map[string][]string{
+		"settings.sections": {"read", "audit"}, "settings.site.get": {"read", "audit", "settings"},
+		"settings.mail.get": {"read", "audit", "connections"}, "settings.scan.get": {"history_read", "settings"},
+	}
+	for _, ep := range a.api.Table().Endpoints {
+		if w, ok := want[ep.Name]; ok && !slices.Equal(ep.Access.Scopes(), w) {
+			t.Errorf("%s opens with %q, want %q", ep.Name, ep.Access.Scopes(), w)
+		}
+		delete(want, ep.Name)
+	}
+	if len(want) > 0 {
+		t.Errorf("no such calls: %v", want)
+	}
+}
+
 func TestASectionWithAnAccessOfItsOwn(t *testing.T) {
 	person := httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "admin", PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}
 	siteRow := func(s *settingsapi.Set) *settingsapi.Section[site, settingsapi.NoSecrets] {
@@ -2131,6 +2190,9 @@ func TestASectionWithAnAccessOfItsOwn(t *testing.T) {
 	for _, ep := range a.api.Table().Endpoints {
 		if want := ep.Name == "settings.site.save" || ep.Name == "settings.confirm"; (ep.Access.RecentAuth != 0) != want {
 			t.Errorf("%s asks for %+v", ep.Name, ep.Access)
+		}
+		if ep.Name == "settings.site.get" && len(ep.Access.Or) != 0 {
+			t.Errorf("a key reads what only a person may save: %+v", ep.Access)
 		}
 	}
 	var set settingsapi.Set

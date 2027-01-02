@@ -225,7 +225,7 @@ func (s *Set) asks(a httpwire.Access, right string) (httpwire.Access, error) {
 	if s.May == nil {
 		return a, fmt.Errorf("it asks for the right %q beside %q, so the set needs May", right, a.Scope)
 	}
-	a.Scope = right
+	a.Scope, a.Or = right, nil
 	return a, nil
 }
 

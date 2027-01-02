@@ -2,6 +2,14 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## An API key with the right to save a section can read it
+
+Somebody gives an API key the right for your settings and nothing else. Where `Read` and `Save` of your set ask for two rights, such a key could read no section, got no tag and could save nothing. Each `.get` of a section now opens with the right of its save as well, and its `.check` says what the save would delete. A section that only a person may save stays as it was.
+
+1. Let your guard ask for any one of `a.Scopes()` where it asked for `a.Scope` ([the steps of httpwire](../../httpwire/docs/migrating.md)). Until it does, nothing changes.
+2. Generate your document again.
+3. On the reads of your own tables, name the rights that change them in `Access.Or`.
+
 ## The store keeps the backups on a day without a sign-in or without the key file
 
 The page on backups told you to write down for `KeepAll` that nobody can sign in, and to go on saying true for 24 hours. The store does both now ([Who may do what](backups.md#who-may-do-what)).
