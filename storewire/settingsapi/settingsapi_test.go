@@ -359,8 +359,8 @@ func TestACheckWarnsOfWhatTheSaveDeletes(t *testing.T) {
 		t.Errorf("a form that is refused deletes nothing: %d %s", got.status, got.body)
 	}
 	a.lacks = "history_read"
-	if got := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"hours":23,"report":false}}`); !strings.Contains(got.body, "save_deletes") {
-		t.Errorf("whoever may save the section may read it, and hears what the save deletes: %d %s", got.status, got.body)
+	if got := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"hours":23,"report":false}}`); got.status != http.StatusOK || strings.Contains(got.body, "save_deletes") {
+		t.Errorf("whoever may only save the section learns that there is something to delete: %d %s", got.status, got.body)
 	}
 	a.lacks = "nothing"
 	if v := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")); v.Value.Hours != 24 {

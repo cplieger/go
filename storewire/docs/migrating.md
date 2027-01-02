@@ -4,11 +4,11 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 
 ## An API key with the right to save a section can read it
 
-Somebody gives an API key the right for your settings and nothing else. Where `Read` and `Save` of your set ask for two rights, such a key could read no section, got no tag and could save nothing. Each `.get` of a section now opens with the right of its save as well, and its `.check` says what the save would delete. A section that only a person may save stays as it was.
+Somebody gives an API key the right for your settings and nothing else. Where `Read` and `Save` of your set ask for two rights, such a key could read no section, got no tag and could save nothing. Each `.get` of a section now opens with the right of its save as well. So a `ReadRight` no longer keeps the values of a section from whoever may save it. The check of a save still says what would be deleted only to whoever has the right to read. A section that only a person may save stays as it was.
 
-1. Let your guard ask for any one of `a.Scopes()` where it asked for `a.Scope` ([the steps of httpwire](../../httpwire/docs/migrating.md)). Until it does, nothing changes.
-2. Generate your document again.
-3. On the reads of your own tables, name the rights that change them in `Access.Or`.
+1. Let your guard ask for any one of `a.Scopes()` where it asked for `a.Scope` ([the steps of httpwire](../../httpwire/docs/migrating.md)). Do this first: your document will say that such a key may read, and a guard that asks for `a.Scope` refuses it.
+2. On the reads of your own tables, name the rights that change them in `Access.Or`.
+3. Raise the second number of your table's `Version`, then generate your document again.
 
 ## The store keeps the backups on a day without a sign-in or without the key file
 

@@ -228,7 +228,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 				return v, err
 			}),
 			httpwire.BindCheck(row+".save", func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, Save[T, S], httpwire.None]) (out httpwire.Checked, err error) {
-				reads := read.Scope == save.Scope || slices.Contains(read.Or, save.Scope) || set.may(ctx, read.Scope)
+				reads := read.Scope == save.Scope || set.may(ctx, read.Scope)
 				err = set.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 					out, err = s.check(ctx, tx, c.Body, reads)
 					return err
@@ -563,7 +563,8 @@ func (s *Section[T, S]) check(ctx context.Context, q sqlitestore.Queryer, body S
 		return httpwire.Checked{}, err
 	}
 	out, err := f.Answer()
-	// Whoever may not read the section would learn from the warnings what is stored.
+	// The warnings say how much is stored, which takes the right to read, and not only
+	// the one to save that opens the read of the section too.
 	if err == nil && s.Removes != nil && reads && !refuses(&out) {
 		var losing []httpwire.CheckedWarning
 		if losing, err = s.losing(ctx, q, &old, body.Value); err != nil {
