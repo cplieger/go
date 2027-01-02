@@ -16,7 +16,7 @@ import (
 func render(t *testing.T, format slogx.Format, write func(l *slog.Logger)) []string {
 	t.Helper()
 	var buf bytes.Buffer
-	h, _ := slogx.NewHandler(slogx.Options{Output: &buf, Format: format})
+	h, _, _ := slogx.NewHandler(slogx.Options{Output: &buf, Format: format})
 	write(slog.New(h))
 	return strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
 }
