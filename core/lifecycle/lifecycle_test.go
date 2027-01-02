@@ -109,16 +109,22 @@ func TestRun_aPartThatEndsEndsTheApp(t *testing.T) {
 		text string
 		log  []string
 	}{
-		"with an error": {func(context.Context) error { return broken }, broken, "lifecycle: writer ended while the app ran: the disk is gone", nil},
-		"without one":   {func(context.Context) error { return nil }, nil, "lifecycle: writer ended while the app ran", nil},
-		"by a panic":    {func(context.Context) error { panic("SECRET") }, nil, "lifecycle: writer ended while the app ran: lifecycle: a panic", []string{"lifecycle.part.panicked"}},
+		"with an error": {func(context.Context) error { return broken }, broken, "lifecycle: writer ended while the app ran: the disk is gone", []string{"lifecycle.part.ended"}},
+		"without one":   {func(context.Context) error { return nil }, nil, "lifecycle: writer ended while the app ran", []string{"lifecycle.part.ended"}},
+		"by a panic":    {func(context.Context) error { panic("SECRET") }, nil, "lifecycle: writer ended while the app ran: lifecycle: a panic", []string{"lifecycle.part.panicked", "lifecycle.part.ended"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var d diary
 				log, rec := capture.New()
 				err := lifecycle.Run(t.Context(), lifecycle.Config{
-					Logger: log, Drain: func() { d.write("drain") }, Parts: []lifecycle.Part{d.until("ports", 0), {Name: "writer", Run: c.run}},
+					Logger: log, Parts: []lifecycle.Part{d.until("ports", 0), {Name: "writer", Run: c.run}},
+					Drain: func() { // the end is in the log before the stop begins
+						d.write("drain")
+						if rec.CountLevel(slog.LevelError, "lifecycle.part.ended") != 1 || !rec.HasAttr("lifecycle.part.ended", "stage", "writer") || c.is != nil && !rec.AttrContains("lifecycle.part.ended", "error", c.is.Error()) {
+							t.Errorf("as the stop begins the log says %q", rec.Messages())
+						}
+					},
 				})
 				ended, ok := errors.AsType[*lifecycle.EndedError](err)
 				if !ok || ended.Part != "writer" || err.Error() != c.text || c.is != nil && !errors.Is(err, c.is) {
@@ -131,7 +137,7 @@ func TestRun_aPartThatEndsEndsTheApp(t *testing.T) {
 					t.Errorf("Stage = %q, want writer", got)
 				}
 				if got := rec.Messages(); !slices.Equal(got, c.log) || rec.AttrContains("", "", "SECRET") {
-					t.Errorf("the log says %q, want %q, since the app logs the error", got, c.log)
+					t.Errorf("the log says %q, want %q", got, c.log)
 				}
 			})
 		})
@@ -284,8 +290,9 @@ func TestRun_partsThatEndAtOnce(t *testing.T) {
 		fails := func(name string) lifecycle.Part {
 			return lifecycle.Part{Name: name, Run: func(context.Context) error { return errors.New(name) }}
 		}
+		log, rec := capture.New()
 		err := lifecycle.Run(t.Context(), lifecycle.Config{
-			Logger: quiet(),
+			Logger: log,
 			Drain:  func() { time.Sleep(time.Second) }, // all three have ended before one is told to
 			Parts:  []lifecycle.Part{fails("a"), fails("b"), last(fails("c"))},
 		})
@@ -296,6 +303,9 @@ func TestRun_partsThatEndAtOnce(t *testing.T) {
 			if !strings.Contains(err.Error(), "lifecycle: "+name+" ended while the app ran: "+name) {
 				t.Errorf("Run = %v, want the end of %s in it", err, name)
 			}
+		}
+		if rec.Count("lifecycle.part.ended") != 1 {
+			t.Errorf("the log says %q, want the end that ended the app alone", rec.Messages())
 		}
 	})
 }

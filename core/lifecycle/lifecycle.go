@@ -117,7 +117,8 @@ func Begin(logger *slog.Logger, app, version string) {
 // Close returned, and a [*LateError] when the time was over first. It panics on a part
 // without a name or a Run.
 //
-// The app logs that error, and Run does not log it as well.
+// The app logs that error as its last line. The end of a part that ends the app is in the log
+// before that, from the moment it happens, since a stop can be cut short.
 //
 // The stop has one order: Drain; every part but the last ones; the last ones; Close.
 func Run(ctx context.Context, c Config) error {
@@ -136,6 +137,8 @@ func Run(ctx context.Context, c Config) error {
 	select {
 	case <-ctx.Done():
 	case e := <-r.ended:
+		// Logged now, since nobody may live to log it after the stop.
+		r.logger().Error("lifecycle.part.ended", "stage", e.Part, "error", e.Err)
 		errs = append(errs, e)
 	}
 	within := cmp.Or(c.Within, DefaultWithin)
