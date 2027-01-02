@@ -725,6 +725,33 @@ func TestAnImporterWithoutASet(t *testing.T) {
 	}
 }
 
+// Whoever may see the backups and not change the settings learns when one is made and how
+// many stay, and is told no number that nobody can read.
+func TestTheStateSaysWhenAndHowMany(t *testing.T) {
+	a := newApp(t)
+	a.saveHour(t, "4")
+	a.lacks = "settings"
+	if got := a.state(t).Settings; got == nil || *got != (backupapi.Settings{Hour: 4, Nightly: 7, ByHand: 7, ByKey: 3}) {
+		t.Errorf("the state says %+v", got)
+	}
+	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":5,"nightly":7,"by_hand":7,"by_key":3}}`, "If-Match", `"x"`); got.code != "auth_forbidden" {
+		t.Errorf("somebody who may only look saves: %d %s", got.status, got.body)
+	}
+	db, err := a.set.DB("app")
+	if err == nil {
+		err = db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, `update settings_sections set body = '{"hour":99,"nightly":7,"by_hand":7,"by_key":3}' where name = 'backups'`)
+			return err
+		})
+	}
+	if err = errors.Join(err, a.calls.Apply(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.state(t).Settings; got != nil {
+		t.Errorf("an hour that nobody can read: %+v", got)
+	}
+}
+
 // The hour is one in the app's own time zone, also after somebody has changed it.
 func TestTheNightIsInTheAppsTimeZone(t *testing.T) {
 	paris, tokyo := time.FixedZone("Europe/Paris", 3600), time.FixedZone("Asia/Tokyo", 9*3600)

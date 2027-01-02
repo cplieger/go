@@ -94,13 +94,7 @@ And none goes by the numbers while nobody can sign in, if your app says so with 
 
 Give `Settings` to everybody who has `Restore`, or somebody who brings a backup back cannot choose the folder it lies in.
 
-**Whoever may look at your app may also see when backups are made and how many stay.** If your settings ask for a right of their own to be read, name the right to look for this section. Put this `row` among the `Rows` of your set in place of `calls.Row()`, which makes a new one each time. The set then needs `May`:
-
-```go
-row := calls.Row().(*settingsapi.Section[backupapi.Settings, settingsapi.NoSecrets])
-row.ReadRight = "view"
-set := settingsapi.Set{Rows: []settingsapi.Row{row, mailRow}, May: app.may, Landed: calls.Apply, /* ... */}
-```
+**Whoever has `Read` sees when backups are made and how many stay,** in `settings` of `backups.state`. So a person or a key that may only look at your app needs no right for your settings. To change them, they need it.
 
 `Restore` brings a backup back and deletes one. It replaces everything people have made, so `New` refuses an access that names no right of its own, or that does not ask for a full sign-in of a moment ago (`RecentFullSignIn`). That sign-in is asked of a person alone. An API key that somebody has given the right does the same as they could, without it:
 
@@ -130,7 +124,7 @@ Write it as something that was asked for: a damaged backup, for example, is refu
 | Call | Address | What it does |
 | --- | --- | --- |
 | `backups.runs` | `GET /backups/runs` | Every backup, the newest first |
-| `backups.state` | `GET /backups/state` | The last good one, what runs now, what is wrong, how the last way back went |
+| `backups.state` | `GET /backups/state` | The last good one, what runs now, what is wrong, how the last way back went, and the hour and how many stay |
 | `backups.make` | `POST /backups/make` | Begins a backup and answers the name of the attempt |
 | `backups.attempts.get` | `GET /backups/attempts/{attempt}` | Whether that backup is made, or those settings are back, or why not |
 | `backups.runs.delete` | `DELETE /backups/runs/{run}` | Deletes a backup with all its files |

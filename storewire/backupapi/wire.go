@@ -173,6 +173,9 @@ type State struct {
 	Conditions []Condition `json:"conditions"`
 	// RestartNote is the app's own sentence on what a restart cuts now.
 	RestartNote string `json:"restart_note,omitempty"`
+	// Settings are the hour and how many of each kind stay, for whoever may see the backups
+	// and not the settings of the app. They are left out while they cannot be read.
+	Settings *Settings `json:"settings,omitempty"`
 	// TimeZone is the one that the hour in the settings is in, such as Europe/Paris. It is
 	// left out where the container's is used and has no name.
 	TimeZone string `json:"time_zone,omitempty"`
