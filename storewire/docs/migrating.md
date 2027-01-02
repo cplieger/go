@@ -6,7 +6,7 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 
 The page on backups told you to write down for `KeepAll` that nobody can sign in, and to go on saying true for 24 hours. The store does both now ([Who may do what](backups.md#who-may-do-what)).
 
-1. Let `KeepAll` say only whether nobody can sign in now.
+1. Let `KeepAll` say only whether nobody can sign in now. The store asks it while `Nights` runs, so do not stop the nights for it, and begin them also when the accounts did not open at the start.
 2. Take out the 24 hours and the note that you keep for it. If you leave them in, the backups stay one day longer.
 
 ## An API key can have the right for the backups and for the way in

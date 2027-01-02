@@ -89,7 +89,7 @@ When this version of your app cannot read a saved number any more, such as after
 
 No backup is removed either before somebody has [confirmed the settings](settings.md#settings-that-nobody-has-looked-at). Somebody keeps 30 backups, the store is damaged, and they bring the newest backup back. The number belongs to the installation, so it is only offered then, and the start value 7 would remove the other 23 at the next run. After the yes they stay for one more day.
 
-And none goes by the numbers while nobody can sign in, if your app says so with `KeepAll` of its `backup.Config`. Say true while the accounts are lost or cannot be read, and while the key file is missing, since a second factor does not work then. A script with an API key can still make backups on such a day, and would push the older ones out. `KeepAll` says only what is so now: the store writes it down and keeps every backup for 24 hours after it says false again, over a restart of your app too.
+And none goes by the numbers while nobody can sign in, if your app says so with `KeepAll` of its `backup.Config`. Say true while the accounts are lost or cannot be read, and while the key file is missing, since a second factor does not work then. A script with an API key can still make backups on such a day, and would push the older ones out. `KeepAll` says only what is so now: the store writes it down and keeps every backup for 24 hours after it says false again, over a restart of your app too. It asks only while `Nights` runs, so let the nights go on meanwhile, and begin them also when the accounts did not open at the start. Say true then too.
 
 Give `Settings` to everybody who has `Restore`, or somebody who brings a backup back cannot choose the folder it lies in.
 
