@@ -412,3 +412,95 @@ func rowsOf(re *regexp.Regexp, s string) []string {
 	}
 	return out
 }
+
+// What calls have in common stands once, and no call loses a header or a code by it: its own
+// part and the common one name together what the document has for it.
+func TestReferenceSaysOnceWhatCallsHaveInCommon(t *testing.T) {
+	d := refDoc(t)
+	// Two calls take a header in another way than the others, and one in a third way.
+	for _, path := range []string{"/api/auth/sso", "/api/events"} {
+		refAt(d, "paths", path, "get", "parameters", "Client-Version")["description"] = "The version, as two calls want it."
+	}
+	refAt(d, "paths", "/api/jobs", "post", "parameters", "Client-Version")["description"] = "The version, as one call wants it."
+	md, err := refMD(refEncode(t, d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, once := range []string{"| The account the request was built for", "| The version, as two calls want it.", "| The version, as one call wants it."} {
+		if n := strings.Count(md, once); n != 1 {
+			t.Errorf("the page says %q %d times", once, n)
+		}
+	}
+	part := func(from, to string) string {
+		_, rest, ok := strings.Cut(md, "\n"+from)
+		if !ok {
+			t.Fatalf("the page has no part %q", from)
+		}
+		if i := strings.Index(rest, "\n"+to); i >= 0 {
+			rest = rest[:i]
+		}
+		return rest
+	}
+	common := part("## In common\n", "## ")
+	codeLink := regexp.MustCompile("\\[`([a-z0-9_]+)`\\]\\(#errors\\)")
+	shared := codeLink.FindAllStringSubmatch(common, -1)
+	for path, methods := range d["paths"].(map[string]any) {
+		for method, v := range methods.(map[string]any) {
+			op := v.(map[string]any)
+			head := "### `" + strings.ToUpper(method) + " " + path + "`"
+			own := part(head, "##")
+			for _, p := range list(op, "parameters") {
+				name := "`" + p.(map[string]any)["name"].(string) + "`"
+				if !strings.Contains(own, name) {
+					t.Errorf("%s does not name %s", head, name)
+				}
+				if !strings.Contains(own, "| "+name+" |") && !strings.Contains(common, "| "+name+" |") {
+					t.Errorf("nothing explains %s of %s", name, head)
+				}
+				needs := regexp.MustCompile(regexp.QuoteMeta(name) + `(?: \(\d\))? required|\| ` + regexp.QuoteMeta(name) + ` \| \w+ \| yes \|`).MatchString(own)
+				if want := p.(map[string]any)["required"] == true; needs != want {
+					t.Errorf("%s says that it requires %s: %t, want %t", head, name, needs, want)
+				}
+			}
+			var has []any
+			for _, r := range op["responses"].(map[string]any) {
+				has = append(has, list(r.(map[string]any), kwErrorCodes)...)
+			}
+			for _, c := range shared {
+				if !slices.Contains(has, any(c[1])) {
+					t.Errorf("the page says that every call answers %s, and %s does not", c[1], head)
+				}
+			}
+			if n := len(codeLink.FindAllString(own, -1)); n+len(shared) != len(has) {
+				t.Errorf("%s has %d codes of its own and %d in common, and the document has %d", head, n, len(shared), len(has))
+			}
+			for status, r := range op["responses"].(map[string]any) {
+				for _, c := range list(r.(map[string]any), kwErrorCodes) {
+					row := regexp.MustCompile(`(?m)^\| ` + status + ` .*\[` + "`" + regexp.QuoteMeta(c.(string)) + "`" + `\]`)
+					if in, of := row.MatchString(own), row.MatchString(common); in == of {
+						t.Errorf("%s: %s %s stands in its own part: %t, and in the common one: %t", head, status, c, in, of)
+					}
+				}
+			}
+		}
+	}
+	if own := part("### `POST /api/jobs`", "##"); !strings.Contains(own, "as one call wants it") {
+		t.Errorf("the one call that takes a header in a way of its own lost the row:\n%s", own)
+	}
+	if own := part("### `GET /api/events`", "##"); !strings.Contains(own, "`Client-Version` (2)") || !strings.Contains(common, "| `Client-Version` (2) |") {
+		t.Errorf("a call that takes a header in the second way does not say so:\n%s", own)
+	}
+}
+
+// With one call nothing is in common.
+func TestReferenceOfOneCallHasNothingInCommon(t *testing.T) {
+	d := refDoc(t)
+	d["paths"] = map[string]any{"/api/jobs": map[string]any{"post": refAt(d, "paths", "/api/jobs", "post")}}
+	md, err := refMD(refEncode(t, d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(md, "In common") || !strings.Contains(md, "| `Account-Expect` |") || !strings.Contains(md, "[`internal_error`](#errors)") {
+		t.Errorf("the page of one call:\n%s", md)
+	}
+}

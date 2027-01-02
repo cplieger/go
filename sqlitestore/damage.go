@@ -26,6 +26,28 @@ func damagedSince(path string, mark int64) (since time.Time) {
 	return since
 }
 
+// knownDamaged is since when a closed file is known to be damaged, or zero.
+func knownDamaged(path string) (since time.Time) {
+	mark, err := markOf(path)
+	if err != nil {
+		return since
+	}
+	return damagedSince(path, mark)
+}
+
+// noteAlong takes what is known of a file over to its copy, which has the same damage.
+func noteAlong(from, to string) error {
+	since := knownDamaged(from)
+	if since.IsZero() {
+		return nil
+	}
+	mark, err := markOf(to)
+	if err != nil {
+		return plain(err)
+	}
+	return put(strings.NewReader(fmt.Sprintln(mark, since.UnixMilli())), noteOf(to))
+}
+
 // found keeps what a check has found.
 func (d *DB) found(problems []string) {
 	d.mu.Lock()

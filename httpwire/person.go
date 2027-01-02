@@ -15,13 +15,26 @@ import (
 // a PersonOnly row's actions need none. It reads the row's scope and mark
 // from ctx: without the scope, as in Admit, it answers internal_error,
 // logged; without the mark, as in the RefusalAuditor's, nothing is issued.
+// It refuses every API key: see [RequirePersonOrKey].
 func RequirePerson(ctx context.Context, action string) error {
+	return require(ctx, action, false)
+}
+
+// RequirePersonOrKey is [RequirePerson] for an action that somebody can give an
+// API key the right for, such as sending a stored password to a new address.
+// It asks the guard's [KeyActionGuard] about a key, and a guard that is none
+// refuses each of them.
+func RequirePersonOrKey(ctx context.Context, action string) error {
+	return require(ctx, action, true)
+}
+
+func require(ctx context.Context, action string, orKey bool) error {
 	s := scopeOf(ctx)
 	if s == nil {
 		logErrorContext(ctx, "httpwire.person.scope_missing", "detail", "RequirePerson was called with a context that belongs to no row, so it answered internal_error: call it in the handler of a row that the guard admits, with the context the handler got.", "action_bytes", len(action))
 		return &Error{Code: CodeInternalError}
 	}
-	if e, _ := s.person(ctx, action); e != nil {
+	if e, _ := s.person(ctx, action, orKey); e != nil {
 		return e
 	}
 	return nil
@@ -51,8 +64,8 @@ func AtFields(ctx context.Context, err error, paths ...string) error {
 	return at
 }
 
-func (s *scope) person(ctx context.Context, action string) (*Error, errcode.Code) {
-	e, refused, byGuard := s.decide(ctx, action)
+func (s *scope) person(ctx context.Context, action string, orKey bool) (*Error, errcode.Code) {
+	e, refused, byGuard := s.decide(ctx, action, orKey)
 	if e != nil {
 		markIn(ctx).issue(e, byGuard)
 	}
@@ -65,7 +78,7 @@ func (s *scope) person(ctx context.Context, action string) (*Error, errcode.Code
 // the binder's other than internal_error, standing for that refusal's
 // code. A guard answer the binder issued keeps its issued code, reason and
 // provenance, in a fresh copy that shares Detail.
-func (s *scope) decide(ctx context.Context, action string) (e *Error, refused errcode.Code, byGuard bool) {
+func (s *scope) decide(ctx context.Context, action string, orKey bool) (e *Error, refused errcode.Code, byGuard bool) {
 	a, ep := s.api, s.ep
 	if !slices.Contains(ep.PersonActions, action) {
 		// An unlisted action may come from the request, so only its length
@@ -73,12 +86,7 @@ func (s *scope) decide(ctx context.Context, action string) (e *Error, refused er
 		a.log().ErrorContext(ctx, "httpwire.person.action_undeclared", "detail", "RequirePerson was called with an action that the row does not list, so it answered internal_error: pass one of the PersonActions of the row.", "row", ep.Name, "action_bytes", len(action))
 		return &Error{Code: CodeInternalError}, CodeInternalError, false
 	}
-	var err error
-	if s.p.kind != ShapeSession {
-		err = &Error{Code: CodePersonRequired, Message: "this action needs a signed-in session"}
-	} else if pg, ok := a.o.guard.(PersonGuard); ok {
-		err, byGuard = pg.Person(ctx, action), true
-	}
+	byGuard, err := s.askGuard(ctx, action, orKey)
 	if err == nil {
 		return nil, "", false
 	}
@@ -106,4 +114,25 @@ func (s *scope) decide(ctx context.Context, action string) (e *Error, refused er
 		e.Reason = action
 	}
 	return e, e.Code, byGuard
+}
+
+// askGuard is what the guard says of the caller, and person_required for one
+// it is not asked about.
+func (s *scope) askGuard(ctx context.Context, action string, orKey bool) (byGuard bool, err error) {
+	says := "this action needs a signed-in session"
+	switch g := s.api.o.guard; s.p.kind {
+	case ShapeSession:
+		if pg, ok := g.(PersonGuard); ok {
+			return true, pg.Person(ctx, action)
+		}
+		return false, nil
+	case ShapeKey:
+		if kg, ok := g.(KeyActionGuard); ok && orKey {
+			if kg.KeyMay(ctx, action) {
+				return false, nil
+			}
+			says = "this action needs a signed-in session, or an API key with the right for it"
+		}
+	}
+	return false, &Error{Code: CodePersonRequired, Message: says}
 }

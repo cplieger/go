@@ -16,6 +16,8 @@ type cfg struct {
 	modeSet      bool
 	dataMode     bool
 	recursive    bool
+	expectSet    bool
+	expect       os.FileInfo // with expectSet: the file a write replaces, nil for none
 	// logNames lets a log line carry the operation's names, set only where
 	// they are relative to a root the caller opened: the absolute-path
 	// family's names are pieces of the caller's own path.
@@ -100,6 +102,17 @@ func WithDataMode(mode os.FileMode) WriteOption {
 	return writeOption(func(c *cfg) {
 		c.mode, c.modeSet, c.dataMode = mode, true, true
 	})
+}
+
+// WithExpected makes a write replace only the file the caller has seen: seen, from the open
+// file it read or from an Lstat of the name, or nothing at all where seen is nil. The write
+// looks at the name once more directly before its rename. Where another file lies there, or the
+// same one with something written to it since, it answers ErrRaced and leaves it alone. Use it
+// where a person or another program can put a file there that must not be lost. Nothing locks
+// the name between that look and the rename, which follow each other at once. Where nothing may
+// be there, a filesystem with hard links refuses a taken name in one step.
+func WithExpected(seen os.FileInfo) WriteOption {
+	return writeOption(func(c *cfg) { c.expectSet, c.expect = true, seen })
 }
 
 // WithMkdirMode creates missing parent directories at mode before writing;

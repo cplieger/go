@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -66,10 +67,10 @@ func TestState_conditions(t *testing.T) {
 	}
 	defer func() { _ = os.Rename(c.Dir+"-away", c.Dir) }()
 	gone, err := d.State(t.Context())
-	if err == nil || !reflect.DeepEqual(gone.Unasked, []string{sqlitestore.CondFull, sqlitestore.CondNearFull, sqlitestore.CondDiskLow}) {
-		t.Errorf("State() without its folder: %v and nothing told of %v, want an error and what goes by a size", err, gone.Unasked)
+	if err != nil || gone.Why == nil || !reflect.DeepEqual(gone.Unasked, []string{sqlitestore.CondFull, sqlitestore.CondNearFull, sqlitestore.CondDiskLow, sqlitestore.CondLogLong}) {
+		t.Errorf("State() without its folder: %v, %v and nothing told of %v, want no error, a reason and what goes by a size", err, gone.Why, gone.Unasked)
 	}
-	if got := codes(t, gone.Conditions); !slices.Equal(got, []string{sqlitestore.CondGone}) {
+	if got := codes(t, gone.Conditions); !slices.Equal(got, []string{sqlitestore.CondGone}) || !gone.Conditions[0].Unhealthy || near.Unhealthy {
 		t.Errorf("State() without its folder has %v, want %s", got, sqlitestore.CondGone)
 	}
 	if err := os.Rename(c.Dir+"-away", c.Dir); err != nil {
@@ -77,6 +78,57 @@ func TestState_conditions(t *testing.T) {
 	}
 	if back := state(t, d); !reflect.DeepEqual(back.Conditions, first.Conditions) {
 		t.Errorf("State() a second later, with its folder, has %+v, want what it had: %+v", back.Conditions, first.Conditions)
+	}
+}
+
+// One of two files does not open. The app says so by its name and why, and what is wrong with the
+// other one too.
+func TestSet_conditions(t *testing.T) {
+	for reason, spoil := range map[string]func(p string) error{
+		"damaged":   func(p string) error { return os.WriteFile(p, []byte(strings.Repeat("no database ", 1000)), 0o600) },
+		"newer":     func(string) error { return nil },
+		"missing":   os.Remove,
+		"log_alone": func(p string) error { return errors.Join(os.Remove(p), os.WriteFile(p+"-wal", []byte("saves"), 0o600)) },
+		"other":     func(p string) error { return errors.Join(os.Remove(p), os.Symlink(p, p)) }, // it leads to itself
+	} {
+		t.Run(reason, func(t *testing.T) {
+			c := config(t, file("notes", people[0]), file("people", people...))
+			s := create(t, c)
+			if all, unasked, err := s.Conditions(t.Context()); all != nil || unasked != nil || err != nil {
+				t.Errorf("Conditions() of a store in order = %v, %v, %v, want nothing", all, unasked, err)
+			}
+			closed(t, s)
+			if reason == "newer" {
+				next := c
+				next.Files = []sqlitestore.File{file("notes", people[0], sqlitestore.Step{SQL: "create table more(id int) strict"}), c.Files[1]}
+				closed(t, open(t, next))
+			}
+			if err := spoil(filepath.Join(c.Dir, "notes.db")); err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now().Truncate(time.Second)
+			s = open(t, c)
+			d := db(t, s, "people")
+			if err := d.Limit(t.Context(), state(t, d).Bytes); err != nil {
+				t.Fatal(err)
+			}
+			all, unasked, err := s.Conditions(t.Context())
+			if got := codes(t, all); !slices.Equal(got, []string{sqlitestore.CondUnreadable, sqlitestore.CondFull}) || unasked != nil || err != nil {
+				t.Fatalf("Conditions() has %v, nothing told of %v, %v, want %s and %s", got, unasked, err, sqlitestore.CondUnreadable, sqlitestore.CondFull)
+			}
+			if got, _ := all[0].Facts.Text("reason"); got != reason || all[0].ID != "notes" || all[0].Since.Before(start) || !all[0].Unhealthy || all[1].Unhealthy {
+				t.Errorf("the conditions = %+v, want notes, since its opening, as %s, and it alone red", all, reason)
+			}
+			ctx, stop := context.WithCancel(t.Context())
+			stop()
+			if all, unasked, err := s.Conditions(ctx); !slices.Equal(codes(t, all), []string{sqlitestore.CondUnreadable}) || len(unasked) == 0 || !errors.Is(err, context.Canceled) {
+				t.Errorf("Conditions() of a caller that gives up = %v, nothing told of %v, %v, want the file that did not open still", all, unasked, err)
+			}
+			closed(t, s)
+			if all, unasked, err := s.Conditions(t.Context()); all != nil || !slices.Equal(unasked, sqlitestore.ConditionCodes().Names()) || !errors.Is(err, sqlitestore.ErrClosed) {
+				t.Errorf("Conditions() of a closed store = %v, nothing told of %v, %v, want all codes and %v", all, unasked, err, sqlitestore.ErrClosed)
+			}
+		})
 	}
 }
 
@@ -97,5 +149,25 @@ func TestState_unknownSize(t *testing.T) {
 	left = 100 << 20
 	if s, _ = d.State(ctx); !slices.Equal(codes(t, s.Conditions), []string{sqlitestore.CondDiskLow}) {
 		t.Errorf("State() has %v with 100 MB left, want %s for a file of any size", s.Conditions, sqlitestore.CondDiskLow)
+	}
+}
+
+// A store that is closed has no state, also when its last save has ended in doubt.
+func TestState_closed(t *testing.T) {
+	for name, doubt := range map[string]bool{"in order": false, "after a save whose end nobody knows": true} {
+		t.Run(name, func(t *testing.T) {
+			s := create(t, config(t, file("app", people...)))
+			d := db(t, s, "app")
+			if doubt {
+				defer testhook.Set(d, testhook.Hooks{Commit: func(func() error) error { return errors.New("the disk is gone") }})()
+				if err := add(d, "a"); !errors.Is(err, sqlitestore.ErrUnknown) {
+					t.Fatal(err)
+				}
+			}
+			closed(t, s)
+			if _, err := d.State(t.Context()); !errors.Is(err, sqlitestore.ErrClosed) {
+				t.Errorf("State() of a closed store error = %v, want %v", err, sqlitestore.ErrClosed)
+			}
+		})
 	}
 }

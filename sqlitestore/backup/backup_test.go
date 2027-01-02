@@ -283,6 +283,111 @@ func TestRun_oldOnesGo(t *testing.T) {
 	}
 }
 
+// The command on the server makes backups by hand and removes none. The app makes none by hand,
+// and its night removes those beyond the number, with the nightly backups switched off too.
+func TestRun_aNightRemovesWhatTheCommandHasMade(t *testing.T) {
+	for name, nightly := range map[string]int{"nightly backups": 2, "none in the night": backup.None} {
+		t.Run(name, func(t *testing.T) {
+			keep := false
+			a := newApp(t, func(c *backup.Config) {
+				c.Keep = map[string]backup.Keep{"notes": {Nightly: nightly, ByHand: 2, ByKey: backup.None}, "accounts": none}
+				c.KeepAll = func() bool { return keep }
+			})
+			c := a.c
+			c.KeepAll = func() bool { return true }
+			command, err := backup.New(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 4 {
+				if _, err := command.Run(t.Context(), backup.ByHand, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var all []string
+			for _, x := range a.list(t) {
+				all = append(all, x.Name)
+			}
+			night := func(want []string) {
+				t.Helper()
+				if _, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, x := range a.list(t) {
+					if x.Why == backup.ByHand {
+						got = append(got, x.Name)
+					}
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("a night has left %v by hand, want %v", got, want)
+				}
+			}
+			keep = true
+			night(all)
+			keep = false
+			night(all) // for a day more
+			a.start(t) // without a look nothing was written down
+			night(all[:2])
+			night(all[:2])
+		})
+	}
+}
+
+// Somebody wants no more backups by hand and switches them off. Those that are there stay until
+// they remove them: no night may read that as "keep none".
+func TestRun_aNightLeavesAKindThatIsSwitchedOff(t *testing.T) {
+	a := newApp(t, func(c *backup.Config) {
+		c.Keep = map[string]backup.Keep{"notes": {ByHand: 3}, "accounts": none}
+	})
+	for range 3 {
+		a.run(t, backup.ByHand)
+	}
+	if err := a.b.SetKeep(map[string]backup.Keep{"notes": {Nightly: 1, ByHand: backup.None, ByKey: backup.None}, "accounts": none}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		a.run(t, backup.Nightly)
+	}
+	n := 0
+	for _, x := range a.list(t) {
+		if x.Why == backup.ByHand {
+			n++
+		}
+	}
+	if n != 3 {
+		t.Errorf("%d backups by hand are left, want all 3", n)
+	}
+}
+
+// Nobody can sign in, so nobody could take a low number back. All backups stay until they can.
+func TestRun_keepsAllWhileNobodyCanComeIn(t *testing.T) {
+	locked := true
+	a := newApp(t, func(c *backup.Config) {
+		c.Keep = map[string]backup.Keep{"notes": {ByHand: 1}, "accounts": {ByHand: backup.None}}
+		c.KeepAll = func() bool { return locked }
+	})
+	count := func() int {
+		t.Helper()
+		f, err := a.b.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(f.Backups)
+	}
+	for range 3 {
+		a.run(t, backup.ByHand)
+	}
+	if n := count(); n != 3 {
+		t.Errorf("%d backups are left, want all 3", n)
+	}
+	locked = false
+	a.run(t, backup.ByHand)
+	if n := count(); n != 4 {
+		t.Errorf("%d backups are left right after somebody can sign in again, want all 4", n)
+	}
+}
+
 func TestRun_twoStoresInOneFolder(t *testing.T) {
 	one := func(c *backup.Config) { c.Keep = map[string]backup.Keep{"notes": {Nightly: 1}, "accounts": none} }
 	a, b := newApp(t, one), newApp(t, one)
@@ -402,6 +507,40 @@ func TestNext(t *testing.T) {
 	}
 	if s := a.b.State(made.Add(time.Minute)); len(s.Conditions) != 0 {
 		t.Errorf("right after a backup: %v", s.Conditions)
+	}
+}
+
+// After a loss a person chooses from the backups that are left. Those of the empty store would
+// stand on top of them.
+func TestRun_noNightBeforeTheChoiceAfterALoss(t *testing.T) {
+	a := newApp(t, nil)
+	if err := errors.Join(a.set.Close(t.Context()), os.RemoveAll(a.c.Store.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	a.c.Store.Signs = []string{filepath.Join(filepath.Dir(a.c.Store.Dir), "notes.key")}
+	if err := os.WriteFile(a.c.Store.Signs[0], []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	if a.set, err = sqlitestore.CreateAnew(t.Context(), a.c.Store); err != nil {
+		t.Fatal(err)
+	}
+	a.start(t)
+	a.b.Next(t.Context(), time.Now(), 3)
+	if made := a.run(t, backup.Nightly); len(made) != 0 {
+		t.Errorf("a night has made %v before anybody has chosen", made)
+	}
+	if _, err := a.b.Run(t.Context(), backup.ByHand, ""); !errors.Is(err, sqlitestore.ErrLost) {
+		t.Errorf("Run() by hand before the choice error = %v, want %v", err, sqlitestore.ErrLost)
+	}
+	if s := a.b.State(time.Now().Add(72 * time.Hour)); len(s.Conditions) != 0 {
+		t.Errorf("three days later the backups say %v, want nothing", s.Conditions)
+	}
+	if err := a.set.StartFresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if made := a.run(t, backup.Nightly); len(made) != 2 {
+		t.Errorf("a night has made %v after the choice, want one of each file", made)
 	}
 }
 

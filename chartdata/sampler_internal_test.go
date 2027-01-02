@@ -342,13 +342,12 @@ func TestSamplerNeverForgetsTheBaselineOfALabelSetHoldingAPlace(t *testing.T) {
 	}
 }
 
-// A step whose sum for a series is a gap gives that series' ring no point,
-// so none of its label sets takes or renews a place at that step: a new
-// label set whose quantile is past 1e300 takes none, held label sets whose
-// gauges sum past 1e300 lose their places once their points leave the ring,
-// however often they are read, and the places they free go to new label sets
-// of held series before new series.
-func TestSamplerGivesNoPlaceForAStepWhoseSumIsAGap(t *testing.T) {
+// A held series whose sum at a step is a gap keeps the places its points
+// took, while its ring holds a value. So a label set that is new at the cap
+// waits for a place until the next step, and the drop is told. A new series
+// whose first sum is a gap takes no place, and what the cap cut off it is told
+// too.
+func TestSamplerPlacesWhereASumIsAGap(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name  string
@@ -362,6 +361,7 @@ func TestSamplerGivesNoPlaceForAStepWhoseSumIsAGap(t *testing.T) {
 		newest     map[string]float64 // each series' newest column, by key
 		want, gone []string           // the label sets holding a place, and not
 		mostSets   int
+		full       bool // the track told that it dropped something
 	}{
 		{
 			name:  "newLabelSetOfAHeldSeries",
@@ -374,52 +374,105 @@ func TestSamplerGivesNoPlaceForAStepWhoseSumIsAGap(t *testing.T) {
 				{"k/h1": {1, 1, 1}, "k/h2": {0, 1, 1}}, // a median of 5e300, a gap
 			},
 			newest: map[string]float64{"wait_seconds": math.NaN()},
-			want:   []string{"k/h1"}, gone: []string{"k/h2"},
+			want:   []string{"k/h1", "k/h2"},
 		},
 		{
-			name: "heldLabelSetsPastTheirPoints",
+			name: "whileTheRingHoldsAValue",
 			kind: measure.KindGauge,
 			gauges: []map[string]float64{
 				{"k/h1": 1, "k/h2": 1},
 				{"k/h0": 1},
 				{"k/h1": 6e299, "k/h2": 6e299}, // a sum of 1.2e300, a gap
-				{"k/h1": 6e299, "k/h2": 6e299}, // h1's and h2's points have left the ring
+				{"k/h1": 6e299, "k/h2": 6e299},
 			},
 			newest: map[string]float64{"load": math.NaN()},
-			want:   []string{"k/h0"}, gone: []string{"k/h1", "k/h2"},
+			want:   []string{"k/h0", "k/h1", "k/h2"},
 		},
 		{
-			name:  "freedPlacesAtTheCap",
+			name: "aRingOfGapsAlone",
+			kind: measure.KindGauge,
+			gauges: []map[string]float64{
+				{"k/h0": 1},
+				{"k/h1": 6e299, "k/h2": 6e299},
+				{"k/h1": 6e299, "k/h2": 6e299},
+				{"k/h1": 6e299, "k/h2": 6e299},
+			},
+			newest: map[string]float64{},
+			gone:   []string{"k/h0", "k/h1", "k/h2"},
+		},
+		{
+			name:  "atTheCap",
 			kind:  measure.KindGauge,
 			track: []TrackOption{By("key")},
 			gauges: []map[string]float64{
 				{"a/h1": 1, "a/h2": 1, "b/h1": 10}, // the three places
 				{"b/h1": 10},
 				{"b/h1": 10},
-				// a's points have left the ring and a sums past 1e300: its two
-				// places go to b's new label set, then to the new series c.
+				// a's ring holds gaps alone now, so its places are free after this
+				// step. b's new label set and the new series c are dropped.
 				{"a/h1": 6e299, "a/h2": 6e299, "b/h1": 10, "b/h2": 7, "c/h1": 3},
 			},
-			newest:   map[string]float64{"b": 17, "c": 3},
-			want:     []string{"b/h1", "b/h2", "c/h1"},
-			gone:     []string{"a/h1", "a/h2"},
+			newest:   map[string]float64{"b": 10},
+			want:     []string{"b/h1"},
+			gone:     []string{"a/h1", "a/h2", "b/h2", "c/h1"},
 			mostSets: 3,
+			full:     true,
 		},
 		{
-			name:  "aGapAfterTakingAFreedPlace",
+			name:  "atTheCapOneStepLater",
 			kind:  measure.KindGauge,
 			track: []TrackOption{By("key")},
 			gauges: []map[string]float64{
-				{"a/h1": 1, "a/h2": 1, "b/h1": 1},
-				{"b/h1": 1},
-				{"b/h1": 1},
-				// a sums past 1e300; b/h2 takes a freed place and b sums past
-				// 1e300 too, so neither takes a place and c takes one.
-				{"a/h1": 6e299, "a/h2": 6e299, "b/h1": 6e299, "b/h2": 6e299, "c/h1": 3},
+				{"a/h1": 1, "a/h2": 1, "b/h1": 10},
+				{"b/h1": 10},
+				{"b/h1": 10},
+				{"a/h1": 6e299, "a/h2": 6e299, "b/h1": 10, "b/h2": 7, "c/h1": 3},
+				{"b/h1": 10, "b/h2": 7, "c/h1": 3},
 			},
-			newest:   map[string]float64{"b": math.NaN(), "c": 3},
-			want:     []string{"b/h1", "c/h1"},
-			gone:     []string{"a/h1", "a/h2", "b/h2"},
+			newest:   map[string]float64{"b": 17, "c": 3},
+			want:     []string{"b/h1", "b/h2", "c/h1"},
+			mostSets: 3,
+			full:     true,
+		},
+		{
+			name:  "aGapOnlyForWantOfAPlace",
+			kind:  measure.KindGauge,
+			track: []TrackOption{By("key")},
+			gauges: []map[string]float64{
+				{"g/h1": 1, "g/h2": 1},
+				{"g/h1": 6e299, "g/h2": 6e299, "g/h3": -6e299}, // 6e299 with h3, which finds no place
+			},
+			newest:   map[string]float64{"g": math.NaN()},
+			want:     []string{"g/h1", "g/h2"},
+			gone:     []string{"g/h3"},
+			mostSets: 2,
+			full:     true,
+		},
+		{
+			name:  "aNewSeriesCutToAGap",
+			kind:  measure.KindGauge,
+			track: []TrackOption{By("key")},
+			gauges: []map[string]float64{
+				{"b/h1": 1},
+				{"b/h1": 1, "g/h1": 6e299, "g/h2": 6e299, "g/h3": -6e299},
+			},
+			newest:   map[string]float64{"b": 1},
+			want:     []string{"b/h1"},
+			gone:     []string{"g/h1", "g/h2", "g/h3"},
+			mostSets: 3,
+			full:     true,
+		},
+		{
+			name:  "aNewSeriesWhoseSumIsAGap",
+			kind:  measure.KindGauge,
+			track: []TrackOption{By("key")},
+			gauges: []map[string]float64{
+				{"b/h1": 1},
+				{"b/h1": 1, "g/h1": 6e299, "g/h2": 6e299},
+			},
+			newest:   map[string]float64{"b": 1},
+			want:     []string{"b/h1"},
+			gone:     []string{"g/h1", "g/h2"},
 			mostSets: 3,
 		},
 		{
@@ -435,23 +488,6 @@ func TestSamplerGivesNoPlaceForAStepWhoseSumIsAGap(t *testing.T) {
 			},
 			newest: map[string]float64{"x": math.NaN(), "y": 1},
 			want:   []string{"y/h1", "y/h2"},
-		},
-		{
-			name:  "aGapOnlyForWantOfAPlace",
-			kind:  measure.KindGauge,
-			track: []TrackOption{By("key")},
-			gauges: []map[string]float64{
-				{"a/h1": 1, "a/h2": 1, "g/h1": 1, "g/h2": 1},
-				{"g/h1": 1, "g/h2": 1},
-				{"g/h1": 1, "g/h2": 1},
-				// a sums past 1e300, a gap, and frees its places; g sums past
-				// 1e300 only until g/h3 takes one of them.
-				{"a/h1": 6e299, "a/h2": 6e299, "g/h1": 6e299, "g/h2": 6e299, "g/h3": -6e299},
-			},
-			newest:   map[string]float64{"g": 6e299},
-			want:     []string{"g/h1", "g/h2", "g/h3"},
-			gone:     []string{"a/h1", "a/h2"},
-			mostSets: 4,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -504,6 +540,9 @@ func TestSamplerGivesNoPlaceForAStepWhoseSumIsAGap(t *testing.T) {
 			}
 			if !maps.EqualFunc(newest, tc.newest, sameFloat) {
 				t.Errorf("newest columns %v, want %v", newest, tc.newest)
+			}
+			if got := s.tracks[track].capped; got != tc.full {
+				t.Errorf("told of a drop: %v, want %v", got, tc.full)
 			}
 			places := s.tracks[track].places
 			placed := func(set string) bool {

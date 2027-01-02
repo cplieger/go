@@ -2,6 +2,15 @@
 
 This page lists, newest first, each change of measure that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff measure/<old tag>..measure/<new tag> -- measure/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## The counter of ERROR lines registers in every registry
+
+`NewErrorsLogged` returns an `*ErrorsLogged`, where it was a `*LabeledCounter`. `Inc` and `MustRegister` are called as before.
+
+1. If you keep the counter in a variable or a field of the type `*measure.LabeledCounter`, write `*measure.ErrorsLogged`.
+2. If you made a counter for each registry, make one for the process, and register it in each.
+3. If a test reads it with `GatherOf`, let it use `Gather`.
+4. Remove calls of `Add`, `Delete`, `Reset` and `Declaration` on it. `Inc` alone is left, and `other` is on the page at 0 by itself.
+
 ## measure builds for Linux only
 
 measure supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.

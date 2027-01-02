@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/go/core/filesafe"
@@ -30,13 +31,14 @@ type Config struct {
 	Files []File
 	// KeepOld is how long the files stay that an update, a restore, [Back] or a reset
 	// has replaced, with everything that was deleted since. They go at the first start
-	// or change after that. Those of an older update go before when the room is
-	// needed. The zero value is 30 days.
+	// after that at which every file opens. Those of an older update go before when the
+	// room is needed. The zero value is 30 days.
 	KeepOld time.Duration
 	// Signs are what only an app that has run before leaves behind, absolute: the file with
 	// its key, and its backups where they are not in "backups" beside the live folder. For
 	// these name the folder, or their names in it when another app can have its own there:
-	// "/backups/notes-*.db". With one of them there and no store, [Create] is [ErrLost].
+	// "/backups/notes-*.db". A folder can be a star too, for each folder that is mounted there:
+	// "/backups/*/notes-*.db". With one of them there and no store, [Create] is [ErrLost].
 	Signs []string
 	// Logger takes warnings and the steps of an update. Nil is what slog.Default()
 	// is at that moment.
@@ -69,6 +71,8 @@ type Set struct {
 	goes    map[string]bool  // those it takes away
 	left    map[string]error // the files an update had to leave out, and why
 	wrote   time.Time        // the newest write to the live files, by whatever clock
+	taken   time.Time        // when it was opened
+	lost    atomic.Int64     // since when that is so and nobody has chosen how to go on, or 0
 
 	mu      sync.Mutex
 	dbs     map[string]*DB
@@ -103,7 +107,7 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	if err != nil {
 		return nil, orNotMounted(c.Dir, err)
 	}
-	s := &Set{c: c, fuse: fuse, dbs: map[string]*DB{}, errs: map[string]error{}, left: map[string]error{}, coming: map[string]bool{}, goes: map[string]bool{}}
+	s := &Set{c: c, fuse: fuse, taken: time.Now(), dbs: map[string]*DB{}, errs: map[string]error{}, left: map[string]error{}, coming: map[string]bool{}, goes: map[string]bool{}}
 	wait, cancel := context.WithTimeout(ctx, lockWait)
 	defer cancel()
 	s.lease, err = filesafe.AcquireLease(wait, filepath.Join(c.Dir, lockName))
@@ -121,43 +125,91 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	return s, nil
 }
 
+// Left names what an app that ran here before has left: the folder "backups" beside the live
+// one and a folder in it that a person has put backups into, and the files and folders of
+// [Config.Signs]. It is for the log after [ErrLost], and for a
+// setup that offers the backups while [Set.Lost] says so. An error says what could not be read,
+// with its name for [PlaceOf], and the rest is named with it too.
+func Left(ctx context.Context, c Config) (at []string, err error) {
+	own := filepath.Join(filepath.Dir(filepath.Clean(c.Dir)), "backups")
+	for _, sign := range append([]string{own, filepath.Join(own, "*", "*.db")}, c.Signs...) {
+		all, e := silent.Call(ctx, silent.Look, func() ([]string, error) { return starred(sign) })
+		err = errors.Join(err, placed(sign, e))
+		for _, p := range all {
+			is, e := silent.Call(ctx, silent.Look, func() (bool, error) { return leftAt(p, p != sign) })
+			err = errors.Join(err, placed(p, e))
+			if dir, names := filepath.Split(p); strings.Contains(names, "*") {
+				p = filepath.Clean(dir)
+			}
+			if is {
+				at = append(at, p)
+			}
+		}
+	}
+	return at, err
+}
+
 // lost looks for what a store that is gone has left. What cannot be read is no sign that
 // nothing is there.
 func (c *Config) lost(ctx context.Context) error {
-	for _, p := range append([]string{filepath.Join(filepath.Dir(filepath.Clean(c.Dir)), "backups")}, c.Signs...) {
-		is, err := silent.Call(ctx, silent.Look, func() (bool, error) { return leftAt(p) })
-		if err != nil {
-			return err
-		}
-		if is {
-			return ErrLost
+	at, err := Left(ctx, *c)
+	if len(at) > 0 {
+		return ErrLost
+	}
+	return err
+}
+
+// starred puts each folder that is there in the place of a star.
+func starred(sign string) ([]string, error) {
+	above, below, is := strings.Cut(sign, "/*/")
+	if !is {
+		return []string{sign}, nil
+	}
+	dirs, err := os.ReadDir(above)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	var all []string
+	for _, d := range dirs {
+		if d.Name() != "lost+found" && !d.Type().IsRegular() {
+			all = append(all, filepath.Join(above, d.Name(), below))
 		}
 	}
-	return nil
+	return all, plain(err)
 }
 
 // leftAt reports a file, or a folder that has backups or names the one that does. Other
-// things can lie in an empty folder of a NAS or a new disk.
-func leftAt(p string) (bool, error) {
+// things can lie in an empty folder of a NAS or a new disk. shared is a folder that can be another
+// app's: then it may be closed to this one, and can name the folder of that one.
+func leftAt(p string, shared bool) (is bool, err error) {
 	ours := func(name string) bool { return filepath.Ext(name) == ".db" }
 	if dir, names := filepath.Split(p); strings.Contains(names, "*") {
 		p, ours = dir, func(name string) bool { is, _ := filepath.Match(names, name); return is }
 	}
 	st, err := os.Stat(p)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) { // a link to a disk that is away is left, too
+		_, err = os.Lstat(p)
+		return err == nil, nil
+	}
+	if err == nil && !st.IsDir() {
+		return true, nil
+	}
+	var all []fs.DirEntry
+	if err == nil {
+		all, err = os.ReadDir(p)
+	}
+	if shared && errors.Is(err, fs.ErrPermission) {
 		return false, nil
 	}
-	if err != nil || !st.IsDir() {
-		return err == nil, plain(err)
-	}
-	all, err := os.ReadDir(p)
 	for _, e := range all {
-		is := e.Name() == "elsewhere"
-		if ours(e.Name()) {
-			is, err = isSQLite(filepath.Join(p, e.Name()))
+		one := !shared && e.Name() == "elsewhere"
+		if ours(e.Name()) && !e.IsDir() {
+			var failed error
+			one, failed = isSQLite(filepath.Join(p, e.Name()))
+			err = errors.Join(err, failed)
 		}
-		if is || err != nil {
-			return is, plain(err)
+		if one {
+			return true, nil
 		}
 	}
 	return false, plain(err)
@@ -182,7 +234,7 @@ func isSQLite(p string) (bool, error) {
 // storeIn lists what a folder holds of a store.
 func storeIn(dir string) ([]string, error) {
 	return list(dir, func(name string) bool {
-		return numberOf(name) > 0 || strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".db-wal")
+		return numberOf(name) > 0 || strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".db-wal") || strings.HasSuffix(name, ".db-shm")
 	})
 }
 
@@ -257,6 +309,9 @@ func (f *File) valid() error {
 		if i := slices.IndexFunc(p.Secret, func(s string) bool { t, col, _ := strings.Cut(s, "."); return t == "" || col == "" }); i >= 0 {
 			return fmt.Errorf("%w: a secret is named table.column, not %q", ErrConfig, p.Secret[i])
 		}
+		if i := slices.IndexFunc(p.NotBack, func(t string) bool { return !slices.Contains(p.NoBackup, t) }); i >= 0 {
+			return fmt.Errorf("%w: NotBack of %q names %q, which a restore would bring back: name it in NoBackup too", ErrConfig, p.Name, p.NotBack[i])
+		}
 	}
 	return nil
 }
@@ -270,8 +325,8 @@ func (f *File) valid() error {
 func Create(ctx context.Context, c Config) (*Set, error) { return create(ctx, c, false) }
 
 // CreateAnew is [Create] beside a backup or a key of a store that is gone: for an app whose
-// setup shows the backups first to whoever sets it up, or that a person has told to begin
-// with nothing.
+// setup shows the backups first to whoever sets it up. [Set.Lost] says so then, until that
+// person has chosen.
 func CreateAnew(ctx context.Context, c Config) (*Set, error) { return create(ctx, c, true) }
 
 func create(ctx context.Context, c Config, anew bool) (*Set, error) {
@@ -284,11 +339,12 @@ func create(ctx context.Context, c Config, anew bool) (*Set, error) {
 		s.release()
 		return nil, cmp.Or(err, ErrExists)
 	}
-	if !anew { // take has undone what a power cut left of a restore
-		if err = c.lost(ctx); err != nil {
-			s.release()
-			return nil, err
-		}
+	if err = c.lost(ctx); err != nil && !anew { // take has undone what a power cut left of a restore
+		s.release()
+		return nil, err
+	}
+	if err != nil { // also when a sign cannot be read
+		s.lost.Store(time.Now().UnixMilli())
 	}
 	files := make([]changed, len(c.Files))
 	for i, f := range c.Files {
@@ -297,6 +353,9 @@ func create(ctx context.Context, c Config, anew bool) (*Set, error) {
 	err = s.change(change{By: byBirth, Files: files}, func(string) error { return s.build(ctx, files) })
 	if err == nil {
 		err = s.openAll(ctx)
+	}
+	if err == nil {
+		err = s.learnLost(ctx)
 	}
 	return s.orClose(ctx, err)
 }
@@ -316,7 +375,16 @@ func Open(ctx context.Context, c Config) (*Set, error) {
 		err = orNotMounted(c.Dir, s.nothing())
 	}
 	if err == nil {
+		err = s.learnLost(ctx)
+	}
+	if err == nil {
 		err = s.update(ctx)
+	}
+	if err == nil {
+		err = s.learnLost(ctx)
+	}
+	if err == nil {
+		s.dropOld()
 	}
 	return s.orClose(ctx, err)
 }
@@ -479,6 +547,34 @@ func FileOf(err error) string {
 		return e.name
 	}
 	return ""
+}
+
+// PlaceOf is the folder or the file that [Left], and so [Create], could not look into, and empty
+// for any other error. What was there before nobody can say then, so no store is made.
+func PlaceOf(err error) string {
+	if e, is := errors.AsType[*placeError](err); is {
+		return e.place
+	}
+	return ""
+}
+
+type placeError struct {
+	place string
+	err   error
+}
+
+func (e *placeError) Error() string { return e.place + ": " + e.err.Error() }
+func (e *placeError) Unwrap() error { return e.err }
+
+// placed names what a sign stands for: the folder above the names of files, or above a star.
+func placed(sign string, err error) error {
+	if err == nil {
+		return nil
+	}
+	for strings.Contains(sign, "*") {
+		sign = filepath.Dir(sign)
+	}
+	return &placeError{sign, err}
 }
 
 // fileError is about one file, such as damage that shows only while it is changed as a whole.

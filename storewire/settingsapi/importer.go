@@ -90,7 +90,7 @@ func (i *Importer) Import(ctx context.Context, read func(ctx context.Context, s 
 	if e := i.May(saving); e != nil { // read can have taken minutes
 		return out, refused(e)
 	}
-	in, err := s.bringIn(saving, b, noKey)
+	in, err := s.bringIn(saving, b, "", noKey)
 	if err != nil {
 		return out, refused(err)
 	}

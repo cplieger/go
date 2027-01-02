@@ -131,6 +131,27 @@ func TestReferenceCompleteness(t *testing.T) {
 	}
 }
 
+// A code can have reasons of which the row lists none, or some.
+func TestReferenceReasonsNotListed(t *testing.T) {
+	d := refDoc(t)
+	refAt(d, "paths", "/api/jobs", "post")["x-reasons"] = map[string]any{
+		"forge_unreachable": map[string]any{"open": true},
+		"job_refused":       map[string]any{"listed": []any{"busy", "late"}, "open": true},
+	}
+	page, err := refHTML(refEncode(t, d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"<td><code>forge_unreachable</code></td><td>reasons not listed here</td>",
+		"<td><code>job_refused</code></td><td><code>busy</code>, <code>late</code>, and reasons not listed here</td>",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %s", want)
+		}
+	}
+}
+
 func TestReferenceRecency(t *testing.T) {
 	for form, want := range map[string]string{"step_up": ", after a recent step-up", "full_sign_in": ", after a recent full sign-in"} {
 		t.Run(form, func(t *testing.T) {

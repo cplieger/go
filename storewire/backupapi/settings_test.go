@@ -601,6 +601,80 @@ func TestAKeySetsTheBackups(t *testing.T) {
 	}
 }
 
+// Somebody gives a key the right for the backups, and an agent does with it all that they
+// could do themselves. Without that right it sets them up and removes none.
+func TestAKeyWithTheRightForTheBackups(t *testing.T) {
+	a := newApp(t, func(c *backupapi.Config) { c.Restore = keys })
+	key := []string{"Authorization", "Bearer made-up", "Account-Expect", ""}
+	byHand := func(n string, by ...string) answer {
+		tag := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", "")).Tag
+		return a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":2,"nightly":7,"by_hand":`+n+`,"by_key":3}}`, append([]string{"If-Match", `"` + tag + `"`}, by...)...)
+	}
+	confirm := func(by ...string) answer {
+		tag := as[settingsapi.Sections](t, http.StatusOK, a.call(t, http.MethodGet, "settings/sections", "")).Tag
+		return a.call(t, http.MethodPost, "settings/confirm", "", append([]string{"If-Match", `"` + tag + `"`}, by...)...)
+	}
+	askAgain := func() {
+		t.Helper()
+		db, err := a.set.DB("app")
+		if err == nil {
+			err = db.Save(t.Context(), settingsapi.AskAgain)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, second := string(a.made(t).Run), string(a.made(t).Run)
+	askAgain()
+
+	a.lacks = "admin"
+	for what, got := range map[string]answer{"fewer": byHand("6", key...), "none": byHand("0", key...), "a yes to what is deleted": confirm(key...)} {
+		if got.code != settingsapi.CodeRightMissing || got.reason != "admin" {
+			t.Errorf("%s by a key without the right: %d %s", what, got.status, got.body)
+		}
+	}
+	for what, got := range map[string]answer{
+		"a deletion": a.call(t, http.MethodDelete, "backups/runs/"+first, "", key...),
+		"a restore":  a.call(t, http.MethodPost, "backups/restore", `{"run":"`+first+`"}`, key...),
+	} {
+		if got.code != "auth_forbidden" {
+			t.Errorf("%s by a key without the right: %d %s", what, got.status, got.body)
+		}
+	}
+	if got := byHand("8", key...); got.status != http.StatusOK || a.confirmed(t) || len(a.runs(t)) != 2 {
+		t.Errorf("more by a key without the right: %d %s", got.status, got.body)
+	}
+
+	a.lacks = "nothing"
+	if got := byHand("0", key...); got.status != http.StatusOK {
+		t.Errorf("none by a key: %d %s", got.status, got.body)
+	}
+	a.lacks = "admin"
+	if got := byHand("7", key...); got.code != settingsapi.CodeRightMissing || got.reason != "admin" {
+		t.Errorf("a kind on again by a key without the right: %d %s", got.status, got.body)
+	}
+	a.lacks = "nothing"
+	for _, n := range []string{"7", "6"} {
+		if got := byHand(n, key...); got.status != http.StatusOK {
+			t.Errorf("%s by hand by a key: %d %s", n, got.status, got.body)
+		}
+	}
+	if got := confirm(key...); got.status != http.StatusNoContent || !a.confirmed(t) {
+		t.Errorf("a yes by a key: %d %s", got.status, got.body)
+	}
+	if got := a.call(t, http.MethodDelete, "backups/runs/"+first, "", key...); got.status != http.StatusNoContent || len(a.runs(t)) != 1 {
+		t.Errorf("a deletion by a key: %d %s", got.status, got.body)
+	}
+	if len(a.asked) != 0 {
+		t.Errorf("the guard was asked for a person: %v", a.asked)
+	}
+	a.old = true
+	if got := byHand("5"); got.code != "auth_forbidden" {
+		t.Errorf("fewer by a person who has signed in long ago: %d %s", got.status, got.body)
+	}
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+second+`"}`, key...))
+}
+
 // Where a deletion asks for a right alone, a key with it saves, and one without it does not.
 func TestAKeyDeletesWithTheRightForIt(t *testing.T) {
 	a := newApp(t)

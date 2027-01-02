@@ -46,6 +46,10 @@ type Condition struct {
 	Seen time.Time `json:"seen,omitzero"`
 	// Facts are the condition's typed facts, as its code's FactSpecs declare.
 	Facts Facts `json:"facts,omitempty"`
+	// Unhealthy makes ConditionLog.Checks fail while the condition stands, for a fault of the
+	// machine the app runs on: it cannot write to a folder it needs, or its own data does not
+	// open. A service that is away or refuses a key is none. The client does not see it.
+	Unhealthy bool `json:"-"`
 }
 
 // FactKind is the kind of value a fact holds.
@@ -192,6 +196,8 @@ type Code struct {
 	Facts []FactSpec `json:"facts"`
 	// Meaning is one sentence for the API reference, not for the UI.
 	Meaning string `json:"meaning"`
+	// unhealthy is Condition.Unhealthy for every condition of a code that health itself gives.
+	unhealthy bool
 }
 
 // Codes is an app's closed list of condition codes, the one list its derive

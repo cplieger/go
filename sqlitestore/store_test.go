@@ -294,8 +294,8 @@ func TestClose_waits(t *testing.T) {
 	<-inside
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	if err := s.Close(ctx); !errors.Is(err, sqlitestore.ErrBusy) {
-		t.Errorf("Close() beside a read error = %v, want %v", err, sqlitestore.ErrBusy)
+	if err := s.Close(ctx); !errors.Is(err, sqlitestore.ErrBusy) || !strings.Contains(err.Error(), "app still has 1 read for ") {
+		t.Errorf("Close() beside a read error = %v, want %v and what is open", err, sqlitestore.ErrBusy)
 	}
 	if err := add(d, "late"); !errors.Is(err, sqlitestore.ErrClosed) {
 		t.Errorf("Save() after Close() error = %v, want %v", err, sqlitestore.ErrClosed)

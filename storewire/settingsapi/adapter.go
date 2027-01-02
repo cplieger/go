@@ -25,10 +25,11 @@ type Set struct {
 	Settings *settings.Settings
 	// File gives the open file, or why it is not open. It is asked for each call.
 	File func() (*sqlitestore.DB, error)
-	// May says whether whoever makes the call has a right. It is needed only where
-	// a section or a table asks for another right than the set's.
+	// May says whether whoever makes the call has a right. A set needs it where Read and Save
+	// ask for two rights, or a section or a table for another one.
 	May func(ctx context.Context, right string) bool
-	// Who is the name that stands in the history for whoever makes the call.
+	// Who is the name that stands in the history for whoever makes the call. An API key stands
+	// beside its person, "owner@example.org (API key Setup)", since one can have several.
 	Who func(ctx context.Context) string
 	// Saving is asked first in every write of the set, inside it and before
 	// anything is read or written: a save, a save that is sent again, and a file,
@@ -38,6 +39,14 @@ type Set struct {
 	// it, nor does a file that this version cannot read, and the app's own calls
 	// for a section with OwnCalls ask it themselves.
 	Saving func(ctx context.Context, tx *sqlitestore.Tx) error
+	// Noted hears of every change of a section, in the same step as the save or the file that
+	// makes it, for a log that must not miss one, such as who has changed a trusted proxy.
+	// changed are the fields with a new value as the history has them, a secret as
+	// "secrets.password", and with " (kept)" behind it where it goes on with another address. It
+	// runs after the section's own Saved, and not where nothing has changed. It writes with tx
+	// alone, since the write can still be taken back, and its error does that. The app's own
+	// calls for a section with OwnCalls write their line themselves.
+	Noted func(ctx context.Context, tx *sqlitestore.Tx, section string, changed []string) error
 	// Landed runs after each save and each file that is on the disk, before it is
 	// answered, so that the app goes by the new values when the page hears of
 	// them. It reads what is there now and takes it over, also when that is what
@@ -81,7 +90,8 @@ const landingEnds = 30 * time.Second
 // Table is a table of the app that belongs to its settings, such as its
 // connections, each with a secret of its own.
 type Table struct {
-	// Take puts the rows of a file into the table.
+	// Take puts the rows of a file into the table. It writes through tx alone, since a check
+	// of a file runs it too and takes everything back.
 	Take settings.TakeRows
 	// Give says what the rows look like in a file, where the table's own columns would say
 	// nothing on another machine, such as the number of a row in another table. Take gets
@@ -229,6 +239,9 @@ func (s *Set) rights() error {
 		return append(all, right)
 	}
 	var errs []error
+	if s.May == nil && s.Read.Scope != s.Save.Scope {
+		errs = append(errs, errors.New("Read and Save ask for two rights, so the set needs May: a check says what is stored, and asks whether whoever may save may read it"))
+	}
 	for _, p := range s.sections {
 		s.readAll = add(s.readAll, p.readRight, s.Read.Scope)
 		if !p.local {
@@ -318,6 +331,14 @@ func (s *Set) write(ctx context.Context, do func(context.Context, *sqlitestore.T
 		}
 		return err
 	})
+}
+
+// noted tells the app of a change of the section name.
+func (s *Set) noted(ctx context.Context, tx *sqlitestore.Tx, name string, changed []string) error {
+	if s.Noted == nil || len(changed) == 0 {
+		return nil
+	}
+	return s.Noted(ctx, tx, name, changed)
 }
 
 // land lets the app take over what is on the disk.

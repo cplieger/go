@@ -116,14 +116,15 @@ func (h *home) file() (*sqlitestore.DB, error) {
 // ownerAlone is what accesswire/signin asks for a save.
 var ownerAlone = httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "owner", PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}
 
-func newHome(t *testing.T) *home {
+func newHome(t *testing.T, save ...httpwire.Access) *home {
 	t.Helper()
 	h := &home{t: t}
+	save = append(save, ownerAlone)
 	quiet := slog.New(slog.DiscardHandler)
 	log, rec := capture.New()
 	h.log = rec
 	var err error
-	h.section, err = reachapi.New(&reachapi.Config{File: h.file, Names: h.names, Save: ownerAlone, Logger: log})
+	h.section, err = reachapi.New(&reachapi.Config{File: h.file, Names: h.names, Save: save[0], Logger: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,6 +158,7 @@ func newHome(t *testing.T) *home {
 	adapter, err := settingsapi.Adapter(settingsapi.Set{
 		Name: "settings", Settings: all, File: h.file, Read: session, Save: session,
 		Who: func(context.Context) string { return "ada" }, Rows: []settingsapi.Row{h.section.Row()},
+		May:    func(context.Context, string) bool { return true },
 		Landed: h.section.Apply,
 	})
 	if err != nil {
@@ -174,8 +176,12 @@ func newHome(t *testing.T) *home {
 	for i := range adapter.Endpoints {
 		rows[i] = adapter.Endpoints[i].Name
 	}
+	schemes := []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}}
+	if slices.Contains(save[0].Schemes, "key") {
+		schemes = append(schemes, httpwire.Scheme{Name: "key", Kind: httpwire.SchemeBearer})
+	}
 	api, err := httpwire.New(&httpwire.Table{
-		Prefix: "/api", Catalog: catalog, Schemes: []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}},
+		Prefix: "/api", Catalog: catalog, Schemes: schemes,
 		Adapters: []httpwire.AdapterUse{{Adapter: adapter, Mount: rows}},
 	}, nil, httpwire.WithKeyRate(keys), httpwire.WithLogger(quiet), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)), httpwire.WithGuard(h),
 		httpwire.WithSealer(seal), httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:1" }))
@@ -347,6 +353,21 @@ func (h *home) write(at, value string) {
 	}
 }
 
+// stored is the section as it stands in the file.
+func (h *home) stored() (body string) {
+	h.t.Helper()
+	db, err := h.set.DB("app")
+	if err == nil {
+		err = db.Read(h.t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			return tx.QueryRowContext(ctx, "select body from settings_sections where name = 'reach'").Scan(&body)
+		})
+	}
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return body
+}
+
 func (h *home) monitoring(host string) int {
 	h.t.Helper()
 	req, err := http.NewRequestWithContext(h.t.Context(), http.MethodGet, "http://"+h.ports.Addrs().Ops+"/healthz", http.NoBody)
@@ -500,7 +521,7 @@ func outside(t *testing.T, h *home, host string) (cert, key string) {
 	return cert, key
 }
 
-func TestNew_anOwnerAloneSavesTheSection(t *testing.T) {
+func TestNew_whoMaySaveTheSection(t *testing.T) {
 	h := newHome(t)
 	if bad := h.save(false, nil); bad != nil {
 		t.Fatalf("refused at %v", bad)
@@ -510,17 +531,29 @@ func TestNew_anOwnerAloneSavesTheSection(t *testing.T) {
 		t.Errorf("the guard is asked for %+v, want an owner after a recent full sign-in, whatever the set asks for", got)
 	}
 	for about, less := range map[string]func(*httpwire.Access){
-		"a key":                func(a *httpwire.Access) { a.Class, a.PersonOnly, a.RecentAuth = httpwire.Scoped, false, 0 },
-		"a key in a session":   func(a *httpwire.Access) { a.PersonOnly = false },
-		"an old sign-in":       func(a *httpwire.Access) { a.RecentAuth = 0 },
-		"a code alone":         func(a *httpwire.Access) { a.RecentAuth = httpwire.RecentStepUp },
-		"whoever is signed in": func(a *httpwire.Access) { a.Scope = "" },
+		"a key alone":              func(a *httpwire.Access) { a.Class, a.PersonOnly, a.RecentAuth = httpwire.Key, false, 0 },
+		"a key and an old sign-in": func(a *httpwire.Access) { a.Class, a.PersonOnly, a.RecentAuth = httpwire.Scoped, false, 0 },
+		"a key without a right":    func(a *httpwire.Access) { a.Class, a.PersonOnly, a.Scope = httpwire.Scoped, false, "" },
+		"a session of whom":        func(a *httpwire.Access) { a.PersonOnly = false },
+		"an old sign-in":           func(a *httpwire.Access) { a.RecentAuth = 0 },
+		"a code alone":             func(a *httpwire.Access) { a.RecentAuth = httpwire.RecentStepUp },
+		"whoever is signed in":     func(a *httpwire.Access) { a.Scope = "" },
 	} {
 		save := ownerAlone
 		less(&save)
 		if _, err := reachapi.New(&reachapi.Config{File: h.file, Save: save}); err == nil {
 			t.Errorf("New takes a section that %s may save", about)
 		}
+	}
+	// An app whose keys can have the right asks for it, and a person for the sign-in as well.
+	withKeys := httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "sign_in", RecentAuth: httpwire.RecentFullSignIn}
+	h = newHome(t, withKeys)
+	if bad := h.save(false, nil); bad != nil {
+		t.Errorf("refused at %v", bad)
+	}
+	got, _ = h.asked.Load("settings.reach.save")
+	if a, _ := got.(httpwire.Access); a.Class != httpwire.Scoped || a.PersonOnly || a.RecentAuth != httpwire.RecentFullSignIn || a.Scope != "sign_in" || !slices.Equal(a.Schemes, withKeys.Schemes) {
+		t.Errorf("the guard is asked for %+v, want %+v", got, withKeys)
 	}
 	if _, err := reachapi.New(&reachapi.Config{Save: ownerAlone}); err == nil {
 		t.Error("New takes a section without a file")
@@ -655,6 +688,11 @@ func TestSection_aChangeThatThePortsCannotTakeOver(t *testing.T) {
 	h.unnamed = errors.New("the accounts are not open")
 	if _, err := h.section.AddProxy(t.Context(), "172.20.0.5"); !errors.Is(err, reachapi.ErrNotInForce) || !errors.Is(err, h.unnamed) {
 		t.Errorf("AddProxy = %v, want ErrNotInForce with the cause", err)
+	} else if s, is := errors.AsType[interface {
+		error
+		Saved() bool
+	}](err); !is || !s.Saved() {
+		t.Error("a command cannot tell that it is saved")
 	}
 	if got := trusted(h); len(got) != 0 {
 		t.Errorf("trusted: %v", got)
@@ -746,6 +784,41 @@ func TestSection_beforeThePortsAreOpen(t *testing.T) {
 	}
 }
 
+// A hand in the file has left nothing that anybody can read. That is the day somebody needs the
+// way back from the server.
+func TestSection_theWayBackOverSettingsThatNobodyCanRead(t *testing.T) {
+	for _, body := range []string{"[]", "null", "{"} {
+		h := newHome(t)
+		if _, err := h.section.AddProxy(t.Context(), "172.20.0.5"); err != nil {
+			t.Fatal(err)
+		}
+		spoil := func() {
+			t.Helper()
+			db, err := h.set.DB("app")
+			if err == nil {
+				err = db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+					_, err := tx.ExecContext(ctx, "update settings_sections set body = ? where name = 'reach'", body)
+					return err
+				})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		spoil()
+		if _, err := h.section.AddProxy(t.Context(), "172.20.0.6"); err != nil || !slices.Equal(trusted(h), []string{"172.20.0.6/32"}) {
+			t.Errorf("AddProxy over %s = %v, trusted %v", body, err, trusted(h))
+		}
+		spoil()
+		if err := h.section.Reset(t.Context()); err != nil || len(trusted(h)) != 0 {
+			t.Errorf("Reset over %s = %v, trusted %v", body, err, trusted(h))
+		}
+		if now := h.stored(); !strings.HasPrefix(now, `{"`) {
+			t.Errorf("after Reset over %s the file has %s", body, now)
+		}
+	}
+}
+
 // A later version of the app, or a hand in the file, has left what nobody can read. The app
 // opens all the same, and the command on the server sets it right.
 func TestSection_whatNobodyCanReadShutsNobodyOut(t *testing.T) {
@@ -760,15 +833,7 @@ func TestSection_whatNobodyCanReadShutsNobodyOut(t *testing.T) {
 	if err := h.section.Reset(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	var body string
-	db, err := h.set.DB("app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-		return tx.QueryRowContext(ctx, "select body from settings_sections where name = 'reach'").Scan(&body)
-	})
-	if err != nil || strings.Contains(body, "many") {
-		t.Errorf("after the command the file has %s, %v", body, err)
+	if body := h.stored(); strings.Contains(body, "many") {
+		t.Errorf("after the command the file has %s", body)
 	}
 }

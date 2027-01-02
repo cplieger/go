@@ -38,9 +38,37 @@ func Examine(ctx context.Context, c Config) ([]Examined, error) {
 		}
 		all[i].Behind = d.behind
 		all[i].Problems, err = check(ctx, d.w)
+		d.judged(all[i].Problems, err)
 		all[i].Err = errors.Join(err, d.close(ctx))
 	}
 	return all, ctx.Err()
+}
+
+// ErrBehind says that the next [Open] takes the file through steps it lacks.
+var ErrBehind = errors.New("sqlitestore: the next start updates this file first")
+
+// ReadClosed reads one file of a closed store, as [DB.Read] does of an open one. It runs no
+// step: a file that lacks one is [ErrBehind].
+func ReadClosed(ctx context.Context, c Config, file string, do func(context.Context, *Tx) error) error {
+	s, err := take(ctx, c, false)
+	if err != nil {
+		return err
+	}
+	defer s.release()
+	i := slices.IndexFunc(c.Files, func(f File) bool { return f.Name == file })
+	if i < 0 {
+		return fmt.Errorf("%w: no file is named %q", ErrConfig, file)
+	}
+	d, err := s.open(ctx, c.Files[i], true)
+	if err != nil {
+		return err
+	}
+	if d.behind {
+		err = ErrBehind
+	} else {
+		err = d.Read(ctx, do)
+	}
+	return errors.Join(err, d.close(ctx))
 }
 
 const byReset = "reset"

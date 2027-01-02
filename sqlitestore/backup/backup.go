@@ -30,6 +30,7 @@ import (
 	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/internal/silent"
+	"github.com/cplieger/go/sqlitestore/settings"
 )
 
 // Reason is why a backup was made.
@@ -68,8 +69,8 @@ type Config struct {
 	Open func() *sqlitestore.Set
 	// App is how the names of the files begin, "notes".
 	App string
-	// Program is what a person types before "store" where that is not App, "notesd". The
-	// command names it in what it says.
+	// Program is what a person types before "store" where that is not App: "notesd", or
+	// "docker compose run --rm notes". The command names it in each command it tells of.
 	Program string
 	// Dir is the app's own folder for backups, "backups" beside the live one when it is
 	// empty. It is made when it is missing.
@@ -77,9 +78,24 @@ type Config struct {
 	// Keep says how many stay, by the name of the file, where it is not the default. A
 	// person can change it with [Backups.SetKeep].
 	Keep map[string]Keep
+	// KeepAll says that nobody could take back now what they have chosen, such as while the
+	// accounts do not open. All backups stay then, and for 24
+	// hours after that. [Backups.Nights] asks every minute and [Backups.Next] at each call, and
+	// what they hear is written down beside the live files, so that it holds over a restart. An
+	// app that stops them while nobody can sign in, or has not begun them, writes nothing down.
+	// Nil is never.
+	KeepAll func() bool
+	// KeyGone says that the file with the key has gone while the app runs, so that the app alone
+	// still has the key. [Backups.Ask] is [ErrKeyGone] then, since a start would lose it, and
+	// all backups stay as with KeepAll. Nil is never.
+	KeyGone func() bool
 	// KeyID names the key that seals the app's secrets, and never is that key. It
 	// is nil when the app seals nothing.
 	KeyID func() string
+	// Settings are those of the app, by the name of the file that has them: its own, and those of
+	// its sign-in, which can lie in another file. The commands "restore" and "back" end with
+	// them, for a person who brings something back that was switched off since.
+	Settings map[string]*settings.Settings
 	// Before is called before each run that has a backup to make, while the store is open,
 	// for what the app puts into the store for it, such as a file that another program
 	// writes. An error makes the run a failed one: such a backup would look like a whole
@@ -101,6 +117,7 @@ type Backups struct {
 	born time.Time
 
 	learning sync.Mutex // held while what a look has found is taken over
+	noticing sync.Mutex // and while KeepAll is asked and written down
 
 	mu     sync.Mutex
 	gone   bool
@@ -118,10 +135,14 @@ type Backups struct {
 	now    *Running
 	plan   func(now time.Time) (last, next time.Time)
 	failed time.Time
+	held   *held
+	red    bool // a try has failed, and the folder has taken nothing since
 	keep   map[string]Keep
 	on     map[string]time.Time // when the nightly ones of a file were switched on again
+	lost   bool                 // nobody has said how to go on after a loss, so no night makes one
 	checks map[string]time.Time // when a night has last read each live file
 	roomed time.Time            // when a night has last looked for room to give back, or the start of the app
+	behind bool                 // the disk does not have what held says
 
 	from bool // the folder is c.Dir, whatever a person has chosen
 }
@@ -149,6 +170,8 @@ var (
 
 // New lists nothing yet, so a share that hangs keeps the app from starting for a minute at most.
 func New(c Config) (*Backups, error) {
+	keep, gone := c.KeepAll, c.KeyGone
+	c.KeepAll = func() bool { return keep != nil && keep() || gone != nil && gone() }
 	c.Dir = cmp.Or(c.Dir, filepath.Join(filepath.Dir(filepath.Clean(c.Store.Dir)), "backups"))
 	if c.Open == nil || c.App == "" || strings.Trim(c.App, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" || !filepath.IsAbs(c.Dir) {
 		return nil, fmt.Errorf("%w: it needs the open store, the name of the app, of lower case letters, digits, - and _, and an absolute folder", ErrConfig)
@@ -159,10 +182,21 @@ func New(c Config) (*Backups, error) {
 		return nil, fmt.Errorf("%w: %w", ErrConfig, err)
 	}
 	b := backupsOf(c, time.Now())
-	if err := b.SetKeep(c.Keep); err != nil {
+	if err := cmp.Or(b.SetKeep(c.Keep), c.settingsFit()); err != nil {
 		return nil, err
 	}
+	b.readHeld()
 	return b, nil
+}
+
+func (c *Config) settingsFit() error {
+	for name, s := range c.Settings {
+		has := func(p sqlitestore.Part) bool { return p.Name == s.Part().Name }
+		if !slices.ContainsFunc(c.Store.Files, func(f sqlitestore.File) bool { return f.Name == name && slices.ContainsFunc(f.Parts, has) }) {
+			return fmt.Errorf("%w: Settings names %q, which is no file with settings", ErrConfig, name)
+		}
+	}
+	return nil
 }
 
 func backupsOf(c Config, born time.Time) *Backups {
@@ -195,6 +229,7 @@ func (b *Backups) SetKeep(keep map[string]Keep) error {
 		if b.keep[name].of(Nightly) == 0 { // nobody tries again
 			s.LastFailed = time.Time{}
 			b.files[name] = s
+			delete(b.night, name)
 		}
 	}
 	b.wrong(time.Now()) // what ends here begins anew the next time
@@ -208,7 +243,7 @@ func (b *Backups) keeps(why Reason) map[string]int {
 	defer b.mu.Unlock()
 	all := map[string]int{}
 	for _, f := range b.c.Store.Files {
-		if n := b.keep[f.Name].of(why); n > 0 {
+		if n := b.most(f.Name, why); n > 0 {
 			all[f.Name] = n
 		}
 	}
@@ -225,6 +260,8 @@ const again = 15 * time.Minute
 // the room of deleted rows. Ask again at least once an hour, since a person can change the
 // hour and a clock can be set.
 func (b *Backups) Next(ctx context.Context, now time.Time, hour int) time.Time {
+	b.learnLost()
+	b.notice(ctx)
 	b.setPlan(now, hour) // before a slow share is asked
 	if err := b.refresh(ctx); err != nil {
 		b.c.log().Warn("backup.folder.unreadable", "error", err)
@@ -268,7 +305,8 @@ func (b *Backups) setPlan(now time.Time, hour int) {
 // Nights makes the nightly backups until the context ends, for an app that has no
 // schedule of its own. at is the hour and its time zone, nil for that of the container, and
 // is asked again at least once an hour. [Backups.Run] logs what fails, [Backups.State] says
-// it, and the next try is a quarter of an hour later.
+// it, and the next try is a quarter of an hour later. After one that somebody made by hand
+// it is only tried whether the folder takes a small file.
 func (b *Backups) Nights(ctx context.Context, at func() (hour int, zone *time.Location)) {
 	for ctx.Err() == nil {
 		hour, zone := at()
@@ -277,14 +315,30 @@ func (b *Backups) Nights(ctx context.Context, at func() (hour int, zone *time.Lo
 			_, _ = b.Run(ctx, Nightly, "") // told already
 			wait = time.Minute             // whatever Next says now
 		}
-		t := time.NewTimer(min(wait, time.Hour)) // a person can change the hour, and a clock can be set
-		select {
-		case <-t.C:
-		case <-ctx.Done():
-			t.Stop()
-			return
+		start := time.Now()
+		left := func() time.Duration { return min(wait, b.asks()) - time.Since(start) } // one by hand can fail meanwhile
+		for left() > 0 {
+			t := time.NewTimer(min(left(), time.Minute))
+			select {
+			case <-t.C:
+			case <-ctx.Done():
+				t.Stop()
+				return
+			}
+			b.notice(ctx)
 		}
 	}
+}
+
+// asks is how long [Backups.Next] can wait to be asked again. A person can change the hour, and
+// a clock can be set.
+func (b *Backups) asks() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.red {
+		return again
+	}
+	return time.Hour
 }
 
 // missing says whether a file has no nightly backup since at.
@@ -293,7 +347,32 @@ func (b *Backups) missing(at time.Time) bool {
 }
 
 func (b *Backups) lacks(file string, at time.Time) bool {
-	return b.keep[file].of(Nightly) > 0 && b.files[file].LastNightly.Before(at)
+	return b.most(file, Nightly) > 0 && b.files[file].LastNightly.Before(at)
+}
+
+// most is how many stay of a file. b.mu is held.
+func (b *Backups) most(file string, why Reason) int {
+	if why == Nightly && b.lost {
+		return 0
+	}
+	return b.keep[file].of(why)
+}
+
+// learnLost asks the store whether a person still has to choose after a loss. Backups of an
+// empty store would stand on top of those they have to choose from.
+func (b *Backups) learnLost() (lost bool) {
+	set := b.c.Open()
+	lost = set != nil && set.Lost()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.lost && !lost { // the nights begin now
+		b.counts(time.Now(), false)
+		for _, f := range b.c.Store.Files {
+			b.on[f.Name] = time.Now()
+		}
+	}
+	b.lost = lost
+	return lost
 }
 
 // record is what stands in a backup.
@@ -318,9 +397,13 @@ type record struct {
 // [ErrRunning] beside one. When the context ends, no half file stays, and it returns within
 // seconds: what a share that has gone silent still holds is left behind, and the next run
 // removes it. An error of one file does not keep the others from being saved. A nightly run
-// gives the room of deleted rows back at its end and checks the live files with
+// removes at its end what is beyond the number of the other kinds too, gives the room of deleted
+// rows back and checks the live files with
 // [sqlitestore.DB.Check], also when it had no backup to make.
 func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backup, all error) {
+	if b.learnLost() && why != Nightly {
+		return nil, sqlitestore.ErrLost
+	}
 	if len(b.keeps(why)) == 0 && why != Nightly {
 		return nil, ErrNotKept
 	}
@@ -332,6 +415,7 @@ func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backu
 		defer func() { <-b.turn }()
 		if why == Nightly {
 			defer b.giveRoom(ctx)
+			defer b.thinOthers(ctx)
 		}
 		most := b.keeps(why) // it has waited
 		if len(most) == 0 {
@@ -392,7 +476,7 @@ func (b *Backups) toMake(ctx context.Context, most map[string]int, why Reason) (
 			files = append(files, f.Name)
 		}
 	}
-	s, err := b.see(ctx, true)
+	s, err := b.see(ctx, true, false)
 	b.learn(&s, err)
 	if dir, have = s.Dir, s.Backups; err != nil {
 		return dir, nil, files, err
@@ -663,13 +747,16 @@ func contents(ctx context.Context, db *sqlitestore.DB, q sqlitestore.Queryer) (w
 func (b *Backups) thin(dir string, x Backup, have []Backup, most int) (err error) {
 	kept := 1
 	for _, o := range inOrder(have) {
-		if o.Fits == StoreDamaged || o.File != x.File || o.Store != x.Store || o.Why != x.Why {
+		if slices.Contains([]Fit{StoreDamaged, StoreNoAccess}, o.Fits) || o.File != x.File || o.Store != x.Store || o.Why != x.Why {
 			continue
 		}
 		same := x.Why == Nightly && !o.ahead() && (oneNight(o.Made, x.Made) || o.digest == x.digest && o.KeyID == x.KeyID)
 		if !same && kept < most {
 			kept++
 			continue
+		}
+		if b.keepsAll() {
+			return err
 		}
 		if e := os.Remove(filepath.Join(dir, o.Name)); e != nil && !errors.Is(e, fs.ErrNotExist) {
 			err = errors.Join(err, filesafe.ReduceOSError(e))
@@ -682,6 +769,32 @@ func (b *Backups) thin(dir string, x Backup, have []Backup, most int) (err error
 		b.c.log().Info("backup.removed", "name", o.Name)
 	}
 	return err
+}
+
+// thinOthers removes what is beyond the number of the kinds that no night makes. Else those that
+// the command on the server makes would pile up in an app in which nobody makes one by hand.
+func (b *Backups) thinOthers(ctx context.Context) {
+	b.mu.Lock()
+	gone := b.gone
+	b.mu.Unlock()
+	if gone {
+		return
+	}
+	s, err := b.see(ctx, false, false)
+	if err != nil { // the next look says so
+		return
+	}
+	for _, why := range []Reason{ByHand, ByKey} {
+		for file, most := range b.keeps(why) {
+			db, err := b.db(file)
+			if err != nil {
+				continue
+			}
+			if i := newest(s.Backups, file, db.Identity(), why); i >= 0 {
+				_ = b.thin(s.Dir, s.Backups[i], slices.Delete(slices.Clone(s.Backups), i, i+1), most) // it logs what it cannot remove
+			}
+		}
+	}
 }
 
 // oneNight says that two nightly backups have the same date in their names. The later one

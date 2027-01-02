@@ -23,28 +23,32 @@ const HeaderRequestID = "X-Request-ID"
 // requestIDMaxLen bounds an accepted inbound request id.
 const requestIDMaxLen = 64
 
+// requestIDLetters are what a request id is made of.
+const requestIDLetters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+
 // ValidRequestID reports whether s is a well-formed request id: between 1 and
 // 64 characters, each an ASCII letter, digit, underscore, or hyphen. Anything
 // else (empty, too long, or containing another byte) is rejected, so a client
 // cannot smuggle log-forging newlines or header-splitting content through the
 // echoed id.
 func ValidRequestID(s string) bool {
-	if s == "" || len(s) > requestIDMaxLen {
-		return false
+	return s != "" && len(s) <= requestIDMaxLen && strings.Trim(s, requestIDLetters) == ""
+}
+
+// RequestID is the request id that a client has sent, written anew from its letters, and
+// false for what [ValidRequestID] refuses. Log and echo this one: a code scan such as
+// GitHub's takes the text that was sent for a stranger's, whatever has checked it.
+func RequestID(sent string) (id string, ok bool) {
+	if !ValidRequestID(sent) {
+		return "", false
 	}
-	for i := range len(s) {
-		c := s[i]
-		switch {
-		case c >= 'a' && c <= 'z',
-			c >= 'A' && c <= 'Z',
-			c >= '0' && c <= '9',
-			c == '_',
-			c == '-':
-		default:
-			return false
+	out := make([]byte, 0, len(sent))
+	for i := range len(sent) {
+		if at := strings.IndexByte(requestIDLetters, sent[i]); at >= 0 {
+			out = append(out, requestIDLetters[at])
 		}
 	}
-	return true
+	return string(out), true
 }
 
 // NewRequestID returns a fresh request id: 16 cryptographically random bytes,
@@ -470,7 +474,8 @@ func (c *logConfig) emitAccessLog(rec *StatusRecorder, r *http.Request, path, id
 	// Bounded here rather than inside each policy, so the raw default, a
 	// template, a caller's transform, and the fail-closed placeholders all pass
 	// through the same cap — and a policy added later cannot forget it.
-	path = boundLoggedPath(path, c.maxLoggedPath)
+	// So is a line break: slog's own handlers quote it, and an app's handler need not.
+	path = boundLoggedPath(strings.ReplaceAll(strings.ReplaceAll(path, "\n", `\n`), "\r", `\r`), c.maxLoggedPath)
 	args := []any{
 		"method", boundLoggedMethod(r.Method),
 		"path", path,
@@ -613,8 +618,8 @@ func requestLogger(next http.Handler, opts ...LogOption) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 
-		id := r.Header.Get(HeaderRequestID)
-		if !ValidRequestID(id) {
+		id, ok := RequestID(r.Header.Get(HeaderRequestID))
+		if !ok {
 			id = NewRequestID()
 		}
 		w.Header().Set(HeaderRequestID, id)

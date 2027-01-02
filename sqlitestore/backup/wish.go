@@ -86,6 +86,10 @@ type Change struct {
 // ErrAsked says that another wish waits for the next start already.
 var ErrAsked = errors.New("backup: something is asked for already, and waits for the next start")
 
+// ErrKeyGone says that the app holds a key whose file is gone. Somebody has to put the file back
+// first: with a start now, no sealed secret would ever open again.
+var ErrKeyGone = errors.New("backup: the file with the key is gone, and a start now would lose the key")
+
 // wish is the file. Begun is set before the store is touched, and Had is when the newest
 // restore before that was. Stopped says that a start was ended in the middle of it, and has
 // put everything back.
@@ -107,7 +111,7 @@ func (w *wish) late() bool {
 // Ask writes down what a person wants back, for the next start of the app to carry out
 // with [Backups.CarryOut]. The app may run, and nothing has changed yet. What can be
 // seen before is refused at once, with the errors of [Backups.Restore], and a second
-// wish while one waits with [ErrAsked].
+// wish while one waits with [ErrAsked]. While [Config.KeyGone] says true it is [ErrKeyGone].
 func (b *Backups) Ask(ctx context.Context, c Choice) error {
 	if c.Back == "" {
 		if _, err := b.chosen(ctx, c); err != nil {
@@ -119,6 +123,9 @@ func (b *Backups) Ask(ctx context.Context, c Choice) error {
 	return b.alone(ctx, func() error {
 		if w, there, err := b.wish(); err == nil && there && w.waits() {
 			return ErrAsked
+		}
+		if b.c.KeyGone != nil && b.c.KeyGone() { // as late as can be, for a look at a share can take a minute
+			return ErrKeyGone
 		}
 		err := b.write(ctx, wish{Choice: c, Asked: time.Now()})
 		if errors.Is(err, errUncertain) { // the person hears that it has failed, so no start may find it
