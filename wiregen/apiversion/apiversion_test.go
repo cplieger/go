@@ -242,6 +242,15 @@ func TestCheckSaysWhichNumberAChangeNeeds(t *testing.T) {
 		"a text is marked as a secret": {change{func(t *testing.T, d object) {
 			field(t, d, "Start", "name")["format"], field(t, d, "Start", "name")["writeOnly"] = "password", true
 		}, ""}, none, false},
+		"a text is an instant now": {change{func(t *testing.T, d object) {
+			field(t, d, "Start", "name")["format"] = "date-time"
+		}, inPost + "the request's field name changed its format"}, first, false},
+		"a text is marked as an address": {change{func(t *testing.T, d object) {
+			field(t, d, "Start", "name")["format"] = "uri"
+		}, ""}, none, false},
+		"a text is marked as the words of others": {change{func(t *testing.T, d object) {
+			field(t, d, "Start", "name")["x-untrusted"] = true
+		}, ""}, none, false},
 		"a smaller body":                {change{func(t *testing.T, d object) { post(t, d)["x-max-body-bytes"] = 1024 }, inPost + "the limit x-max-body-bytes of the request's body is now 1024, before 65536"}, first, false},
 		"a larger body":                 {change{func(t *testing.T, d object) { post(t, d)["x-max-body-bytes"] = 99999 }, inPost + "the limit x-max-body-bytes of the request's body is now 99999, before 65536"}, second, false},
 		"a search looks into less":      {change{func(t *testing.T, d object) { get(t, d)["x-searches"] = []any{"name"} }, inGet + `its search no longer looks into "id"`}, first, false},

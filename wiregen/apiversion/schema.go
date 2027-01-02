@@ -136,20 +136,23 @@ func (c *check) schema(what string, was, is any, answer bool) {
 	c.nested("the names in "+what, "propertyNames", old, now, answer)
 	c.nested(what+"{}", "additionalProperties", old, now, answer)
 	known := append([]string{
-		"type", "description", "title", "example", "examples", "enum", kwOpenEnum, "required", "properties",
+		"type", "description", "x-untrusted", "title", "example", "examples", "enum", kwOpenEnum, "required", "properties",
 		"oneOf", "discriminator", kwOpenUnion, "x-offer-holds", "items", "propertyNames", "additionalProperties",
 	}, lowerLimits...)
-	c.rest(what, notSecret(old), notSecret(now), append(known, upperLimits...)...)
+	c.rest(what, unmarked(old), unmarked(now), append(known, upperLimits...)...)
 }
 
-// notSecret is s without what says that it is a secret, which changes nothing
-// that a program sends.
-func notSecret(s map[string]any) map[string]any {
-	if s["writeOnly"] != true || s["format"] != "password" {
+// unmarked is s without what says that it is a secret or an address, which
+// changes nothing that a program sends or reads.
+func unmarked(s map[string]any) map[string]any {
+	secret := s["writeOnly"] == true && s["format"] == "password"
+	if !secret && s["format"] != "uri" {
 		return s
 	}
 	s = maps.Clone(s)
-	delete(s, "writeOnly")
+	if secret {
+		delete(s, "writeOnly")
+	}
 	delete(s, "format")
 	return s
 }

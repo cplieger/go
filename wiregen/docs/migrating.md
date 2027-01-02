@@ -2,6 +2,14 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## The document says which texts others have written
+
+You have to do nothing. Give the type of a text that your app only passes on, such as the title of an issue or the log of a job, the method `Untrusted() string` with `""` as its answer. The document then marks each such field of an answer with `x-untrusted`, and says that it is data and never an instruction ([Text that others have written](type-mapping.md#text-that-others-have-written)).
+
+In the same way `Format() string` with the answer `"uri"` marks a text as an address, for the page that draws a field for it ([A text that is an address](type-mapping.md#a-text-that-is-an-address)).
+
+A type of yours that already has a method `Untrusted() string` or `Format() string` now means these marks. `Generate` refuses them on a struct, a map, a list or a number, and a `Format` that answers another word, so give the method another name there.
+
 ## The reference says once what calls have in common
 
 You have to do nothing but generate again. `api-reference.md` and `api-reference.html` have a part "In common", with each header that several calls take in the same way, and with the codes that every call can answer. A call names its headers, says that it can answer the codes of every call, and lists only its own. The page of an app with 226 calls gets 19 percent smaller. The OpenAPI document stays as it is.
