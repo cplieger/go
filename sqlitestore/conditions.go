@@ -27,7 +27,8 @@ const (
 	CondGone = "store_gone"
 	// CondDamaged: the last [DB.Check] has found damage. A backup brings the data back.
 	CondDamaged = "store_damaged"
-	// CondFailing: for two minutes SQLite or the disk has refused every save.
+	// CondFailing: for two minutes SQLite or the disk has refused every save of a file that is in
+	// its place.
 	CondFailing = "store_saves_failing"
 	// CondFull: the file has reached its limit, or has a hundredth of it left.
 	CondFull = "store_limit_reached"
@@ -159,7 +160,7 @@ func (d *DB) wrong(s *State) {
 	add(s.Unknown, CondUnknown, time.Time{})
 	add(s.Gone, CondGone, time.Time{})
 	add(!s.DamagedSince.IsZero(), CondDamaged, s.DamagedSince)
-	add(!s.FailingSince.IsZero() && time.Since(s.FailingSince) >= failing, CondFailing, s.FailingSince)
+	add(!s.Gone && !s.FailingSince.IsZero() && time.Since(s.FailingSince) >= failing, CondFailing, s.FailingSince)
 	add(full, CondFull, time.Time{})
 	add(!full && s.MaxBytes > 0 && used >= float64(s.MaxBytes/5*4), CondNearFull, time.Time{})
 	add(s.DiskBytes < need, CondDiskLow, time.Time{})
