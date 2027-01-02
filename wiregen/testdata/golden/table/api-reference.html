@@ -253,6 +253,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </section>
 <section aria-labelledby="shared">
 <h2 id="shared">In common</h2>
+<p>Each call says which of these headers it requires. Any other is optional, unless its description says when to send it or to leave it out.</p>
 <table>
 <caption>Headers that several calls take</caption>
 <thead>
@@ -288,9 +289,9 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dt>Access</dt>
 <dd>public: no credential</dd>
 <dt>Headers</dt>
-<dd><code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dd><code>Client-Version</code>; <a href="#shared">In common</a> says when to send each</dd>
 <dt>Errors</dt>
-<dd><a href="#shared">those of every call</a>, and those below</dd>
+<dd>those of every call, listed under <a href="#shared">In common</a>, and those below</dd>
 </dl>
 <table>
 <caption>Answers of auth.sso</caption>
@@ -321,9 +322,9 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dt>Access</dt>
 <dd>public: no credential</dd>
 <dt>Headers</dt>
-<dd><code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dd><code>Client-Version</code>; <a href="#shared">In common</a> says when to send each</dd>
 <dt>Errors</dt>
-<dd><a href="#shared">those of every call</a>, and those below</dd>
+<dd>those of every call, listed under <a href="#shared">In common</a>, and those below</dd>
 </dl>
 <table>
 <caption>Parameters of covers.get</caption>
@@ -367,9 +368,9 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dt>Access</dt>
 <dd>public: no credential</dd>
 <dt>Headers</dt>
-<dd><code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dd><code>Client-Version</code>; <a href="#shared">In common</a> says when to send each</dd>
 <dt>Errors</dt>
-<dd><a href="#shared">those of every call</a>, and those below</dd>
+<dd>those of every call, listed under <a href="#shared">In common</a>, and those below</dd>
 </dl>
 <table>
 <caption>Answers of document.api_catalog</caption>
@@ -403,9 +404,9 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dt>Credentials</dt>
 <dd><code>session</code> (cookie <code>fixture_session</code>)</dd>
 <dt>Headers</dt>
-<dd><code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dd><code>Client-Version</code>; <a href="#shared">In common</a> says when to send each</dd>
 <dt>Errors</dt>
-<dd><a href="#shared">those of every call</a>, and those below</dd>
+<dd>those of every call, listed under <a href="#shared">In common</a>, and those below</dd>
 </dl>
 <table>
 <caption>Answers of events.stream</caption>
@@ -452,9 +453,9 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dt>Credentials</dt>
 <dd><code>key</code> (HTTP bearer)</dd>
 <dt>Headers</dt>
-<dd><code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dd><code>Client-Version</code>; <a href="#shared">In common</a> says when to send each</dd>
 <dt>Errors</dt>
-<dd><a href="#shared">those of every call</a>, and those below</dd>
+<dd>those of every call, listed under <a href="#shared">In common</a>, and those below</dd>
 </dl>
 <table>
 <caption>Parameters of files.get</caption>
@@ -508,9 +509,9 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dt>Request body</dt>
 <dd>JSON <a href="#shapeJobStart"><code>JobStart</code></a></dd>
 <dt>Headers</dt>
-<dd><code>Wire-Version</code> required, <code>Account-Expect</code>, <code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dd><code>Wire-Version</code> required, <code>Account-Expect</code>, <code>Client-Version</code>; <a href="#shared">In common</a> says when to send each</dd>
 <dt>Errors</dt>
-<dd><a href="#shared">those of every call</a>, and those below</dd>
+<dd>those of every call, listed under <a href="#shared">In common</a>, and those below</dd>
 </dl>
 <table>
 <caption>Parameters of jobs.start</caption>
@@ -561,9 +562,9 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dt>Credentials</dt>
 <dd><code>session</code> (cookie <code>fixture_session</code>)</dd>
 <dt>Headers</dt>
-<dd><code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dd><code>Client-Version</code>; <a href="#shared">In common</a> says when to send each</dd>
 <dt>Errors</dt>
-<dd><a href="#shared">those of every call</a>, and those below</dd>
+<dd>those of every call, listed under <a href="#shared">In common</a>, and those below</dd>
 </dl>
 <table>
 <caption>Parameters of lists.live</caption>
@@ -614,9 +615,9 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dt>Credentials</dt>
 <dd><code>session</code> (cookie <code>fixture_session</code>)</dd>
 <dt>Headers</dt>
-<dd><code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dd><code>Client-Version</code>; <a href="#shared">In common</a> says when to send each</dd>
 <dt>Errors</dt>
-<dd><a href="#shared">those of every call</a>, and those below</dd>
+<dd>those of every call, listed under <a href="#shared">In common</a>, and those below</dd>
 </dl>
 <table>
 <caption>Parameters of lists.now</caption>
@@ -661,9 +662,9 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dt>Credentials</dt>
 <dd><code>session</code> (cookie <code>fixture_session</code>)</dd>
 <dt>Headers</dt>
-<dd><code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dd><code>Client-Version</code>; <a href="#shared">In common</a> says when to send each</dd>
 <dt>Errors</dt>
-<dd><a href="#shared">those of every call</a>, and those below</dd>
+<dd>those of every call, listed under <a href="#shared">In common</a>, and those below</dd>
 </dl>
 <table>
 <caption>Parameters of notes.get</caption>
@@ -710,9 +711,9 @@ footer { margin-top: 3rem; color: var(--muted); }
 <dt>Request body</dt>
 <dd>JSON <a href="#shapeRegistration"><code>Registration</code></a></dd>
 <dt>Headers</dt>
-<dd><code>Wire-Version</code>, <code>Account-Expect</code>, <code>Client-Version</code>; <a href="#shared">what they mean</a></dd>
+<dd><code>Wire-Version</code>, <code>Account-Expect</code>, <code>Client-Version</code>; <a href="#shared">In common</a> says when to send each</dd>
 <dt>Errors</dt>
-<dd><a href="#shared">those of every call</a>, and those below</dd>
+<dd>those of every call, listed under <a href="#shared">In common</a>, and those below</dd>
 </dl>
 <table>
 <caption>Answers of users.register</caption>
@@ -787,8 +788,8 @@ footer { margin-top: 3rem; color: var(--muted); }
 </section>
 <section aria-labelledby="shapes">
 <h2 id="shapes">Shapes</h2>
-<p>An answer may carry members that its shape does not list; a client ignores them. A shape that refuses such a member says so.</p>
 <h3 id="shapeArrFailure">Shape <code>ArrFailure</code></h3>
+<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of ArrFailure</caption>
 <thead>
@@ -801,6 +802,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeEnvelope">Shape <code>Envelope</code></h3>
+<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of Envelope</caption>
 <thead>
@@ -819,6 +821,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeEnvelopeArrFailure">Shape <code>Envelope.arr_failure</code></h3>
+<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of Envelope.arr_failure</caption>
 <thead>
@@ -837,6 +840,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeEnvelopeOutcomeUnknown">Shape <code>Envelope.outcome_unknown</code></h3>
+<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of Envelope.outcome_unknown</caption>
 <thead>
@@ -855,6 +859,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeEnvelopeField">Shape <code>EnvelopeField</code></h3>
+<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of EnvelopeField</caption>
 <thead>
@@ -868,6 +873,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeEnvelopeRange">Shape <code>EnvelopeRange</code></h3>
+<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of EnvelopeRange</caption>
 <thead>
@@ -880,6 +886,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeJob">Shape <code>Job</code></h3>
+<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of Job</caption>
 <thead>
@@ -901,6 +908,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeListsWord">Shape <code>ListsWord</code></h3>
+<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of ListsWord</caption>
 <thead>
@@ -911,6 +919,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeNote">Shape <code>Note</code></h3>
+<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of Note</caption>
 <thead>
@@ -923,6 +932,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeNoteChanged">Shape <code>NoteChanged</code></h3>
+<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of NoteChanged</caption>
 <thead>
@@ -946,6 +956,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeUpstream">Shape <code>Upstream</code></h3>
+<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of Upstream</caption>
 <thead>
@@ -957,6 +968,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </tbody>
 </table>
 <h3 id="shapeUser">Shape <code>User</code></h3>
+<p>An answer may carry members not listed here; a client ignores them.</p>
 <table>
 <caption>Members of User</caption>
 <thead>

@@ -442,7 +442,8 @@ func TestReferenceSaysOnceWhatCallsHaveInCommon(t *testing.T) {
 		return rest
 	}
 	common := part("## In common\n", "## ")
-	shared := regexp.MustCompile("\\[`([a-z_]+)`\\]\\(#errors\\)").FindAllStringSubmatch(common, -1)
+	codeLink := regexp.MustCompile("\\[`([a-z0-9_]+)`\\]\\(#errors\\)")
+	shared := codeLink.FindAllStringSubmatch(common, -1)
 	for path, methods := range d["paths"].(map[string]any) {
 		for method, v := range methods.(map[string]any) {
 			op := v.(map[string]any)
@@ -456,6 +457,10 @@ func TestReferenceSaysOnceWhatCallsHaveInCommon(t *testing.T) {
 				if !strings.Contains(own, "| "+name+" |") && !strings.Contains(common, "| "+name+" |") {
 					t.Errorf("nothing explains %s of %s", name, head)
 				}
+				needs := regexp.MustCompile(regexp.QuoteMeta(name) + `(?: \(\d\))? required|\| ` + regexp.QuoteMeta(name) + ` \| \w+ \| yes \|`).MatchString(own)
+				if want := p.(map[string]any)["required"] == true; needs != want {
+					t.Errorf("%s says that it requires %s: %t, want %t", head, name, needs, want)
+				}
 			}
 			var has []any
 			for _, r := range op["responses"].(map[string]any) {
@@ -465,6 +470,9 @@ func TestReferenceSaysOnceWhatCallsHaveInCommon(t *testing.T) {
 				if !slices.Contains(has, any(c[1])) {
 					t.Errorf("the page says that every call answers %s, and %s does not", c[1], head)
 				}
+			}
+			if n := len(codeLink.FindAllString(own, -1)); n+len(shared) != len(has) {
+				t.Errorf("%s has %d codes of its own and %d in common, and the document has %d", head, n, len(shared), len(has))
 			}
 			for status, r := range op["responses"].(map[string]any) {
 				for _, c := range list(r.(map[string]any), kwErrorCodes) {

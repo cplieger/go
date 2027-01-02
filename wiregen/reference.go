@@ -33,8 +33,6 @@ type refPage struct {
 	Areas    []refArea
 	Errors   []refError
 	Shapes   []refShape
-	// Open is what the page says once of each shape that may have more members.
-	Open string
 }
 
 // refShared is what calls have in common, which the page says once: the headers
@@ -931,7 +929,7 @@ func (b *refBuilder) shared(map[string]any) error {
 		if len(every) == 0 {
 			continue
 		}
-		said := []refInline{anchorLink("shared", text("those of every call"))}
+		said := []refInline{text("those of every call, listed under "), anchorLink("shared", text(sharedTitle))}
 		if len(op.Errors) > 0 {
 			said = append(said, text(", and those below"))
 		}
@@ -960,7 +958,7 @@ func (op *refOp) nameHeaders(shared []refHeader) {
 		return true
 	})
 	if len(names) > 0 {
-		op.Facts = append(op.Facts, refFact{Label: "Headers", Value: append(joined(names, ", "), text("; "), anchorLink("shared", text("what they mean")))})
+		op.Facts = append(op.Facts, refFact{Label: "Headers", Value: append(joined(names, ", "), text("; "), anchorLink("shared", text(sharedTitle)), text(" says when to send each"))})
 	}
 }
 
@@ -1106,7 +1104,7 @@ func (b *refBuilder) shapes(map[string]any) error {
 			case false:
 				shape.Note = "A member not listed here is refused."
 			case true:
-				b.page.Open = "An answer may carry members that its shape does not list; a client ignores them. A shape that refuses such a member says so."
+				shape.Note = "An answer may carry members not listed here; a client ignores them."
 			}
 		} else {
 			// The label keeps the Markdown paragraph from opening with a code

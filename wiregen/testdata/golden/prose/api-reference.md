@@ -232,6 +232,8 @@ A body read that fails after the headers, under rule 6 or 7, is `truncated`, or 
 
 ## In common
 
+Each call says which of these headers it requires. Any other is optional, unless its description says when to send it or to leave it out.
+
 Headers that several calls take
 
 | Name | Type | Constraints | Description |
@@ -262,9 +264,9 @@ Redirects to the identity provider.
 
 Access\: public\: no credential
 
-Headers\: `Client-Version`; [what they mean](#in-common)
+Headers\: `Client-Version`; [In common](#in-common) says when to send each
 
-Errors\: [those of every call](#in-common), and those below
+Errors\: those of every call, listed under [In common](#in-common), and those below
 
 Answers of auth.sso
 
@@ -290,9 +292,9 @@ Reads a note's cover image, or answers that the held one is current.
 
 Access\: public\: no credential
 
-Headers\: `Client-Version`; [what they mean](#in-common)
+Headers\: `Client-Version`; [In common](#in-common) says when to send each
 
-Errors\: [those of every call](#in-common), and those below
+Errors\: those of every call, listed under [In common](#in-common), and those below
 
 Parameters of covers.get
 
@@ -330,9 +332,9 @@ Access\: a signed-in session
 
 Credentials\: `session` (cookie `fixture_session`)
 
-Headers\: `Client-Version`; [what they mean](#in-common)
+Headers\: `Client-Version`; [In common](#in-common) says when to send each
 
-Errors\: [those of every call](#in-common), and those below
+Errors\: those of every call, listed under [In common](#in-common), and those below
 
 Answers of events.stream
 
@@ -371,9 +373,9 @@ Access\: an API key
 
 Credentials\: `key` (HTTP bearer)
 
-Headers\: `Client-Version`; [what they mean](#in-common)
+Headers\: `Client-Version`; [In common](#in-common) says when to send each
 
-Errors\: [those of every call](#in-common), and those below
+Errors\: those of every call, listed under [In common](#in-common), and those below
 
 Parameters of files.get
 
@@ -423,9 +425,9 @@ After a lost answer\: [`x-resend`](#sending-a-write-again) a client sends it aga
 
 Request body\: JSON [`JobStart`](#shape-jobstart)
 
-Headers\: `Wire-Version` required, `Account-Expect`, `Client-Version`; [what they mean](#in-common)
+Headers\: `Wire-Version` required, `Account-Expect`, `Client-Version`; [In common](#in-common) says when to send each
 
-Errors\: [those of every call](#in-common), and those below
+Errors\: those of every call, listed under [In common](#in-common), and those below
 
 Parameters of jobs.start
 
@@ -468,9 +470,9 @@ Access\: a signed-in session, not counted as session activity
 
 Credentials\: `session` (cookie `fixture_session`)
 
-Headers\: `Client-Version`; [what they mean](#in-common)
+Headers\: `Client-Version`; [In common](#in-common) says when to send each
 
-Errors\: [those of every call](#in-common), and those below
+Errors\: those of every call, listed under [In common](#in-common), and those below
 
 Parameters of lists.live
 
@@ -510,9 +512,9 @@ Access\: a signed-in session, not counted as session activity
 
 Credentials\: `session` (cookie `fixture_session`)
 
-Headers\: `Client-Version`; [what they mean](#in-common)
+Headers\: `Client-Version`; [In common](#in-common) says when to send each
 
-Errors\: [those of every call](#in-common), and those below
+Errors\: those of every call, listed under [In common](#in-common), and those below
 
 Parameters of lists.now
 
@@ -563,9 +565,9 @@ Access\: a signed-in session
 
 Credentials\: `session` (cookie `fixture_session`)
 
-Headers\: `Client-Version`; [what they mean](#in-common)
+Headers\: `Client-Version`; [In common](#in-common) says when to send each
 
-Errors\: [those of every call](#in-common), and those below
+Errors\: those of every call, listed under [In common](#in-common), and those below
 
 Parameters of notes.get
 
@@ -604,9 +606,9 @@ After a lost answer\: [`x-resend`](#sending-a-write-again) no client sends it ag
 
 Request body\: JSON [`Registration`](#shape-registration)
 
-Headers\: `Wire-Version`, `Account-Expect`, `Client-Version`; [what they mean](#in-common)
+Headers\: `Wire-Version`, `Account-Expect`, `Client-Version`; [In common](#in-common) says when to send each
 
-Errors\: [those of every call](#in-common), and those below
+Errors\: those of every call, listed under [In common](#in-common), and those below
 
 Answers of users.register
 
@@ -670,9 +672,9 @@ Every error code
 
 ## Shapes
 
-An answer may carry members that its shape does not list; a client ignores them. A shape that refuses such a member says so.
-
 ### Shape `ArrFailure`
+
+An answer may carry members not listed here; a client ignores them.
 
 Members of ArrFailure
 
@@ -683,6 +685,8 @@ Members of ArrFailure
 | `transient` | boolean | yes | |
 
 ### Shape `Envelope`
+
+An answer may carry members not listed here; a client ignores them.
 
 Members of Envelope
 
@@ -700,6 +704,8 @@ Members of Envelope
 
 ### Shape `Envelope.arr_failure`
 
+An answer may carry members not listed here; a client ignores them.
+
 Members of Envelope.arr\_failure
 
 | Member | Type | Required | Constraints |
@@ -715,6 +721,8 @@ Members of Envelope.arr\_failure
 | `upstream` | [`Upstream`](#shape-upstream) | no | |
 
 ### Shape `Envelope.outcome_unknown`
+
+An answer may carry members not listed here; a client ignores them.
 
 Members of Envelope.outcome\_unknown
 
@@ -732,6 +740,8 @@ Members of Envelope.outcome\_unknown
 
 ### Shape `EnvelopeField`
 
+An answer may carry members not listed here; a client ignores them.
+
 Members of EnvelopeField
 
 | Member | Type | Required | Constraints |
@@ -743,6 +753,8 @@ Members of EnvelopeField
 
 ### Shape `EnvelopeRange`
 
+An answer may carry members not listed here; a client ignores them.
+
 Members of EnvelopeRange
 
 | Member | Type | Required | Constraints |
@@ -752,6 +764,8 @@ Members of EnvelopeRange
 | `of` | [`RangeUnit`](#shape-rangeunit) | yes | |
 
 ### Shape `Job`
+
+An answer may carry members not listed here; a client ignores them.
 
 Members of Job
 
@@ -771,6 +785,8 @@ Members of JobStart
 
 ### Shape `ListsWord`
 
+An answer may carry members not listed here; a client ignores them.
+
 Members of ListsWord
 
 | Member | Type | Required | Constraints |
@@ -778,6 +794,8 @@ Members of ListsWord
 | `at` | map of string to string or null | yes | |
 
 ### Shape `Note`
+
+An answer may carry members not listed here; a client ignores them.
 
 Members of Note
 
@@ -788,6 +806,8 @@ Members of Note
 | `text` | string | yes | |
 
 ### Shape `NoteChanged`
+
+An answer may carry members not listed here; a client ignores them.
 
 Members of NoteChanged
 
@@ -811,6 +831,8 @@ Members of Registration
 
 ### Shape `Upstream`
 
+An answer may carry members not listed here; a client ignores them.
+
 Members of Upstream
 
 | Member | Type | Required | Constraints |
@@ -819,6 +841,8 @@ Members of Upstream
 | `status` | integer | no | `100` to `599` |
 
 ### Shape `User`
+
+An answer may carry members not listed here; a client ignores them.
 
 Members of User
 

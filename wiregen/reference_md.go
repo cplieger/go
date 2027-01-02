@@ -71,6 +71,9 @@ func (w *mdWriter) page(p *refPage) {
 	}
 	if p.Shared != nil {
 		w.heading(2, []refInline{text(sharedTitle)}, "shared", "")
+		if len(p.Shared.Headers) > 0 {
+			w.para([]refInline{text(sharedHeadersNote)})
+		}
 		w.tables(sharedTables(p.Shared), "")
 	}
 	for i := range p.Areas {
@@ -88,9 +91,6 @@ func (w *mdWriter) page(p *refPage) {
 	}
 	if len(p.Shapes) > 0 {
 		w.heading(2, []refInline{text("Shapes")}, "shapes", "")
-		if p.Open != "" {
-			w.para([]refInline{text(p.Open)})
-		}
 		for i := range p.Shapes {
 			w.shape(&p.Shapes[i])
 		}
@@ -230,6 +230,8 @@ const (
 	headType        = "Type"
 	headConstraints = "Constraints"
 	sharedTitle     = "In common"
+	// Also in reference_html.tmpl.
+	sharedHeadersNote = "Each call says which of these headers it requires. Any other is optional, unless its description says when to send it or to leave it out."
 )
 
 type mdTable struct {

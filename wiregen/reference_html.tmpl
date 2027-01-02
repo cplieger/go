@@ -169,7 +169,8 @@ footer { margin-top: 3rem; color: var(--muted); }
 {{template "blocks" .Body}}{{end}}</section>
 {{end}}{{with .Shared}}<section aria-labelledby="shared">
 <h2 id="shared">In common</h2>
-{{if .Headers}}<table>
+{{if .Headers}}<p>Each call says which of these headers it requires. Any other is optional, unless its description says when to send it or to leave it out.</p>
+<table>
 <caption>Headers that several calls take</caption>
 <thead>
 <tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Constraints</th><th scope="col">Description</th></tr>
@@ -205,8 +206,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </section>
 {{end}}{{if .Shapes}}<section aria-labelledby="shapes">
 <h2 id="shapes">Shapes</h2>
-{{if .Open}}<p>{{.Open}}</p>
-{{end}}{{range .Shapes}}<h3 id="{{.Anchor}}">Shape <code>{{.Name}}</code></h3>
+{{range .Shapes}}<h3 id="{{.Anchor}}">Shape <code>{{.Name}}</code></h3>
 {{if .Type}}<p>{{template "inline" .Type}}</p>
 {{end}}{{if .Note}}<p>{{.Note}}</p>
 {{end}}{{if .Members}}<table>

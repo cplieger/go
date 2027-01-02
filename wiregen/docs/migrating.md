@@ -4,7 +4,7 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 
 ## The reference says once what calls have in common
 
-You have to do nothing but generate again. `api-reference.md` and `api-reference.html` have a part "In common", with each header that several calls take in the same way, and with the codes that every call can answer. A call names its headers, says that it can answer the codes of every call, and lists only its own. That an answer may carry more members than its shape lists stands once, above the shapes. The page of an app with 226 calls gets 22 percent smaller. The OpenAPI document stays as it is.
+You have to do nothing but generate again. `api-reference.md` and `api-reference.html` have a part "In common", with each header that several calls take in the same way, and with the codes that every call can answer. A call names its headers, says that it can answer the codes of every call, and lists only its own. The page of an app with 226 calls gets 19 percent smaller. The OpenAPI document stays as it is.
 
 ## A code whose reasons are not listed reads as one
 
