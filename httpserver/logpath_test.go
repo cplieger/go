@@ -38,7 +38,8 @@ func pathsOf(t *testing.T, h http.Handler, method string, targets []string, opts
 	return paths, rec
 }
 
-// A value of a path stands in the log where it is a number or the app knows it. The rest of
+// A value of a path stands in the log where the app knows it, or where it is a number in a part
+// that the app has not named. The rest of
 // the table is what a log had before.
 func TestLogging_routesInThePath(t *testing.T) {
 	mux := http.NewServeMux()
@@ -67,7 +68,8 @@ func TestLogging_routesInThePath(t *testing.T) {
 		"/api/beats/a%20b/ping":                   "/api/beats/a b/ping",
 		"/api/beats/a%2Fb/ping":                   "/api/beats/a/b/ping",
 		"/api/beats/other/ping":                   "/api/beats/{beat}/ping",
-		"/lists/" + hookKey:                       "/lists/{list}/", // the mux adds the slash
+		"/api/beats/4831920574639201/ping":        "/api/beats/{beat}/ping", // a key of digits alone
+		"/lists/" + hookKey:                       "/lists/{list}/",         // the mux adds the slash
 		"/lists/" + hookKey + "/":                 "/lists/{list}/",
 		"/lists/" + hookKey + "/x":                "/lists/{list}/x",
 		"/lists/7/x":                              "/lists/7/x",
@@ -163,7 +165,7 @@ func TestLogging_routesBehindACopy(t *testing.T) {
 		mux.ServeHTTP(w, c)
 	})
 	got, _ := pathsOf(t, copied, http.MethodGet, []string{"/api/beats/mine", "/api/beats/8", "/api/beats/x"}, httpserver.WithPathValue("beat", func(v string) bool { return v == "mine" }))
-	if strings.Join(got, " ") != "/api/beats/mine /api/beats/8 /api/beats/{beat}" {
+	if strings.Join(got, " ") != "/api/beats/mine /api/beats/{beat} /api/beats/{beat}" {
 		t.Errorf("the paths are %q", got)
 	}
 }
@@ -196,7 +198,7 @@ func TestWithPathValue(t *testing.T) {
 	ask := httpserver.WithPathValue("x", func(v string) bool { asked = append(asked, v); return true })
 	long := strings.Repeat("x", 129)
 	got, _ := pathsOf(t, mux, http.MethodGet, []string{"/a/" + long + "/1", "/a/12/1", "/a/one/1"}, ask)
-	if strings.Join(asked, " ") != "one" || got[0] != "/a/{x}/1" {
+	if strings.Join(asked, " ") != "12 one" || got[0] != "/a/{x}/1" {
 		t.Errorf("asked about %q, and the first path is %q", asked, got[0])
 	}
 }

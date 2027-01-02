@@ -85,8 +85,8 @@ Where a route answers a request, `path` is that route with its values. A value i
 | `/assets/` | `/assets/app.js` | `/assets/app.js` |
 | none | `/wp-login.php` | `/wp-login.php` |
 
-- A number of up to 19 digits stands in the path by itself.
-- For any other value, `WithPathValue(name, known)` asks your app: `known` gets the decoded value of the part `{name}`, one of at most 128 bytes, while the line is written. So it asks memory and no disk. Name every part that somebody looks for in the log.
+- A number of up to 19 digits stands in the path by itself, in a part that your app does not name.
+- For a part that it names, `WithPathValue(name, known)` asks your app, and the answer alone decides, for a number too. So name a part whose key can be digits alone, such as a token that somebody has chosen. `known` gets the decoded value of the part `{name}`, one of at most 128 bytes, while the line is written. So it asks memory and no disk. Name every part that somebody looks for in the log.
 - A route that ends in a slash or in `{name...}` does not say what comes there. That part is recorded as the mux read it, without double slashes and dot segments, and so is everything that a second mux behind `http.StripPrefix` answers.
 - The whole path is recorded as it was sent where `Logging` sees no route. **So a key can still stand in the log** in these cases:
   - no route answers the address, for example because it is misspelt

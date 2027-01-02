@@ -13,9 +13,9 @@ const maxPathValue = 128
 
 // WithPathValue lets a part of a route stand in the log. The path of a request that a route
 // answers is recorded as the route with its values, and a value counts as a possible key: so
-// `/hooks/{key}` stays as it is written there. A number of up to 19 digits stands in the log
-// by itself, and so does every value for which known says yes, as in
-// WithPathValue("beat", beats.Known) for `/api/beats/{beat}/ping`. known gets the decoded
+// `/hooks/{key}` stays as it is written there. For a part that is named here known alone
+// decides, as in WithPathValue("beat", beats.Known) for `/api/beats/{beat}/ping`. In any other
+// part a number of up to 19 digits stands in the log. known gets the decoded
 // value of a part called name in any route, one of at most 128 bytes, once for each line. It
 // runs while the line is written, so it asks memory and no disk. The last call for a name
 // wins, and a nil known is ignored.
@@ -107,9 +107,8 @@ func (c *logConfig) shown(name, value string) bool {
 	if value == "" || len(value) > maxPathValue {
 		return false
 	}
-	if len(value) <= 19 && strings.Trim(value, "0123456789") == "" {
-		return true
+	if known := c.pathValues[name]; known != nil {
+		return known(value) // also for a number: a key can be made of digits alone
 	}
-	known := c.pathValues[name]
-	return known != nil && known(value)
+	return len(value) <= 19 && strings.Trim(value, "0123456789") == ""
 }
