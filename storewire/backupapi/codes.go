@@ -52,7 +52,7 @@ func codeSpecs() map[errcode.Code]httpwire.Spec {
 		CodeOlder:        conflict("Only the version from before the update goes back to this state. Install it, and use the command on the server."),
 		CodeDamaged:      conflict("Choose another backup. This one cannot be read."),
 		CodeOtherApp:     conflict("Choose a backup that this app has made."),
-		CodeNoAccess:     conflict("Let the app read this backup: give it to the user the app runs as, on the machine whose disk it is on. If it belongs to another server that uses this folder, leave it alone."),
+		CodeNoAccess:     conflict("Only if you are sure that this server made it, give it to the user the app runs as, on the machine whose disk it is on. Else leave it alone: it can belong to another server that uses this folder."),
 		CodeKeyFileGone:  conflict("Put the key file back first. A restart now would lose the key that the app still has."),
 		CodeNotAgreed:    conflict("Ask the person about what the reason names, and send in agreed what the asks of this backup have for it."),
 	}
