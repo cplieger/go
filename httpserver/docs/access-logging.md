@@ -34,7 +34,7 @@ An option that adds an attribute or a hook changes nothing until you pass it.
 
 A skipped request still gets an id minted, echoed and threaded. It gets no access line and no metric hook, because a stream's open-to-close duration beside a synthetic status would mislead.
 
-`WithClientIP` and `WithClientIPFunc` exclude each other, and the last one applied wins. `WithClientIPFunc` suits a trusted proxy set that changes at run time.
+`WithClientIP` and `WithClientIPFunc` exclude each other, and the last one applied wins. `WithClientIPFunc` suits a trusted proxy set that changes at run time. The ports of [`OpenPorts`](listener.md#opening-it) add the attribute by themselves.
 
 ### Attributes from the handler
 

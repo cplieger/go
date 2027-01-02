@@ -77,7 +77,7 @@ An app with no condition codes leaves `Codes`, `Read` and `NoRule` unset, and it
 ```go
 func TestLogQLRules(t *testing.T) {
 	var buf bytes.Buffer
-	h, _ := slogx.NewHandler(slogx.Options{Output: &buf})
+	h, _, _ := slogx.NewHandler(slogx.Options{Output: &buf})
 	runCycle(t, slog.New(h)) // the paths whose lines the rules read
 	alertrules.CheckLogQL(t, "alerts", alertrules.LogQL{
 		Lines:    strings.Split(strings.TrimSpace(buf.String()), "\n"),

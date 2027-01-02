@@ -221,11 +221,12 @@ func watchesRunning() int {
 	return strings.Count(string(buf[:n]), "(*TrustedProxies).run(")
 }
 
-// waitWatchesBack waits until as many watches run as before. run closes done
-// as it returns, so its frame can still be on the stack just after Close.
+// waitWatchesBack waits until no more watches run than before. run closes done
+// as it returns, so its frame can still be on the stack just after Close, also
+// that of the test before, which before may have counted.
 func waitWatchesBack(t *testing.T, before int) {
 	t.Helper()
-	waitFor(t, "the watch goroutine to return", func() bool { return watchesRunning() == before })
+	waitFor(t, "the watch goroutine to return", func() bool { return watchesRunning() <= before })
 }
 
 func prefixes(s ...string) []netip.Prefix {

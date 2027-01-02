@@ -48,7 +48,7 @@ if err != nil {
 
 A part works until its context ends and then returns. To finish what it has begun, it has three quarters of the time.
 
-An app that ends on purpose, for example to bring a backup back at the next start, ends the context it gave to `Run`. Then `Run` returns nil. A part that returns an error of yours ends the app as well, and `errors.Is` finds that error in what `Run` returns.
+An app that ends on purpose, for example to bring a backup back at the next start, ends the context it gave to `Run`. Then `Run` returns nil. A part that returns an error of yours ends the app as well, and `errors.Is` finds that error in what `Run` returns. It always writes an ERROR line, so an end on purpose goes by the context.
 
 ## The order of a stop
 
@@ -61,12 +61,12 @@ An app that ends on purpose, for example to bring a backup back at the next star
 
 ## Log events
 
-`Run` returns what ended the app and does not log it, so the app has one line for it. The line of `Begin` stands above it, so the log says which version that was. These lines come from the package itself:
+`Run` returns what ended the app, and the app logs it as its last line. When a part ended the app, that end is in the log before the stop begins. So it is there too when Docker ends the app before the stop is over. The line of `Begin` stands above it and says which version that was. These lines come from the package itself:
 
 | Event | Level | Fields |
 | --- | --- | --- |
 | `lifecycle.app.started` | INFO, from `Begin` | `app`, `version` |
-| `lifecycle.part.ended` | WARN, for a part with `Optional` | `stage`, `error` |
+| `lifecycle.part.ended` | ERROR, for the part that ends the app, before the stop begins. Others that end by themselves before they are told to stop are in the error of `Run` alone. WARN, for a part with `Optional` | `stage`, `error` |
 | `lifecycle.part.cut` | WARN, for a part that the stop interrupted in a call, such as a last write | `stage`, `error` |
 | `lifecycle.part.panicked` | ERROR | `stage`, `panic_type`, `stack`, never the value |
 

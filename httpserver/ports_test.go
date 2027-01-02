@@ -137,6 +137,87 @@ func TestPorts_sayWhereTheyAre(t *testing.T) {
 	}
 }
 
+// Each request line of both ports names the visitor behind the proxies that are trusted at
+// that moment, and an app's own answer counts instead.
+func TestPorts_nameTheVisitor(t *testing.T) {
+	const far = "203.0.113.9"
+	for name, tt := range map[string]struct {
+		own  []httpserver.LogOption
+		want []string // before the proxy is trusted, while it is, and after
+	}{
+		"by the ports": {nil, []string{"127.0.0.1", far, "127.0.0.1"}},
+		"by the app":   {[]httpserver.LogOption{httpserver.WithClientIPFunc(func(*http.Request) string { return "mine" })}, []string{"mine", "mine", "mine"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := portsOf(t)
+			log, rec := capture.New()
+			c.Logger, c.Log = log, tt.own
+			p, app, stop := openPorts(t, c)
+			var want []string
+			for i, proxies := range [][]string{nil, {"127.0.0.1"}, nil} {
+				if err := p.Apply(t.Context(), &httpserver.PortSettings{TrustedProxies: proxies}); err != nil {
+					t.Fatal(err)
+				}
+				for _, url := range []string{app.https("/"), app.plain("/")} {
+					app.send(t, http.MethodGet, url, "", "X-Forwarded-For", far, "X-Forwarded-Proto", "https")
+					want = append(want, tt.want[i])
+				}
+			}
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range rec.Records() {
+				if r.Message != "httpserver.request.answered" {
+					continue
+				}
+				r.Attrs(func(a slog.Attr) bool {
+					if a.Key == "client_ip" {
+						got = append(got, a.Value.String())
+					}
+					return true
+				})
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("the lines name %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// The line of a request that is still open names who it came from, whoever is trusted by the
+// time it is answered, and whatever the app does to its headers.
+func TestPorts_nameTheVisitorAsItCame(t *testing.T) {
+	c := portsOf(t)
+	log, rec := capture.New()
+	c.Logger = log
+	c.Settings.TrustedProxies = []string{"127.0.0.1"}
+	came, goOn := make(chan struct{}), make(chan struct{})
+	c.Handler = http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		r.Header.Del("X-Forwarded-For")
+		close(came)
+		<-goOn
+	})
+	p, app, stop := openPorts(t, c)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		app.send(t, http.MethodGet, app.https("/"), "", "X-Forwarded-For", "203.0.113.9", "X-Forwarded-Proto", "https")
+	}()
+	<-came
+	if err := p.Apply(t.Context(), &httpserver.PortSettings{}); err != nil {
+		t.Error(err)
+	}
+	close(goOn)
+	<-done
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if !rec.HasAttr("httpserver.request.answered", "client_ip", "203.0.113.9") {
+		t.Errorf("the log says %q, want the visitor that the proxy named", rec.Messages())
+	}
+}
+
 func TestPorts_whatEachAnswers(t *testing.T) {
 	c := portsOf(t)
 	var order []string

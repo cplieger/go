@@ -26,6 +26,9 @@ var FreeRoom atomic.Pointer[func() int64]
 // SmallFile stands in for the small file that shows whether a disk takes anything.
 var SmallFile atomic.Pointer[func() error]
 
+// ReadOnly says that every file system can only be read.
+var ReadOnly atomic.Bool
+
 // Mounts stands in for the mounts of a container, for the tests of a folder nobody has
 // mounted.
 var Mounts atomic.Pointer[string]

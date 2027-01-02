@@ -101,7 +101,9 @@ type Site struct {
 	// Outer runs before the access log, such as what resolves a client's address, and
 	// Inner between the gate and Handler, such as [Gzip].
 	Outer, Inner []Middleware
-	// Log and Recover are added to those of the ports' own [Logging] and [Recoverer].
+	// Log and Recover are added to those of the ports' own [Logging] and [Recoverer]. Each
+	// line names the visitor as client_ip, behind the proxies that were trusted as the
+	// request arrived.
 	Log      []LogOption
 	Recover  []RecoverOption
 	Surfaces []ProtocolSurface
@@ -247,8 +249,8 @@ func (p *Ports) gates(s *Site) (https, plain Middleware, err error) {
 // server is a product port's. Every request's context ends with ctx.
 func (p *Ports) server(ctx context.Context, s *Site, gate Middleware) *http.Server {
 	chain := append([]Middleware{p.handlers.count}, s.Outer...)
-	chain = append(chain,
-		Logging(append([]LogOption{WithLogger(p.logger)}, s.Log...)...),
+	chain = append(chain, p.keepVisitor,
+		Logging(append([]LogOption{WithLogger(p.logger), WithClientIPFunc(visitorOf)}, s.Log...)...),
 		Recoverer(append([]RecoverOption{WithRecoverLogger(p.logger), WithRecoverResponder(s.Errors)}, s.Recover...)...),
 		gate)
 	srv := New(Chain(s.Handler, append(chain, s.Inner...)...))
@@ -256,6 +258,22 @@ func (p *Ports) server(ctx context.Context, s *Site, gate Middleware) *http.Serv
 	srv.ReadTimeout, srv.WriteTimeout, srv.MaxHeaderBytes = portsReadTimeout, portsWriteTimeout, portsMaxHeaderBytes
 	srv.BaseContext = func(net.Listener) context.Context { return ctx }
 	return srv
+}
+
+type visitorKey struct{}
+
+// keepVisitor keeps who a request comes from for its line in the log, which is written when
+// the answer is out. The proxies that are trusted can be others by then.
+func (p *Ports) keepVisitor(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ip := ClientIP(r, p.trusted.live.Load().live...)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), visitorKey{}, ip)))
+	})
+}
+
+func visitorOf(r *http.Request) string {
+	ip, _ := r.Context().Value(visitorKey{}).(string) // keepVisitor stands before every reader
+	return ip
 }
 
 // handlers are those that run now, also when their connection is gone.
