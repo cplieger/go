@@ -74,13 +74,22 @@ func TestARepeatAfterASaveNobodyKnowsOf(t *testing.T) {
 	}
 }
 
-func TestAFullDiskSavesNothingAndIsNotKept(t *testing.T) {
+func TestADiskThatRefusesSavesNothingAndIsNotKept(t *testing.T) {
 	a := newApp(t)
-	undo := storetest.RefuseSaves(t, a.db(t), sqlitestore.ErrFull)
-	if st, got := a.post(t, "k", "milk"); st != http.StatusInsufficientStorage || code(t, got) != "store_full" {
-		t.Errorf("on a full disk: %d %s, want store_full", st, got)
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{sqlitestore.ErrFull, http.StatusInsufficientStorage, "store_full"},
+		{sqlitestore.ErrDisk, http.StatusServiceUnavailable, "store_saves_failing"},
+	} {
+		undo := storetest.RefuseSaves(t, a.db(t), tc.err)
+		if st, got := a.post(t, "k", "milk"); st != tc.status || code(t, got) != tc.code {
+			t.Errorf("%v: %d %s, want %s", tc.err, st, got, tc.code)
+		}
+		undo()
 	}
-	undo()
 	if n := count(t, a.db(t), "select (select count(*) from notes) + (select count(*) from storewire_answers)"); n != 0 {
 		t.Errorf("the full disk holds %d rows, want none", n)
 	}

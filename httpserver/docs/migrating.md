@@ -2,6 +2,14 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## The path of a request's line is its route
+
+`path` in `httpserver.request.answered` was the address as it was sent, and a key in it stood in the log. Where a route answers, it is that route now: a number stands in it, and any other value reads as the part's name, such as `/hooks/{key}`. An address that no route answers is as before.
+
+1. Go through the routes of your app that have a part such as `{name}`. For each value that somebody looks for in the log, and that is no key, add `WithPathValue("name", known)` to the options of `Logging`, or to `Site.Log`. `known` says whether your app has such a value, from memory. In a part that you name it decides about numbers too, and in a `{name...}` about all the rest of the address.
+2. If a test or a log query looks for a value that you do not name, let it look for the route.
+3. A `WithPathFunc` that hid keys can go where every request reaches the mux with its route. [The route in the path](access-logging.md#the-route-in-the-path) lists when a path is still recorded as it was sent. Where that must not happen, use `WithTemplatePathsUnder`.
+
 ## The message of a log line is a name
 
 Each message was a sentence, or began with one. It is a name now, and what the sentence said beyond the name stands in the field `detail`. If a test, an alert or a log query of yours looks for an old message, look for the name. A test that wants an old message to be absent passes without proving anything, so change it too.

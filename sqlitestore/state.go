@@ -38,6 +38,8 @@ type State struct {
 	// Failed are those of NotSaved that SQLite or the disk has refused, and FailingSince is
 	// when the first of them was since the last save that has changed a row on the disk, or
 	// zero. What the app itself refuses, a rule of a table or a caller who gives up is none.
+	// A save that is [ErrGone] is one of Failed and begins no FailingSince, which begins anew
+	// when the file is back.
 	// When nobody saves after a refusal, the store tries a small write itself every minute,
 	// and FailingSince is zero again once that is on the disk. Once an hour, while somebody asks
 	// for the state, it also writes a small file beside the store, and a disk that refuses that
@@ -82,7 +84,9 @@ func (n *counts) ended(start time.Time, saved, wrote bool, refusal error) (byDis
 	n.notSaved++
 	if refused(refusal) {
 		n.failed++
-		n.failingSince, n.byTry = cmp.Or(n.failingSince, start), false
+		if !errors.Is(refusal, ErrGone) { // that has a name of its own, and says nothing about the disk
+			n.failingSince, n.byTry = cmp.Or(n.failingSince, start), false
+		}
 		return true
 	}
 	return false
@@ -116,10 +120,7 @@ func (d *DB) trySmall() {
 		return
 	}
 	defer d.leave(u)
-	if d.inPlace() != nil { // that is told as it is
-		return
-	}
-	err = tryfile.Write(d.path + ".try")
+	err = inOrder(d.inPlace, func() error { return tryfile.Write(d.path + ".try") })
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	switch {
@@ -128,8 +129,10 @@ func (d *DB) trySmall() {
 			d.n.failingSince, d.n.byTry = time.Now(), true
 		}
 		d.tryLater()
-	case d.n.byTry:
+	case d.n.byTry && err == nil:
 		d.n.failingSince, d.n.byTry = time.Time{}, false
+	case d.n.byTry: // it says nothing about the disk
+		d.tryLater()
 	}
 }
 
@@ -159,7 +162,7 @@ func (d *DB) tryDisk() {
 	defer cancel()
 	s, err := d.State(ctx)
 	err = errors.Join(err, s.Why)
-	if err == nil && s.FailingSince.IsZero() { // somebody has saved meanwhile
+	if err == nil && !s.Gone && s.FailingSince.IsZero() { // somebody has saved meanwhile, or it is back
 		return
 	}
 	// Where the room is short, something small would fit and what the app saves would not.
@@ -194,11 +197,11 @@ func (d *DB) tryDisk() {
 // asked is no error, since the rest is needed most then: [State.Unasked] names it. An error
 // means that the store is closed or the context has ended.
 func (d *DB) State(ctx context.Context) (State, error) {
+	_ = d.inPlace() // it says so in away
 	d.mu.Lock()
-	s := State{Saves: d.n.saves, NotSaved: d.n.notSaved, Failed: d.n.failed, FailingSince: d.n.failingSince, Long: d.n.long, SaveTime: d.n.took, Waiting: d.n.waiting, Unknown: d.failed != nil, MaxBytes: d.limit(), DamagedSince: d.damaged}
+	s := State{Gone: d.away, Saves: d.n.saves, NotSaved: d.n.notSaved, Failed: d.n.failed, FailingSince: d.n.failingSince, Long: d.n.long, SaveTime: d.n.took, Waiting: d.n.waiting, Unknown: d.failed != nil, MaxBytes: d.limit(), DamagedSince: d.damaged}
 	over := d.over
 	d.mu.Unlock()
-	s.Gone = d.inPlace() != nil
 	if ctx.Value(saving{}) == nil { // the logger of the app can use the store
 		defer d.say()
 	}

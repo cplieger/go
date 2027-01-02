@@ -87,7 +87,8 @@ type Config struct {
 	KeepAll func() bool
 	// KeyGone says that the file with the key has gone while the app runs, so that the app alone
 	// still has the key. [Backups.Ask] is [ErrKeyGone] then, since a start would lose it, and
-	// all backups stay as with KeepAll. Nil is never.
+	// all backups stay as with KeepAll. For the command of package storecmd, which has no key,
+	// it says whether the file is missing. Nil is never.
 	KeyGone func() bool
 	// KeyID names the key that seals the app's secrets, and never is that key. It
 	// is nil when the app seals nothing.

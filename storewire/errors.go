@@ -41,6 +41,7 @@ var known = []struct {
 	{name: "ErrUnknown", err: sqlitestore.ErrUnknown, code: httpwire.CodeOutcomeUnknown},
 	{name: "ErrFull", err: sqlitestore.ErrFull, code: httpwire.CodeStoreFull},
 	{name: "ErrNoRoom", err: sqlitestore.ErrNoRoom, code: httpwire.CodeStoreFull},
+	{name: "ErrDisk", err: sqlitestore.ErrDisk, code: httpwire.CodeStoreSavesFailing},
 	{name: "ErrDamaged", err: sqlitestore.ErrDamaged, code: httpwire.CodeStoreDamaged},
 	{name: "ErrClosed", err: sqlitestore.ErrClosed, code: httpwire.CodeStoreUnavailable},
 	{name: "ErrGone", err: sqlitestore.ErrGone, code: httpwire.CodeStoreUnavailable},

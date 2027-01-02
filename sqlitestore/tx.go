@@ -18,6 +18,7 @@ import (
 // and a later statement would save by itself. One goroutine uses it at a time.
 type Tx struct {
 	c       *conn
+	set     *Set // none in a step
 	epoch   string
 	saves   bool // it is that of a [DB.Save]
 	changes []Change

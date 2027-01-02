@@ -12,7 +12,7 @@ The message of a line is a name that never changes with the case. The field `det
 | `httpserver.handler.panicked` | Error | `Recoverer` caught a panic of a handler | the type and the place of the panic, `request_id` |
 | `httpserver.panic_hook.panicked` | Error | Your panic hook panicked itself | the same |
 | `httpserver.error_responder.panicked` | Error | Your responder panicked while it answered for a panic | the same |
-| `httpserver.path_transform.panicked` | Error | Your `WithPathFunc` panicked, so the path is left out | the same |
+| `httpserver.path_transform.panicked` | Error | Your `WithPathFunc` or `WithPathValue` panicked, so the path is left out | the same |
 | `httpserver.client_ip.panicked` | Error | Your `WithClientIPFunc` panicked, so the address is left out | the same, `method`, `path` |
 | `httpserver.log_level.panicked` | Error | Your `WithLogLevel` panicked, so the line is written at Info | the same, `method`, `path`, `status` |
 | `httpserver.metric_hook.panicked` | Error | Your `WithRecordRouteMetric` panicked, so this request is not counted | the same, `method`, `path`, `status`, `duration_ms` |

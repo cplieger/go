@@ -35,6 +35,19 @@ func run(t *testing.T, d *sqlitestore.DB, query string) {
 	}
 }
 
+// maySeal asks inside a save of each file.
+func maySeal(t *testing.T, s *sqlitestore.Set, k *sealed.Sealer) (err error) {
+	t.Helper()
+	for _, name := range []string{"app", "people"} {
+		d, e := s.DB(name)
+		if e != nil {
+			t.Fatal(e)
+		}
+		err = errors.Join(err, d.Save(t.Context(), func(_ context.Context, tx *sqlitestore.Tx) error { return tx.MaySeal(k) }))
+	}
+	return err
+}
+
 // An app seals its first secret, starts again, loses its key file, finds that of another
 // installation in its place, and in the end somebody gives the old key up.
 func TestCheckKey(t *testing.T) {
@@ -51,6 +64,9 @@ func TestCheckKey(t *testing.T) {
 		if want.Newer = got.Newer; err != nil || got != want {
 			t.Errorf("%s: CheckKey() = %+v, %v, want %+v", when, got, err, want)
 		}
+		if err := maySeal(t, s, k); errors.Is(err, sqlitestore.ErrWrongKey) != (want.Foreign || !want.Newer.IsZero()) {
+			t.Errorf("%s: MaySeal() error = %v", when, err)
+		}
 	}
 	check("at a first start with no key yet", nil, sqlitestore.Key{})
 	check("with a key and nothing sealed", theirs, sqlitestore.Key{})
@@ -66,7 +82,7 @@ func TestCheckKey(t *testing.T) {
 	check("with the key file of another installation", theirs, sqlitestore.Key{Sealed: 2, Foreign: true})
 	check("with it once more", theirs, sqlitestore.Key{Sealed: 2, Foreign: true})
 	check("with the right one again", ours, sqlitestore.Key{Sealed: 2})
-	if err := s.NewKey(t.Context(), theirs); err != nil {
+	if err := errors.Join(s.NewKey(t.Context(), theirs), maySeal(t, s, theirs)); err != nil {
 		t.Fatal(err)
 	}
 	check("after a person has given the old one up", theirs, sqlitestore.Key{Sealed: 2})
@@ -80,6 +96,10 @@ func TestCheckKey(t *testing.T) {
 	check("with the other one then", theirs, sqlitestore.Key{Sealed: 2, Newer: begun})
 	check("while the key is changed from the first to a third", both(t, [32]byte{3}, [32]byte{1}), sqlitestore.Key{Sealed: 2})
 	check("with the copy of the file from before that", ours, sqlitestore.Key{Sealed: 2, Newer: begun})
+	check("with both again", both(t, [32]byte{3}, [32]byte{1}), sqlitestore.Key{Sealed: 2})
+	if err := maySeal(t, s, ours); !errors.Is(err, sqlitestore.ErrWrongKey) {
+		t.Errorf("MaySeal() with the copy, once the file with both was seen: %v, want %v", err, sqlitestore.ErrWrongKey)
+	}
 }
 
 // Everything sealed has gone, the key file is lost, and the app makes a new one by itself.
@@ -390,8 +410,17 @@ func TestNewKey_besideAFileThatDoesNotOpen(t *testing.T) {
 	closed(t, s)
 	cp(t, filepath.Join(c.Dir, "people.db"), filepath.Join(c.Dir, "app.db"))
 	s = open(t, c)
+	may := func() error {
+		return db(t, s, "people").Save(t.Context(), func(_ context.Context, tx *sqlitestore.Tx) error { return tx.MaySeal(theirs) })
+	}
+	if got, err := s.CheckKey(t.Context(), theirs); err == nil || !got.Foreign || !errors.Is(may(), sqlitestore.ErrWrongKey) {
+		t.Errorf("CheckKey() before that = %+v, %v, and MaySeal() error = %v, want a foreign key and %v", got, err, may(), sqlitestore.ErrWrongKey)
+	}
 	if err := s.NewKey(t.Context(), theirs); err == nil {
 		t.Error("NewKey() says nothing of the damaged file")
+	}
+	if err := may(); err != nil {
+		t.Errorf("MaySeal() after that error = %v", err)
 	}
 	if got, err := s.CheckKey(t.Context(), theirs); err == nil || got.Foreign {
 		t.Errorf("CheckKey() = %+v, %v, want the new key known and an error", got, err)

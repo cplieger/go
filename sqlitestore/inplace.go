@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -30,6 +31,10 @@ func (d *DB) inPlace() error {
 	away = away || doubt && d.away
 	if away != d.away {
 		d.away = away
+		if !d.n.failingSince.IsZero() {
+			d.n.failingSince = time.Now()
+		}
+		d.tried = time.Time{} // the disk can take nothing now that it is back
 		d.unsaid = append(d.unsaid, func() {
 			if away {
 				d.log().Error("sqlitestore.file.not_in_place", "file", d.name)
