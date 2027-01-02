@@ -2,6 +2,14 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A code that only stands at a field says so
+
+Your document listed a code such as `mail_no_password` as an answer with a status of its own, although it only ever stands at a field of a 400, and it said nothing about the meaning of `save_deletes`. Both have a place of their own now ([the steps of httpwire](../../httpwire/docs/migrating.md)).
+
+1. In the catalog of your table, write each code that your `Rule`, your section's `Check` or your `Saved` refuses a field with as `httpwire.Spec{Finding: true, Remediation: "..."}`, without `Status` and `NoEffect`. Keep the `Status` of a code that one of your calls answers by itself as well.
+2. Add such a line for each code in the `Warns` of a section. Your program refuses to start without it. `settingsapi` brings the one for `save_deletes`, so take out a line of your own for it.
+3. The codes of `reachapi.Specs` are findings now. If a call of your own answers with one of them alone, answer an `invalid_body` that names the field in place of it.
+
 ## An API key with the right to save a section can read it
 
 Somebody gives an API key the right for your settings and nothing else. Where `Read` and `Save` of your set ask for two rights, such a key could read no section, got no tag and could save nothing. Each `.get` of a section now opens with the right of its save as well. So a `ReadRight` no longer keeps the values of a section from whoever may save it. The check of a save still says what would be deleted only to whoever has the right to read. A section that only a person may save stays as it was.

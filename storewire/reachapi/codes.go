@@ -2,7 +2,6 @@ package reachapi
 
 import (
 	"maps"
-	"net/http"
 	"slices"
 
 	"github.com/cplieger/go/core/errcode"
@@ -65,7 +64,8 @@ func certificateCodes() map[errcode.Code]string {
 	return out
 }
 
-// Specs are the codes of the section for the catalog of the app's table.
+// Specs are the codes of the section for the catalog of the app's table. Each stands at a
+// field of a refused save or warns, and none is an answer of its own.
 func Specs() map[errcode.Code]httpwire.Spec {
 	says := map[errcode.Code]string{
 		CodeShutsPage:         "With this list your app would refuse the page you are on now. Keep the proxy that you came through in the list and let it send X-Forwarded-Proto, or open the app by its IP address, from a device that is no proxy, and change it there.",
@@ -77,7 +77,7 @@ func Specs() map[errcode.Code]httpwire.Spec {
 	maps.Copy(says, certificateCodes())
 	out := make(map[errcode.Code]httpwire.Spec, len(says))
 	for code, say := range says {
-		out[code] = httpwire.Spec{Status: http.StatusUnprocessableEntity, NoEffect: true, Remediation: say}
+		out[code] = httpwire.Spec{Finding: true, Remediation: say}
 	}
 	return out
 }

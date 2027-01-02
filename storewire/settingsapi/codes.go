@@ -24,7 +24,7 @@ const (
 	// that is newer than the file.
 	CodeRuleFile errcode.Code = "settings_file_breaks_rule"
 	// CodeDeletes: a check warns that the save would delete something by this field. It
-	// refuses nothing, so it is in no catalog.
+	// refuses nothing.
 	CodeDeletes errcode.Code = "save_deletes"
 	// CodeRightMissing: the call would read, change or delete something for which the
 	// caller lacks a right. The reason names it.
@@ -60,6 +60,10 @@ func codeSpecs() map[errcode.Code]httpwire.Spec {
 		CodeNoKey: {
 			Status: http.StatusServiceUnavailable, NoEffect: true,
 			Remediation: "The app runs without a key it can use, so it keeps no password. Put its key file right and start it again, or begin with a new key when the file is lost for good. A change that brings no new password can be saved now.",
+		},
+		CodeDeletes: {
+			Finding:     true,
+			Remediation: "The save would delete something by this field. Where the app knows how much, count says it, and oldest_at how old the oldest of it is. Send the save only when that is meant.",
 		},
 		settings.FieldOpenSecret: {
 			Status: http.StatusUnprocessableEntity, NoEffect: true,
