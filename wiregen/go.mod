@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/cplieger/go/core v1.0.0-dev.26
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.101
-	github.com/cplieger/go/httpwire v1.0.0-dev.146
+	github.com/cplieger/go/httpwire v1.0.0-dev.149
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	golang.org/x/tools v0.54.0
 )

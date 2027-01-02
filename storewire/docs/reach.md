@@ -97,6 +97,8 @@ Two functions are for commands on the server, for an app that nobody can open:
 - `AddProxy(ctx, "172.20.0.5")` trusts one more proxy, before anybody has set the app up behind it. It answers the codes of the two warnings, so your command can print their sentences from `Specs`. The app also has to know the name that the proxy passes on, so set the app's address in the same command.
 - `Reset(ctx)` empties the section. The app then answers by its IP address on its HTTPS port, with its own certificate, so that port has to be reachable.
 
+With [`access`](https://github.com/cplieger/access/blob/dev/docs/server-commands.md) you write no command of your own: give both to its `accessadmin.Config`, as `AddProxy: reach.AddProxy` and `ResetReach: reach.Reset`. Then `notes admin set-address https://notes.example.org --proxy 192.0.2.5` and `notes admin reset-reach` call them.
+
 Both take effect at once, also over settings that nobody can read any more. `AddProxy` begins with an empty section then, and the new proxy is all that your app trusts. With `ErrNotInForce` the change is saved and the ports go on with what was before, until the next start. Its method `Saved() bool` says the same to a program that does not import `reachapi`.
 
 ## A backup that comes back

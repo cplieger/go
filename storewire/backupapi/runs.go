@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
@@ -148,9 +149,23 @@ func refusedOf(f backup.Fit) Refused {
 		return Refused(CodeDamaged)
 	case backup.StoreOtherApp:
 		return Refused(CodeOtherApp)
-	default:
+	case backup.StoreNoAccess:
+		return Refused(CodeNoAccess)
+	case "":
 		return ""
+	default: // a reason of a later store, which cannot be taken either
+		return Refused(CodeDamaged)
 	}
+}
+
+// taken refuses when the list says that one of the files of these names cannot come back.
+func (p *part) taken(names []string) error {
+	for i := range p.all {
+		if no := refusedOf(p.all[i].Fits); no != "" && slices.Contains(names, p.all[i].Name) {
+			return &httpwire.Error{Code: errcode.Code(no), Message: "this backup cannot be brought back"}
+		}
+	}
+	return nil
 }
 
 // agreed refuses while a person has not agreed to what p asks.

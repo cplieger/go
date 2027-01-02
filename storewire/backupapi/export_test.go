@@ -3,7 +3,12 @@ package backupapi
 import (
 	"sync/atomic"
 	"time"
+
+	"github.com/cplieger/go/sqlitestore/backup"
 )
+
+// RefusedOf is what the list says of a backup that the store judges so.
+func RefusedOf(f backup.Fit) Refused { return refusedOf(f) }
 
 // ActAlone makes c busy with a call that acts until end is called.
 func ActAlone(c *Calls) (end func()) { c.acting.Lock(); return c.acting.Unlock }

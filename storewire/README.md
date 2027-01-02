@@ -93,6 +93,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 | --- | --- | --- |
 | nobody knows whether it was saved (`ErrUnknown`) | `outcome_unknown` | 502 |
 | no room (`ErrFull`, `ErrNoRoom`) | `store_full` | 507 |
+| the disk refuses the save, as one that can only be read or is failing (`ErrDisk`) | `store_saves_failing` | 503 |
 | the file cannot be read (`ErrDamaged`) | `store_damaged` | 503 |
 | closed, busy, or not opened yet | `store_unavailable` | 503 |
 | the file was deleted or replaced while the app runs (`ErrGone`) | `store_unavailable` | 503 |

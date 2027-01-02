@@ -30,7 +30,7 @@ func TestEveryErrorOfTheStoreHasAnAnswer(t *testing.T) {
 // A save nobody knows of carries the error that led to it, and is never said to
 // have done nothing.
 func TestAnUnknownSaveIsNeverCalledUndone(t *testing.T) {
-	for _, cause := range []error{sqlitestore.ErrFull, sqlitestore.ErrBusy, sqlitestore.ErrDamaged, sqlitestore.ErrClosed} {
+	for _, cause := range []error{sqlitestore.ErrFull, sqlitestore.ErrBusy, sqlitestore.ErrDisk, sqlitestore.ErrDamaged, sqlitestore.ErrClosed} {
 		err := fmt.Errorf("%w: %w", sqlitestore.ErrUnknown, cause)
 		var got errcode.Code
 		for _, c := range storewire.Owner().Codes {

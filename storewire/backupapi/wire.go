@@ -55,7 +55,7 @@ const unread Why = "unknown"
 
 // Values are the codes.
 func (Refused) Values() []string {
-	return []string{string(CodeNewer), string(CodeOlder), string(CodeDamaged), string(CodeOtherApp)}
+	return []string{string(CodeNewer), string(CodeOlder), string(CodeDamaged), string(CodeOtherApp), string(CodeNoAccess)}
 }
 
 // Values are the refusals of the store.
