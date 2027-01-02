@@ -108,6 +108,7 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	if err != nil {
 		return nil, orNotMounted(c.Dir, err)
 	}
+	tempDir.take(c.Dir)
 	s := &Set{c: c, fuse: fuse, taken: time.Now(), dbs: map[string]*DB{}, errs: map[string]error{}, left: map[string]error{}, coming: map[string]bool{}, goes: map[string]bool{}}
 	wait, cancel := context.WithTimeout(ctx, lockWait)
 	defer cancel()

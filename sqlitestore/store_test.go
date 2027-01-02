@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -567,6 +568,15 @@ func TestSave_loggerThatClosesTheStore(t *testing.T) {
 
 // An image can have a root that takes no file, and no /tmp.
 func TestStore_needsNoOtherFolder(t *testing.T) {
+	const alone = "SQLITESTORE_TEST_ALONE"
+	if os.Getenv(alone) == "" { // the first store of a process names the folder for all of them
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1")
+		cmd.Env = append(os.Environ(), alone+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("%v: %s", err, out)
+		}
+		return
+	}
 	c := config(t, file("app", people...))
 	c.Dir = filepath.Join(filepath.Dir(c.Dir), "it's here")
 	s := create(t, c)

@@ -15,7 +15,7 @@ sqlite-live/
   scratch/        only used while a backup is made
 ```
 
-SQLite puts its temporary files here too, for a large sort or a large change. So your image needs no `/tmp` and can be read-only, and the disk that has to have the room is the one of your data. The setting holds for every SQLite database your program opens.
+SQLite puts its temporary files here too, for a large sort or a large change. So your image needs no `/tmp` and can be read-only, and the disk that has to have the room is the one of your data. The setting holds for every SQLite database that your program opens, and the first store that it opens names the folder.
 
 The folder can be a link, for data on another disk. When somebody else than your app or root can change that link, sqlitestore warns with `sqlitestore.folder.link_not_safe`: your app could open another store then.
 
