@@ -22,10 +22,15 @@ import (
 func connections(t *testing.T) *httpwire.Table {
 	t.Helper()
 	return derivedTable(t, func(tb *httpwire.Table) {
+		tb.Catalog = table.Catalog(map[errcode.Code]httpwire.Spec{
+			"name_taken": {Finding: true, Remediation: "Choose another name."},
+			"slow_link":  {Finding: true, Remediation: "Expect a wait."},
+			"open_link":  {Finding: true, Remediation: "Use https."},
+		})
 		tb.Endpoints = append(tb.Endpoints, httpwire.Endpoint{
 			Name: "links.set", Method: http.MethodPost, Path: "/links/{id}/set", Summary: "Save a link", Description: "Saves a link.",
 			Params: reflect.TypeFor[table.NoteParams](), Request: reflect.TypeFor[table.Link](), Response: reflect.TypeFor[table.Note](), Access: fixtureSession,
-			Codes: []errcode.Code{"note_missing"}, Check: true, Warns: []errcode.Code{"slow_link", "open_link"},
+			Codes: []errcode.Code{"note_missing", "name_taken"}, Check: true, Warns: []errcode.Code{"slow_link", "open_link", "note_missing", "range"},
 		})
 	})
 }
@@ -33,7 +38,7 @@ func connections(t *testing.T) *httpwire.Table {
 func TestTheDocumentNamesTheCheckOfASave(t *testing.T) {
 	d := connections(t)
 	doc := tableDoc(t, d)
-	if got, want := jsonOf(t, operationOf(doc, rowNamed(t, d, "links.set"))["x-check"]), `{"operation":"links.set.check","warns":["open_link","slow_link"]}`; got != want {
+	if got, want := jsonOf(t, operationOf(doc, rowNamed(t, d, "links.set"))["x-check"]), `{"operation":"links.set.check","warns":["note_missing","open_link","range","slow_link"]}`; got != want {
 		t.Errorf("x-check is %s, want %s", got, want)
 	}
 	for _, ep := range tableRows(d) {
@@ -47,6 +52,44 @@ func TestTheDocumentNamesTheCheckOfASave(t *testing.T) {
 	}
 	client := mustGen(t, tableRegistry(t, d).clientFile)
 	for _, want := range []string{`operation: "links.set.check"`, `"links.set.check": linksSetCheckEndpoint,`, "globalThis.Promise<ClientResult<Checked, LinksSetCheckError, 200>>"} {
+		if !strings.Contains(client, want) {
+			t.Errorf("the client has no %s", want)
+		}
+	}
+}
+
+// A code that is never an answer stands under no status, and a program finds what each means.
+func TestTheDocumentSetsFindingsApart(t *testing.T) {
+	d := connections(t)
+	doc := tableDoc(t, d)
+	for name, want := range map[string]map[string]string{
+		"links.set":       {"400": `["name_taken"]`, "200": "null", "404": "null"},
+		"links.set.check": {"200": `["name_taken","note_missing","open_link","slow_link"]`, "400": "null", "404": "null"},
+		"jobs.start":      {"400": `["kind_unknown"]`, "202": "null"},
+	} {
+		responses := obj(operationOf(doc, rowNamed(t, d, name))["responses"])
+		for status, codes := range want {
+			if got := jsonOf(t, obj(responses[status])["x-finding-codes"]); responses[status] == nil || got != codes {
+				t.Errorf("%s at %s finds %s, want %s", name, status, got, codes)
+			}
+		}
+	}
+	all := `{"kind_unknown":{"remediation":"` + table.KindUnknownRemediation + `"},"name_taken":{"remediation":"Choose another name."},` +
+		`"note_missing":{"remediation":"` + table.NoteMissingRemediation + `"},"open_link":{"remediation":"Use https."},"slow_link":{"remediation":"Expect a wait."}}`
+	if got := jsonOf(t, doc["x-findings"]); got != all {
+		t.Errorf("x-findings = %s, want %s", got, all)
+	}
+	errs := jsonOf(t, doc["x-error-codes"])
+	for _, code := range []string{"kind_unknown", "name_taken", "slow_link"} {
+		if strings.Contains(errs, `"`+code+`"`) {
+			t.Errorf("x-error-codes has the finding %s", code)
+		}
+	}
+	client := mustGen(t, tableRegistry(t, d).clientFile)
+	for _, want := range []string{
+		`export type LinksSetFieldCode = LinksSetError | "name_taken" | "malformed"`,
+		"export const FINDING_CODES = {\n  \"kind_unknown\": { remediation: \"" + table.KindUnknownRemediation + "\" },\n  \"name_taken\"",
+	} {
 		if !strings.Contains(client, want) {
 			t.Errorf("the client has no %s", want)
 		}
@@ -86,7 +129,7 @@ func TestTheReferenceSaysWhatACheckIs(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"takes the same request, changes nothing and says what this call would refuse; it warns with `open_link`, `slow_link`",
+		"takes the same request, changes nothing and says what this call would refuse; it warns with `note_missing`, `open_link`, `range`, `slow_link`",
 		"a secret, sent and never answered",
 	} {
 		if !strings.Contains(string(page), want) {

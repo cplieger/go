@@ -37,6 +37,7 @@ Client version header\: `Client-Version`
 - [Area `users`](#area-users)
   - [`POST /api/users/register` users.register](#post-apiusersregister-usersregister) - Register
 - [Errors](#errors)
+- [Findings](#findings)
 - [Shapes](#shapes)
   - [Shape `ArrFailure`](#shape-arrfailure)
   - [Shape `Envelope`](#shape-envelope)
@@ -77,7 +78,7 @@ Its members are\:
 - `remediation`\: required, at most 4 KiB.
 - `request_id`\: required, this request's id, except that a replayed answer keeps the first request's.
 - `reason`\: optional, the same grammar as `code`, at most 64 bytes.
-- `fields`\: optional, at most 100 entries of `path`, `code`, `message` and, only on code `range`, `range`\: `of` (`value`, `characters`, `bytes` or `items`) with optional `min` and `max`, integers within ±(2^53 - 1) and `min` at most `max`. The writer writes a `path` in errcode's grammar (dotted members, each an ASCII letter then letters, digits and `_` in the case the row declares, each with optional `[...]` elements of 1 to 128 bytes), a `code` that is one of errcode's eight field codes or a code of the row's union, and the `message` itself\: one fixed sentence per field code, or the row code's remediation.
+- `fields`\: optional, at most 100 entries of `path`, `code`, `message` and, only on code `range`, `range`\: `of` (`value`, `characters`, `bytes` or `items`) with optional `min` and `max`, integers within ±(2^53 - 1) and `min` at most `max`. The writer writes a `path` in errcode's grammar (dotted members, each an ASCII letter then letters, digits and `_` in the case the row declares, each with optional `[...]` elements of 1 to 128 bytes), a `code` that is one of errcode's eight field codes, one that the document lists for the operation under `x-finding-codes`, or a code of the row's union, and the `message` itself\: one fixed sentence per field code, or the remediation of any other. `x-findings` at the document's root says what each code of an `x-finding-codes` means.
 - `retry_after_ms`\: optional, an integer from 0 to 2^53 - 1.
 - `upstream`\: optional, the other service behind a failure\: `service`, required, in the same grammar, and `status`, optional, from 100 to 599.
 - `detail`\: optional, the code's typed detail\: a JSON object with at most 100 members per object and 100 items per array, nested at most 8 deep (the detail itself is 1), at most 4 KiB as RFC 8785 encodes it, and every string, member names included, one line of at most 512 bytes.
@@ -433,6 +434,8 @@ After a lost answer\: [`x-resend`](#sending-a-write-again) a client sends it aga
 
 Request body\: JSON [`JobStart`](#shape-jobstart)
 
+Findings\: `kind_unknown`, each at a field of an `invalid_body`; [Findings](#findings) says what each means
+
 Headers\: `Wire-Version` required, `Account-Expect`, `Client-Version`; [In common](#in-common) says when to send each
 
 Errors\: those of every call, listed under [In common](#in-common), and those below
@@ -663,6 +666,16 @@ Every error code
 | `unsupported_media_type` | 415 | yes | yes | | [the error envelope](#the-error-envelope) | Send the body as JSON, with Content-Type\: application/json. |
 | `upgrade_required` | 400 | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
 | `wire_mismatch` | 409 | yes | yes | | [the error envelope](#the-error-envelope) | Reload the page, or update the program\: it was built for a version of the API this server does not have. |
+
+## Findings
+
+Each of these codes can stand at a field of a refused save, or in the answer of its check, at a field or among the warnings. One that is not under Errors is never an answer of its own.
+
+Every code of a finding
+
+| Code | Adapter | Remediation |
+| --- | --- | --- |
+| `kind_unknown` | | Choose a kind that the list of jobs has. |
 
 ## Shapes
 

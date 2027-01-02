@@ -633,11 +633,14 @@ func adapterTable(t *testing.T) *httpwire.Table {
 	t.Helper()
 	return derivedTable(t, func(tbl *httpwire.Table) {
 		toasts := &httpwire.Adapter{
-			Name:  "toasthttp",
-			Specs: map[errcode.Code]httpwire.Spec{"toast_gone": {Status: http.StatusNotFound, Remediation: "Read the toasts again."}},
+			Name: "toasthttp",
+			Specs: map[errcode.Code]httpwire.Spec{
+				"toast_gone":    {Status: http.StatusNotFound, Remediation: "Read the toasts again."},
+				"toast_unknown": {Finding: true, Remediation: "Name a toast of the list."},
+			},
 			Endpoints: []httpwire.Endpoint{{
 				Name: "toasts.mark_seen", Method: http.MethodPost, Path: "/toasts/mark-seen", Summary: "Mark seen", Description: "Marks the toasts seen.",
-				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}}, Codes: []errcode.Code{"toast_gone"}, Adapter: "toasthttp",
+				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}}, Codes: []errcode.Code{"toast_gone", "toast_unknown", "invalid_body"}, Adapter: "toasthttp",
 			}},
 			Bindings: []httpwire.Binding{httpwire.BindProducer("toasts.mark_seen", func(http.ResponseWriter, *http.Request, httpwire.NoParts) error { return nil })},
 			Topics:   []httpwire.Topic{{Name: "toasts", PerReceiver: true}},
@@ -680,6 +683,9 @@ func TestDocumentTopics(t *testing.T) {
 	}
 	if got := obj(codes["toast_gone"])["adapter"]; got != "toasthttp" {
 		t.Errorf("toast_gone's x-error-codes adapter = %v, want toasthttp", got)
+	}
+	if got := jsonOf(t, doc["x-findings"]); !strings.Contains(got, `"toast_unknown":{"adapter":"toasthttp","remediation":"Name a toast of the list."}`) || !strings.Contains(got, `"kind_unknown":{"remediation":`) {
+		t.Errorf("x-findings = %s", got)
 	}
 	if got, has := obj(codes["not_found"])["adapter"]; has {
 		t.Errorf("not_found's x-error-codes adapter = %v, want none", got)

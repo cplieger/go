@@ -261,7 +261,7 @@ func set(l []any) map[string]any {
 }
 
 func (c *check) document() {
-	c.rest("the document", c.was, c.is, "info", "tags", "paths", "components", "x-concepts", "x-topics", kwErrorCodes)
+	c.rest("the document", c.was, c.is, "info", "tags", "paths", "components", "x-concepts", "x-topics", kwErrorCodes, kwFindings)
 	was, is := members(c.was, "components"), members(c.is, "components")
 	c.rest("the document's components", was, is, "schemas", "securitySchemes")
 	each(members(was, "securitySchemes"), members(is, "securitySchemes"),
@@ -686,7 +686,7 @@ func (c *check) responses(was, is map[string]any) {
 		case isError(status):
 			// Its codes decide, below.
 			if old != nil && now != nil {
-				c.rest("the refusal "+status, old, now, "description", "content", kwErrorCodes, "headers")
+				c.rest("the refusal "+status, old, now, "description", "content", kwErrorCodes, kwFindingCodes, "headers")
 			}
 		case now == nil:
 			c.second("the call no longer answers %s", status)
@@ -697,11 +697,24 @@ func (c *check) responses(was, is map[string]any) {
 		}
 	}
 	c.codes(was, is)
+	each(findingsOf(was), findingsOf(is),
+		func(k string) { c.second("the call no longer finds %s", k) },
+		func(k string) { c.second("the call can also find %s", k) },
+		func(string) {})
+}
+
+// findingsOf is every code of the findings in an operation's responses.
+func findingsOf(responses map[string]any) map[string]any {
+	out := map[string]any{}
+	for status := range responses {
+		maps.Copy(out, set(list(members(responses, status), kwFindingCodes)))
+	}
+	return out
 }
 
 func (c *check) answer(status string, was, is map[string]any) {
 	what := "the answer"
-	c.rest(what+" "+status, was, is, "description", "content", "headers")
+	c.rest(what+" "+status, was, is, "description", "content", "headers", kwFindingCodes)
 	old, now := members(was, "headers"), members(is, "headers")
 	each(old, now,
 		func(k string) { c.first("%s no longer has the header %s", what, k) },

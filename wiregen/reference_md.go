@@ -89,6 +89,12 @@ func (w *mdWriter) page(p *refPage) {
 		t := errorTable(p)
 		w.table(t.caption, t.head, t.rows)
 	}
+	if len(p.Findings) > 0 {
+		w.heading(2, []refInline{text(findingsTitle)}, "findings", "")
+		w.para([]refInline{text(findingsNote)})
+		t := findingTable(p)
+		w.table(t.caption, t.head, t.rows)
+	}
 	if len(p.Shapes) > 0 {
 		w.heading(2, []refInline{text("Shapes")}, "shapes", "")
 		for i := range p.Shapes {
@@ -126,6 +132,7 @@ func (w *mdWriter) contents(p *refPage) {
 		}
 	}
 	part(len(p.Errors) > 0, "Errors", "errors")
+	part(len(p.Findings) > 0, findingsTitle, "findings")
 	part(len(p.Shapes) > 0, "Shapes", "shapes")
 	for i := range p.Shapes {
 		add(shapeTitle(&p.Shapes[i]), p.Shapes[i].Anchor, true)
@@ -227,10 +234,14 @@ func (w *mdWriter) tables(ts []mdTable, of string) {
 
 const (
 	headStatus      = "Status"
+	headCode        = "Code"
+	headAdapter     = "Adapter"
 	headType        = "Type"
 	headConstraints = "Constraints"
 	sharedTitle     = "In common"
+	findingsTitle   = "Findings"
 	// Also in reference_html.tmpl.
+	findingsNote      = "Each of these codes can stand at a field of a refused save, or in the answer of its check, at a field or among the warnings. One that is not under Errors is never an answer of its own."
 	sharedHeadersNote = "Each call says which of these headers it requires. Any other is optional, unless its description says when to send it or to leave it out."
 )
 
@@ -265,7 +276,7 @@ func opTables(op *refOp) []mdTable {
 	for _, e := range op.Events {
 		events.rows = append(events.rows, [][]refInline{{code(e.Name)}, e.Data})
 	}
-	reasons := mdTable{caption: "Reasons of ", head: []string{"Code", "Reasons"}}
+	reasons := mdTable{caption: "Reasons of ", head: []string{headCode, "Reasons"}}
 	for _, r := range op.Reasons {
 		reasons.rows = append(reasons.rows, [][]refInline{{code(r.Code)}, r.Reasons})
 	}
@@ -277,13 +288,25 @@ func opTables(op *refOp) []mdTable {
 }
 
 func errorTable(p *refPage) mdTable {
-	t := mdTable{caption: "Every error code", head: []string{"Code", headStatus, "No effect", "Before lookup", "Adapter", "Body", "Remediation"}}
+	t := mdTable{caption: "Every error code", head: []string{headCode, headStatus, "No effect", "Before lookup", headAdapter, "Body", "Remediation"}}
 	for _, e := range p.Errors {
 		var adapter []refInline
 		if e.Adapter != "" {
 			adapter = []refInline{code(e.Adapter)}
 		}
 		t.rows = append(t.rows, [][]refInline{{code(e.Code)}, {text(e.Status)}, {text(e.NoEffect)}, {text(e.PreLookup)}, adapter, e.Body, {text(e.Remediation)}})
+	}
+	return t
+}
+
+func findingTable(p *refPage) mdTable {
+	t := mdTable{caption: "Every code of a finding", head: []string{headCode, headAdapter, "Remediation"}}
+	for _, f := range p.Findings {
+		var adapter []refInline
+		if f.Adapter != "" {
+			adapter = []refInline{code(f.Adapter)}
+		}
+		t.rows = append(t.rows, [][]refInline{{code(f.Code)}, adapter, {text(f.Remediation)}})
 	}
 	return t
 }

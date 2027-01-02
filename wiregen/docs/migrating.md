@@ -2,6 +2,14 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## Codes that only stand at a field or warn are listed apart
+
+Mark them in your catalog by [the steps of httpwire](../../httpwire/docs/migrating.md), then generate again.
+
+- **Your source:** the client's `ERROR_CODES` loses these codes, and the new `FINDING_CODES` has them with their `remediation`. The `FieldCode` type of a call still names them, and its `Error` type does not.
+- **The wire:** no answer changes. In the document the codes move from `x-error-codes` to `x-finding-codes`, and `x-findings` at its root says what each means. The reference has a part "Findings". `apiversion.Check` counts that as an addition.
+- **Stored state:** nothing.
+
 ## The document names every right that opens a read
 
 You have to do nothing. A row whose `Access` has `Or` gets the member `or` in its `x-access`, and one more entry in `security` for each of these rights and each way to sign in. The reference says `with scope view or settings`. `apiversion.Check` counts a right that is added as an addition and one that is gone as a break. It now names the right, so `the call asks for another scope` reads `the call no longer takes the scope "view"`.

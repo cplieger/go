@@ -106,6 +106,11 @@ type endpoint struct {
 	Summary      string
 	Description  string
 	Errors       []errorRef
+	// findings are the codes that stand in the findings of the answer with the
+	// status findingsAt: at a field of a refused save, and in a check also as a
+	// warning. ownFindings are those that are no code of an error.
+	findings, ownFindings []string
+	findingsAt            int
 	// Security are the operation's OpenAPI security alternatives, in order,
 	// as accessSecurity projects the row's schemes; empty for a row that
 	// publishes none.
@@ -822,7 +827,11 @@ func emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clien
 	}
 	w.WriteString("] as const;\n\n")
 	w.WriteString("export type " + errType + " = (typeof " + codes + ")[number];\n\n")
-	w.WriteString("export type " + pascal(fn) + "FieldCode = " + errType + fieldCodeUnion + ";\n\n")
+	w.WriteString("export type " + pascal(fn) + "FieldCode = " + errType)
+	for _, code := range e.ownFindings {
+		w.WriteString(` | "` + code + `"`)
+	}
+	w.WriteString(fieldCodeUnion + ";\n\n")
 	emitReasons(w, e, pascal(fn)+"Reasons")
 
 	param := ""

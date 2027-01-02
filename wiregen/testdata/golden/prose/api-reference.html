@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="document-digest" content="9626555017234e22">
+<meta name="document-digest" content="8c0da9a8bc86f00d">
 <meta name="generator" content="wiregen">
 <title>Fixture 1.0</title>
 <!-- [html-validate-disable-next no-style-tag] -->
@@ -127,6 +127,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </ul>
 </li>
 <li><a href="#errors">Errors</a></li>
+<li><a href="#findings">Findings</a></li>
 <li><a href="#shapes">Shapes</a>
 <ul>
 <li><a href="#shapeArrFailure">Shape <code>ArrFailure</code></a></li>
@@ -181,7 +182,7 @@ until there is none.</li>
 <li><code>remediation</code>: required, at most 4 KiB.</li>
 <li><code>request_id</code>: required, this request&#39;s id, except that a replayed answer keeps the first request&#39;s.</li>
 <li><code>reason</code>: optional, the same grammar as <code>code</code>, at most 64 bytes.</li>
-<li><code>fields</code>: optional, at most 100 entries of <code>path</code>, <code>code</code>, <code>message</code> and, only on code <code>range</code>, <code>range</code>: <code>of</code> (<code>value</code>, <code>characters</code>, <code>bytes</code> or <code>items</code>) with optional <code>min</code> and <code>max</code>, integers within ±(2^53 - 1) and <code>min</code> at most <code>max</code>. The writer writes a <code>path</code> in errcode&#39;s grammar (dotted members, each an ASCII letter then letters, digits and <code>_</code> in the case the row declares, each with optional <code>[...]</code> elements of 1 to 128 bytes), a <code>code</code> that is one of errcode&#39;s eight field codes or a code of the row&#39;s union, and the <code>message</code> itself: one fixed sentence per field code, or the row code&#39;s remediation.</li>
+<li><code>fields</code>: optional, at most 100 entries of <code>path</code>, <code>code</code>, <code>message</code> and, only on code <code>range</code>, <code>range</code>: <code>of</code> (<code>value</code>, <code>characters</code>, <code>bytes</code> or <code>items</code>) with optional <code>min</code> and <code>max</code>, integers within ±(2^53 - 1) and <code>min</code> at most <code>max</code>. The writer writes a <code>path</code> in errcode&#39;s grammar (dotted members, each an ASCII letter then letters, digits and <code>_</code> in the case the row declares, each with optional <code>[...]</code> elements of 1 to 128 bytes), a <code>code</code> that is one of errcode&#39;s eight field codes, one that the document lists for the operation under <code>x-finding-codes</code>, or a code of the row&#39;s union, and the <code>message</code> itself: one fixed sentence per field code, or the remediation of any other. <code>x-findings</code> at the document&#39;s root says what each code of an <code>x-finding-codes</code> means.</li>
 <li><code>retry_after_ms</code>: optional, an integer from 0 to 2^53 - 1.</li>
 <li><code>upstream</code>: optional, the other service behind a failure: <code>service</code>, required, in the same grammar, and <code>status</code>, optional, from 100 to 599.</li>
 <li><code>detail</code>: optional, the code&#39;s typed detail: a JSON object with at most 100 members per object and 100 items per array, nested at most 8 deep (the detail itself is 1), at most 4 KiB as RFC 8785 encodes it, and every string, member names included, one line of at most 512 bytes.</li>
@@ -485,6 +486,8 @@ until there is none.</li>
 <dd><a href="#conceptResend"><code>x-resend</code></a> a client sends it again by itself, with the same key</dd>
 <dt>Request body</dt>
 <dd>JSON <a href="#shapeJobStart"><code>JobStart</code></a></dd>
+<dt>Findings</dt>
+<dd><code>kind_unknown</code>, each at a field of an <code>invalid_body</code>; <a href="#findings">Findings</a> says what each means</dd>
 <dt>Headers</dt>
 <dd><code>Wire-Version</code> required, <code>Account-Expect</code>, <code>Client-Version</code>; <a href="#shared">In common</a> says when to send each</dd>
 <dt>Errors</dt>
@@ -769,6 +772,19 @@ when it has one</li>
 <tr><td><code>unsupported_media_type</code></td><td>415</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Send the body as JSON, with Content-Type: application/json.</td></tr>
 <tr><td><code>upgrade_required</code></td><td>400</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Install the client release the message names.</td></tr>
 <tr><td><code>wire_mismatch</code></td><td>409</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Reload the page, or update the program: it was built for a version of the API this server does not have.</td></tr>
+</tbody>
+</table>
+</section>
+<section aria-labelledby="findings">
+<h2 id="findings">Findings</h2>
+<p>Each of these codes can stand at a field of a refused save, or in the answer of its check, at a field or among the warnings. One that is not under Errors is never an answer of its own.</p>
+<table>
+<caption>Every code of a finding</caption>
+<thead>
+<tr><th scope="col">Code</th><th scope="col">Adapter</th><th scope="col">Remediation</th></tr>
+</thead>
+<tbody>
+<tr><td><code>kind_unknown</code></td><td></td><td>Choose a kind that the list of jobs has.</td></tr>
 </tbody>
 </table>
 </section>

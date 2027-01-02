@@ -152,6 +152,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 {{end}}</ul>
 </li>
 {{end}}{{if .Errors}}<li><a href="#errors">Errors</a></li>
+{{end}}{{if .Findings}}<li><a href="#findings">Findings</a></li>
 {{end}}{{if .Shapes}}<li><a href="#shapes">Shapes</a>
 <ul>
 {{range .Shapes}}<li><a href="#{{.Anchor}}">Shape <code>{{.Name}}</code></a></li>
@@ -201,6 +202,19 @@ footer { margin-top: 3rem; color: var(--muted); }
 </thead>
 <tbody>
 {{range .Errors}}<tr><td><code>{{.Code}}</code></td><td>{{.Status}}</td><td>{{.NoEffect}}</td><td>{{.PreLookup}}</td><td>{{if .Adapter}}<code>{{.Adapter}}</code>{{end}}</td><td>{{template "inline" .Body}}</td><td>{{.Remediation}}</td></tr>
+{{end}}</tbody>
+</table>
+</section>
+{{end}}{{if .Findings}}<section aria-labelledby="findings">
+<h2 id="findings">Findings</h2>
+<p>Each of these codes can stand at a field of a refused save, or in the answer of its check, at a field or among the warnings. One that is not under Errors is never an answer of its own.</p>
+<table>
+<caption>Every code of a finding</caption>
+<thead>
+<tr><th scope="col">Code</th><th scope="col">Adapter</th><th scope="col">Remediation</th></tr>
+</thead>
+<tbody>
+{{range .Findings}}<tr><td><code>{{.Code}}</code></td><td>{{if .Adapter}}<code>{{.Adapter}}</code>{{end}}</td><td>{{.Remediation}}</td></tr>
 {{end}}</tbody>
 </table>
 </section>

@@ -1,6 +1,8 @@
 package wiregen
 
 import (
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -12,7 +14,7 @@ import (
 func (g *generator) clientConstants() []string {
 	var names []string
 	if g.Table != nil {
-		names = append(names, "ERROR_CODES")
+		names = append(names, "ERROR_CODES", "FINDING_CODES")
 	}
 	if len(g.o.openAPIFiles) > 0 {
 		names = append(names, "WIRE_VERSION")
@@ -58,6 +60,12 @@ func (g *generator) emitTableMaps(w *strings.Builder) {
 		}
 	}
 	writeRecord(w, "Each error code a row answers: its status, remediation, noEffect, preLookup and, for a code that declares one, its detail's decoder.", "ERROR_CODES", codes, entries)
+	findings := g.findings()
+	codes, entries = slices.Sorted(maps.Keys(findings)), make([]string, 0, len(findings))
+	for _, code := range codes {
+		entries = append(entries, "{ remediation: "+tsQuote(findingText(t.Catalog, code))+" }")
+	}
+	writeRecord(w, "Each code of the app's that stands at a field of a refused save or among the warnings of its check: its remediation.", "FINDING_CODES", codes, entries)
 }
 
 // writeRecord writes an exported const object of keys to values, each value

@@ -207,6 +207,18 @@ func TestCheckSaysWhichNumberAChangeNeeds(t *testing.T) {
 		"a call names its right second": {change{func(t *testing.T, d object) {
 			at(t, get(t, d), "x-access")["scope"], at(t, get(t, d), "x-access")["or"] = "admin", []any{"read"}
 		}, inGet + `the call takes the scope "admin"`}, second, false},
+		"a code leaves the answers for the findings": {change{func(t *testing.T, d object) {
+			delete(at(t, post(t, d), "responses"), "409")
+			at(t, post(t, d), "responses")["400"] = object{"description": "Bad Request", "x-finding-codes": []any{"job_refused"}}
+			delete(post(t, d), "x-reasons")
+			d["x-findings"] = object{"job_refused": object{"remediation": "Other."}}
+		}, inPost + "the call can also find job_refused"}, second, false},
+		"a refusal that was there has findings": {change{func(t *testing.T, d object) {
+			at(t, post(t, d), "responses", "409")["x-finding-codes"] = []any{"slow"}
+		}, inPost + "the call can also find slow"}, second, false},
+		"a call finds one code no more": {change{func(t *testing.T, d object) {
+			at(t, post(t, d), "responses", "202")["x-finding-codes"] = []any{"slow"}
+		}, inPost + "the call no longer finds slow"}, second, true},
 		"a call asks for a recent sign-in": {change{func(t *testing.T, d object) { at(t, post(t, d), "x-access")["recent_auth"] = "step_up" }, inPost + "the call asks for another recent_auth"}, first, false},
 		"a call no longer asks for one":    {change{func(t *testing.T, d object) { at(t, post(t, d), "x-access")["recent_auth"] = "step_up" }, inPost + "the call no longer asks for recent_auth"}, second, true},
 		"a call no longer takes a key": {change{func(t *testing.T, d object) {

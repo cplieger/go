@@ -12,8 +12,10 @@ import (
 // kwRef names a schema of the document, and kwErrorCodes lists the codes of a
 // refusal and explains each at the document's root.
 const (
-	kwRef        = "$ref"
-	kwErrorCodes = "x-error-codes"
+	kwRef          = "$ref"
+	kwErrorCodes   = "x-error-codes"
+	kwFindingCodes = "x-finding-codes"
+	kwFindings     = "x-findings"
 )
 
 // kwOpenEnum lists the words of an answer's list that may grow, by the name

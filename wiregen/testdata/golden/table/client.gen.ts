@@ -348,7 +348,7 @@ const jobsStartCodes = ["job_running", "arr_failure", "unsupported_media_type", 
 
 export type JobsStartError = (typeof jobsStartCodes)[number];
 
-export type JobsStartFieldCode = JobsStartError | "malformed" | "required" | "unknown" | "enum" | "union" | "range" | "pattern" | "duplicate";
+export type JobsStartFieldCode = JobsStartError | "kind_unknown" | "malformed" | "required" | "unknown" | "enum" | "union" | "range" | "pattern" | "duplicate";
 
 /**
  * Start a job
@@ -670,6 +670,11 @@ export const ERROR_CODES = {
   "bad_query": { status: 400, remediation: "Fix the query parameters as the fields describe, then resend the request.", noEffect: true, preLookup: false },
   "accounts_unavailable": { status: 503, remediation: "Wait for the server's account store to open, then retry. If it stays closed, the server's status or its log says what is wrong.", noEffect: true, preLookup: true },
   "note_missing": { status: 404, remediation: "Read the note list again; this note is gone.", noEffect: false, preLookup: false },
+} as const;
+
+/** Each code of the app's that stands at a field of a refused save or among the warnings of its check: its remediation. */
+export const FINDING_CODES = {
+  "kind_unknown": { remediation: "Choose a kind that the list of jobs has." },
 } as const;
 
 /** The version of the API this client was built for, which the transport compares with each answer's Wire-Version. */

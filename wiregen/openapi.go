@@ -64,7 +64,11 @@ const (
 	// kwErrorCodes lists the codes of an error response, and explains each at
 	// the document's root.
 	kwErrorCodes = "x-error-codes"
-	kwProperties = "properties"
+	// kwFindingCodes lists the codes that stand in an answer's findings, and
+	// kwFindings explains each at the document's root.
+	kwFindingCodes = "x-finding-codes"
+	kwFindings     = "x-findings"
+	kwProperties   = "properties"
 	// The error envelope's members that depend on its code.
 	envelopeCode    = "code"
 	envelopeDetail  = "detail"
@@ -148,6 +152,11 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 	}
 	if codes := g.errorCodes(); len(codes) > 0 {
 		doc[kwErrorCodes] = codes
+	}
+	if g.Table != nil {
+		if findings := g.findings(); len(findings) > 0 {
+			doc[kwFindings] = findings
+		}
 	}
 	if err := tableMembers(doc, g.Table); err != nil {
 		return "", err
@@ -671,6 +680,10 @@ func (b *docBuilder) operation(e *endpoint) map[string]any {
 		responses[strconv.Itoa(http.StatusNotModified)] = map[string]any{kwDescription: http.StatusText(http.StatusNotModified)}
 	}
 	maps.Copy(responses, b.errorResponses(e))
+	if len(e.findings) > 0 {
+		resp, _ := responses[strconv.Itoa(e.findingsAt)].(map[string]any)
+		resp[kwFindingCodes] = e.findings
+	}
 	op["responses"] = responses
 	op["security"] = securityValue(e.Security)
 	maps.Copy(op, e.Extensions)
@@ -847,6 +860,22 @@ func (g *generator) errorCodes() map[string]any {
 	for i := range g.endpoints {
 		for _, er := range g.endpoints[i].Errors {
 			out[string(er.Code)] = er.entry
+		}
+	}
+	return out
+}
+
+// findings is every code that an answer's findings or a check's warnings can
+// hold, each with what to do about it.
+func (g *generator) findings() map[string]any {
+	out := map[string]any{}
+	for i := range g.endpoints {
+		for _, code := range g.endpoints[i].findings {
+			entry := map[string]any{"remediation": findingText(g.Table.Catalog, code)}
+			if by := g.Table.Catalog.Adapter(errcode.Code(code)); by != "" {
+				entry["adapter"] = by
+			}
+			out[code] = entry
 		}
 	}
 	return out

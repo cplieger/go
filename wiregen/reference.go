@@ -32,6 +32,7 @@ type refPage struct {
 	Shared   *refShared
 	Areas    []refArea
 	Errors   []refError
+	Findings []refFinding
 	Shapes   []refShape
 }
 
@@ -124,6 +125,8 @@ type refError struct {
 	Status, Code, NoEffect, PreLookup, Adapter, Remediation string
 	Body                                                    []refInline
 }
+
+type refFinding struct{ Code, Adapter, Remediation string }
 
 type refShape struct {
 	Anchor, Name, Note string
@@ -300,12 +303,12 @@ func buildReference(doc []byte) (*refPage, error) {
 	if err := dec.Decode(&v); err != nil {
 		return nil, fmt.Errorf("wiregen: the reference reads the document: %w", err)
 	}
-	root, err := object(v, "#", "components", "info", "openapi", "paths", "tags", "x-client-floor", "x-concepts", kwErrorCodes, "x-topics")
+	root, err := object(v, "#", "components", "info", "openapi", "paths", "tags", "x-client-floor", "x-concepts", kwErrorCodes, kwFindings, "x-topics")
 	if err != nil {
 		return nil, err
 	}
 	b := &refBuilder{variants: map[string]any{}, page: &refPage{anchors: map[string]bool{"top": true}, Digest: httpwire.DocumentDigest(doc)}}
-	steps := []func(map[string]any) error{b.header, b.components, b.overview, b.concepts, b.areas, b.shared, b.errors, b.shapes, b.checkLinks}
+	steps := []func(map[string]any) error{b.header, b.components, b.overview, b.concepts, b.areas, b.shared, b.errors, b.findings, b.shapes, b.checkLinks}
 	for _, step := range steps {
 		if err := step(root); err != nil {
 			return nil, err
@@ -664,7 +667,7 @@ func (b *refBuilder) rowFlags(op *refOp, m map[string]any, _ string) error {
 		op.Facts = append(op.Facts, refFact{"Shown once", []refInline{text("the answer carries a secret shown once, which no later call answers again")}})
 	}
 	if a := str(m, "x-adapter"); a != "" {
-		op.Facts = append(op.Facts, refFact{"Adapter", []refInline{code(a)}})
+		op.Facts = append(op.Facts, refFact{headAdapter, []refInline{code(a)}})
 	}
 	if by := str(m, "x-admitted-by"); by != "" {
 		op.Facts = append(op.Facts, refFact{"Admitted by", []refInline{code(by), text(", which decides itself who may call this")}})
@@ -865,9 +868,20 @@ func (b *refBuilder) responses(op *refOp, m map[string]any, at string) error {
 // response adds one status: its codes' rows for an error status, else its
 // answer and a stream's events.
 func (b *refBuilder) response(op *refOp, status string, v any, at string) error {
-	r, err := object(v, at, kwContent, kwDescription, "headers", kwErrorCodes)
+	r, err := object(v, at, kwContent, kwDescription, "headers", kwErrorCodes, kwFindingCodes)
 	if err != nil {
 		return err
+	}
+	if codes := list(r, kwFindingCodes); len(codes) > 0 {
+		names := make([][]refInline, 0, len(codes))
+		for _, c := range codes {
+			names = append(names, []refInline{code(fmt.Sprint(c))})
+		}
+		where := []refInline{text(", each at a field of an "), code(string(httpwire.CodeInvalidBody))}
+		if !strings.HasPrefix(status, "4") {
+			where = []refInline{text(", each at a field or as a warning")}
+		}
+		op.Facts = append(op.Facts, refFact{findingsTitle, slices.Concat(joined(names, ", "), where, []refInline{text("; "), anchorLink("findings", text(findingsTitle)), text(" says what each means")})})
 	}
 	err = b.headers(r["headers"], at+"/headers")
 	if err != nil {
@@ -1079,6 +1093,26 @@ func (b *refBuilder) errors(root map[string]any) error {
 	}
 	if len(b.page.Errors) > 0 {
 		b.page.anchors["errors"] = true
+	}
+	return nil
+}
+
+// findings adds one row for each code that only an answer's findings hold.
+func (b *refBuilder) findings(root map[string]any) error {
+	codes, _ := root[kwFindings].(map[string]any)
+	for _, c := range sortedKeys(codes) {
+		e, err := object(codes[c], pointer("#/"+kwFindings, c), "adapter", "remediation")
+		if err != nil {
+			return err
+		}
+		row := refFinding{Code: c, Adapter: str(e, "adapter")}
+		if row.Remediation, err = plain("code "+c+" Remediation", str(e, "remediation"), false); err != nil {
+			return err
+		}
+		b.page.Findings = append(b.page.Findings, row)
+	}
+	if len(b.page.Findings) > 0 {
+		b.page.anchors["findings"] = true
 	}
 	return nil
 }

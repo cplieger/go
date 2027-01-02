@@ -212,7 +212,33 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		}
 		e.Errors = append(e.Errors, ref)
 	}
+	e.ownFindings = textsOf(row.Findings)
+	e.findings, e.findingsAt = e.ownFindings, http.StatusBadRequest
+	if row.Checks != "" {
+		warns := slices.DeleteFunc(textsOf(row.Warns), func(c string) bool { return findingText(t.Catalog, c) == "" })
+		e.findings, e.findingsAt = slices.Concat(e.findings, warns), http.StatusOK
+	}
+	slices.Sort(e.findings)
+	e.findings = slices.Compact(e.findings)
 	return e, nil
+}
+
+func textsOf(codes []errcode.Code) []string {
+	out := make([]string, 0, len(codes))
+	for _, c := range codes {
+		out = append(out, string(c))
+	}
+	return out
+}
+
+// findingText is the remediation of code, "" for a field code of errcode's,
+// which the document explains in the concept of the error envelope.
+func findingText(c *httpwire.Catalog, code string) string {
+	if say, ok := c.Finding(errcode.Code(code)); ok {
+		return say
+	}
+	spec, _ := c.Lookup(errcode.Code(code))
+	return spec.Remediation
 }
 
 // tableErrorRef is code's catalog entry as its x-error-codes members, false
