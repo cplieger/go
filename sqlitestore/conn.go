@@ -1,6 +1,7 @@
 package sqlitestore
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"modernc.org/sqlite"
@@ -233,9 +235,9 @@ func (o connector) prepare(ctx context.Context, d rawConn) error {
 		want = append([]string{"journal_mode=memory"}, want...)
 	}
 	if o.as != reading {
-		// Where SQLite puts a large sort, and what takes one large statement back. An image
-		// can have no other place that takes a file. It holds for the whole process.
-		want = append(want, "temp_store_directory='"+strings.ReplaceAll(filepath.Dir(o.path), "'", "''")+"'")
+		if err := tempDir.set(ctx, d, filepath.Dir(o.path)); err != nil {
+			return err
+		}
 	}
 	if err := set(ctx, d, want...); err != nil {
 		return err
@@ -247,6 +249,34 @@ func (o connector) prepare(ctx context.Context, d rawConn) error {
 		}
 	}
 	return d.RegisterAuthorizer(o.c.allow)
+}
+
+// tempDir is where SQLite puts a large sort, and what takes one large statement back. An image can
+// have no other place that takes a file. It is one value for the whole process, and SQLite reads it
+// without a lock while another connection works. So it is set once, and never changed.
+var tempDir onePlace
+
+type onePlace struct {
+	mu   sync.Mutex
+	live string // the live folder that was opened last
+	done bool
+}
+
+func (o *onePlace) take(live string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.live = live
+}
+
+func (o *onePlace) set(ctx context.Context, d rawConn, beside string) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.done {
+		return nil
+	}
+	err := set(ctx, d, "temp_store_directory='"+strings.ReplaceAll(cmp.Or(o.live, beside), "'", "''")+"'")
+	o.done = err == nil
+	return err
 }
 
 func set(ctx context.Context, d rawConn, pragmas ...string) error {
