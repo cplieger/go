@@ -89,8 +89,8 @@ func TestDeriveRefusesAFindingInTheWrongPlace(t *testing.T) {
 		want string
 	}{
 		"a row whose refusals have no fields": {
-			edit("jobs.list", func(ep *httpwire.Endpoint) { ep.Codes = []errcode.Code{"profile_unknown"} }),
-			`row "jobs.list": "profile_unknown" stands at a field of an invalid_body alone`,
+			edit("job.get", func(ep *httpwire.Endpoint) { ep.Codes = []errcode.Code{"profile_unknown"} }),
+			`row "job.get": "profile_unknown" only stands at a field, and no answer of the row names one`,
 		},
 		"an error of the app": {
 			edit("job.get", func(ep *httpwire.Endpoint) {
@@ -120,11 +120,52 @@ func TestDeriveRefusesAFindingInTheWrongPlace(t *testing.T) {
 	if _, err := httpwire.Derive(withFinding(t, typed), guardCodes); err != nil {
 		t.Errorf("a type that refuses with a finding: %v", err)
 	}
+	asked := edit("jobs.list", func(ep *httpwire.Endpoint) { ep.Codes = []errcode.Code{"profile_unknown"} })
+	if d, err := httpwire.Derive(withFinding(t, asked), guardCodes); err != nil || !slices.Equal(row(d, "jobs.list").Findings, []errcode.Code{"profile_unknown"}) {
+		t.Errorf("a finding at a value of a query: %v", err)
+	}
 	warns := edit("settings.save", func(ep *httpwire.Endpoint) {
-		ep.Check, ep.Warns = true, []errcode.Code{"profile_unknown", "job_missing", "range"}
+		ep.Check, ep.Warns = true, []errcode.Code{"profile_unknown", "job_missing"}
 	})
 	if _, err := httpwire.Derive(withFinding(t, warns), guardCodes); err != nil {
 		t.Errorf("warnings that each have a line: %v", err)
+	}
+}
+
+type checkedFile struct {
+	httpwire.Checked
+	Changed []label `json:"changed"`
+}
+
+// A check that an app writes itself has its findings in the answer, as one that Derive makes.
+func TestDeriveTakesACheckByHand(t *testing.T) {
+	check := func(answer reflect.Type) func(*httpwire.Table) {
+		return addRow(httpwire.Endpoint{
+			Name: "file.look", Method: http.MethodPost, Path: "/file/look", RequestTypes: []string{"application/json"}, Response: answer,
+			Codes: []errcode.Code{"profile_unknown"}, Warns: []errcode.Code{"job_missing"},
+		})
+	}
+	for _, answer := range []reflect.Type{reflect.TypeFor[httpwire.Checked](), reflect.TypeFor[checkedFile]()} {
+		d, err := httpwire.Derive(withFinding(t, check(answer)), guardCodes)
+		if err != nil {
+			t.Fatalf("%v: %v", answer, err)
+		}
+		if ep := row(d, "file.look"); httpwire.FindingsAt(ep) != http.StatusOK || !slices.Equal(ep.Findings, []errcode.Code{"profile_unknown"}) {
+			t.Errorf("%v: findings %q at %d", answer, ep.Findings, httpwire.FindingsAt(ep))
+		}
+	}
+	_, err := httpwire.Derive(withFinding(t, check(reflect.TypeFor[job]())), guardCodes)
+	for _, want := range []string{"Warns is set only on a row with a Check", `"profile_unknown" only stands at a field`} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("a row that answers no findings: %v, want %q", err, want)
+		}
+	}
+	twice := func(tb *httpwire.Table) {
+		check(reflect.TypeFor[checkedFile]())(tb)
+		row(tb, "file.look").Warns = []errcode.Code{"job_missing", "job_missing"}
+	}
+	if _, err := httpwire.Derive(withFinding(t, twice), guardCodes); err == nil || !strings.Contains(err.Error(), `Warns names "job_missing"`) {
+		t.Errorf("a warning named twice: %v", err)
 	}
 }
 

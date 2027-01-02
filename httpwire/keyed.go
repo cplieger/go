@@ -212,7 +212,7 @@ func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, cred, fp [32]by
 	case ev.failed:
 		a.table.Catalog.WriteError(w, r, &Error{
 			Code: CodeStoreUnavailable, Message: "the server could not read its data store, and nothing ran",
-			remediation: "Resend with the same Idempotency-Key.",
+			remediation: "Resend with the same Idempotency-Key. If the store stays closed, the server's status or its log says what is wrong.",
 		})
 	case ev.former:
 		a.table.Catalog.WriteError(w, r, unknownOutcome())

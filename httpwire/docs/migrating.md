@@ -10,10 +10,10 @@ A rule refuses a field with a code of your app, such as `profile_unknown`. The d
 "profile_unknown": {Finding: true, Remediation: "Choose a profile that the list has."},
 ```
 
-1. Look at each code that a rule gives to `Refuse` or `Close`, and at each that a type answers from `Refusal`. Where no handler answers with it alone, write its `Spec` with `Finding` and its `Remediation`, and without `Status`, `NoEffect` and `Detail`. It stays in the `Codes` of the row.
-2. Give each code in the `Warns` of a row a line in the catalog, with `Finding` if it is no answer too. `Derive` refuses a warning without one.
+1. Look at each code that a rule gives to `Refuse` or `Close`, and at each that a type of a body or a query answers from `Refusal`. Where no handler answers with it alone, write its `Spec` with `Finding` and its `Remediation`, and without `Status`, `NoEffect` and `Detail`. It stays in the `Codes` of the row.
+2. Give each code in the `Warns` of a row a line in the catalog, with `Finding` if it is no answer too. `Derive` refuses a warning without one. A row that answers a `Checked` by itself, such as the check of a file, can have `Warns` now too.
 3. A handler that answers with a finding alone now fails with `internal_error`. Answer an `invalid_body` that names the field, or keep the `Status`.
-4. Generate again. The document lists the codes under `x-finding-codes`, at the 400 of the call and at the 200 of its check, and says under `x-findings` at its root what each means. The client has `FINDING_CODES` beside `ERROR_CODES`, so take the words of such a code from there. Raise the number of your table's `Version` that `apiversion` asks for.
+4. Raise the second number of your table's `Version`, then generate again. The document lists the codes under `x-finding-codes`, at the 400 of the call and at the 200 of a check, and says under `x-findings` at its root what each means. The client has `FINDING_CODES` beside `ERROR_CODES`, so take the words of such a code from there.
 
 `Catalog.Lookup` finds no finding, since none is an answer. `Catalog.Finding` does.
 

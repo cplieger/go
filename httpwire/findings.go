@@ -36,6 +36,23 @@ type Checked struct {
 	Warnings []CheckedWarning        `json:"warnings"`
 }
 
+// FindingsAt is the status of the answer that has the Findings of ep: 200 where
+// that is a [Checked] or a struct which embeds one, else 400.
+func FindingsAt(ep *Endpoint) int {
+	checked, t := reflect.TypeFor[Checked](), ep.Response
+	if t == checked {
+		return http.StatusOK
+	}
+	if t != nil && t.Kind() == reflect.Struct {
+		for f := range t.Fields() {
+			if f.Anonymous && f.Type == checked {
+				return http.StatusOK
+			}
+		}
+	}
+	return http.StatusBadRequest
+}
+
 // CheckedField is one field of a check. The save would refuse exactly where
 // some field has a Code.
 type CheckedField struct {
@@ -798,10 +815,10 @@ func (c *tableChecker) checkProblem(ep *Endpoint) string {
 	switch {
 	case ep.Checks != "":
 		return "Checks is Derive's to set, on the row it makes for a row with a Check"
-	case !ep.Check && len(ep.Warns) > 0:
-		return "Warns is set only on a row with a Check"
+	case !ep.Check && len(ep.Warns) > 0 && FindingsAt(ep) != http.StatusOK:
+		return "Warns is set only on a row with a Check, or one that answers a Checked"
 	case !ep.Check:
-		return ""
+		return warnsProblem(ep)
 	case !isWrite(ep.Method):
 		return "a Check is of a row that writes"
 	case ep.Kind != JSON || ep.Request == nil:
@@ -811,6 +828,10 @@ func (c *tableChecker) checkProblem(ep *Endpoint) string {
 	case c.t.AdmittedBy(ep) != "":
 		return "its adapter decides who may call it, so it has no Check"
 	}
+	return warnsProblem(ep)
+}
+
+func warnsProblem(ep *Endpoint) string {
 	for i, code := range ep.Warns {
 		if !isCode(string(code)) || slices.Contains(ep.Warns[:i], code) {
 			return fmt.Sprintf("Warns names %q, which is no code or is named twice", code)

@@ -255,7 +255,7 @@ var serverPreLookup = map[errcode.Code]bool{
 // code's default wait (docs/binder.md "Answers and errors").
 //
 // Finding marks a code that is never an answer itself: it stands at a field of
-// a refused save, or among the warnings of its check. Such a Spec has a
+// a refused request, or among the warnings of a check. Such a Spec has a
 // Remediation and nothing else.
 type Spec struct {
 	Detail      reflect.Type

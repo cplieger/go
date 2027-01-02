@@ -129,8 +129,9 @@ type Endpoint struct {
 	// Checks is, on a row that Derive made for a Check or a Socket row, the row
 	// it is of.
 	Checks string
-	// Warns are the codes the rule warns with on a row with a Check, each with
-	// a line in the catalog, such as a [Spec.Finding].
+	// Warns are the codes the rule warns with, on a row with a Check or one
+	// that answers a [Checked] itself, each with a line in the catalog, such as
+	// a [Spec.Finding].
 	Warns []errcode.Code
 	// Conditional marks a Raw GET row whose 200 carries an ETag and whose
 	// handler answers 304 with no body to a matching If-None-Match.

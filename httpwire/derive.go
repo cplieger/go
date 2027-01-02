@@ -1449,7 +1449,7 @@ func (c *tableChecker) ownerCode(at, what string, code errcode.Code) {
 	}
 }
 
-// findings fills ep's Findings, and refuses one where no refusal has fields and a
+// findings fills ep's Findings, and refuses one where no answer has fields and a
 // warning that nothing says the meaning of.
 func (c *tableChecker) findings(ep *Endpoint, at string) {
 	ep.Findings = nil
@@ -1461,14 +1461,15 @@ func (c *tableChecker) findings(ep *Endpoint, at string) {
 			ep.Findings = append(ep.Findings, code)
 		}
 	}
-	if len(ep.Findings) > 0 && !slices.Contains(ep.Errors, CodeInvalidBody) {
-		c.fail("%s: %q stands at a field of an invalid_body alone, which the row never answers", at, ep.Findings[0])
+	fields := slices.Contains(ep.Errors, CodeInvalidBody) || slices.Contains(ep.Errors, CodeBadQuery) || FindingsAt(ep) == http.StatusOK
+	if len(ep.Findings) > 0 && !fields {
+		c.fail("%s: %q only stands at a field, and no answer of the row names one: it has no Request, no Query and no invalid_body among its Codes", at, ep.Findings[0])
 	}
 	if ep.Checks != "" {
 		return // as the row it is of
 	}
 	for _, code := range ep.Warns {
-		if _, ok := c.t.Catalog.specs[code]; !ok && !slices.Contains(FieldCodes(), code) {
+		if _, ok := c.t.Catalog.specs[code]; !ok {
 			c.fail("%s: it warns with %q, which is not in the catalog: give it a Spec with Finding", at, code)
 		}
 	}
