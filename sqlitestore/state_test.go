@@ -1,8 +1,10 @@
 package sqlitestore_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -102,6 +104,115 @@ func TestState_aDiskThatTakesNothing(t *testing.T) {
 			if s := look(2); len(s.Conditions) > 0 || !s.FailingSince.IsZero() {
 				t.Errorf("%s: State() with the disk in order again = %+v, want nothing", name, s)
 			}
+		}
+		closed(t, set)
+	})
+}
+
+// A folder goes away for some minutes and comes back. That is one trouble with one name, and
+// nothing begins once it is over but what the disk still refuses.
+func TestState_aFolderThatWasAway(t *testing.T) {
+	for name, tt := range map[string]struct {
+		before, after error  // what the hourly try finds
+		saves         bool   // somebody saves while it is away
+		room          int64  // when it is back
+		then          string // the condition that is left after two minutes
+	}{
+		"a save is refused meanwhile":             {saves: true},
+		"a save is refused, and the room is low":  {saves: true, room: 200 << 20, then: sqlitestore.CondDiskLow},
+		"the disk was full before":                {before: syscall.ENOSPC},
+		"nobody saves, and it is back read-only":  {after: syscall.EROFS, then: sqlitestore.CondFailing},
+		"it was full, and is back with no answer": {before: syscall.ENOSPC, after: syscall.EMFILE, then: sqlitestore.CondFailing},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := config(t, file("app", people...))
+				set := create(t, c)
+				d := db(t, set, "app")
+				defer testhook.SmallFile.Store(nil)
+				defer testhook.FreeRoom.Store(nil)
+				finds := func(err error) {
+					testhook.SmallFile.Store(nil)
+					if err != nil {
+						says := func() error { return err }
+						testhook.SmallFile.Store(&says)
+					}
+				}
+				look := func(minutes int, want ...string) {
+					t.Helper()
+					for range minutes {
+						time.Sleep(time.Minute)
+						synctest.Wait()
+						if s := state(t, d); !slices.Equal(codes(t, s.Conditions), want) {
+							t.Errorf("State() = %+v with %v, want %v", s, s.Conditions, want)
+						}
+					}
+				}
+				if tt.before != nil {
+					finds(tt.before)
+					look(60)
+					time.Sleep(3 * time.Minute)
+					look(1, sqlitestore.CondFailing)
+				}
+				if err := os.Rename(c.Dir, c.Dir+"-away"); err != nil {
+					t.Fatal(err)
+				}
+				if tt.saves {
+					if err := add(d, "lost"); !errors.Is(err, sqlitestore.ErrGone) {
+						t.Fatalf("Save() error = %v, want %v", err, sqlitestore.ErrGone)
+					}
+				}
+				look(70, sqlitestore.CondGone)
+				finds(tt.after)
+				if tt.room > 0 {
+					testhook.FreeRoom.Store(new(func() int64 { return tt.room }))
+				}
+				if err := os.Rename(c.Dir+"-away", c.Dir); err != nil {
+					t.Fatal(err)
+				}
+				if s := state(t, d); s.Gone || slices.Contains(codes(t, s.Conditions), sqlitestore.CondFailing) {
+					t.Errorf("State() with the folder back = %+v with %v, want no trouble with it", s, s.Conditions)
+				}
+				time.Sleep(3 * time.Minute)
+				synctest.Wait()
+				if tt.then == "" {
+					look(3)
+				} else {
+					look(3, tt.then)
+				}
+				finds(nil)
+				testhook.FreeRoom.Store(nil)
+				time.Sleep(time.Minute)
+				look(2)
+				closed(t, set)
+			})
+		})
+	}
+}
+
+// A save is refused because the folder is away, and nobody asks for the state or saves again. The
+// store finds it back by itself, and then it is quiet.
+func TestSave_findsTheFolderBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := config(t, file("app", people...))
+		var said bytes.Buffer
+		c.Logger = slog.New(slog.NewTextHandler(&said, nil))
+		set := create(t, c)
+		d := db(t, set, "app")
+		if err := os.Rename(c.Dir, c.Dir+"-away"); err != nil {
+			t.Fatal(err)
+		}
+		if err := add(d, "lost"); !errors.Is(err, sqlitestore.ErrGone) {
+			t.Fatalf("Save() error = %v, want %v", err, sqlitestore.ErrGone)
+		}
+		time.Sleep(10 * time.Minute)
+		if err := os.Rename(c.Dir+"-away", c.Dir); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		if got := said.String(); strings.Count(got, "sqlitestore.file.not_in_place") != 1 || strings.Count(got, "sqlitestore.file.back") != 1 {
+			t.Errorf("the log has %s, want that it was away and is back", got)
 		}
 		closed(t, set)
 	})
