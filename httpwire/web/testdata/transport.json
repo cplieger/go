@@ -87,7 +87,7 @@
     },
     "store_unavailable": {
       "status": 503,
-      "remediation": "Wait for the server's data store to open, then retry.",
+      "remediation": "Wait for the server's data store to open, then retry. If it stays closed, the server's status or its log says what is wrong.",
       "noEffect": true,
       "preLookup": false
     },
