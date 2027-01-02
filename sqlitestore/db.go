@@ -92,7 +92,9 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (_ *DB, err error) {
 	}
 	log := freshLog
 	if mark == 0 {
-		log = dropLog
+		log = func(p string) error {
+			return inOrder(func() error { return s.setAside(f.Name) }, func() error { return dropLog(p) })
+		}
 	}
 	err = inOrder(
 		func() error { return log(p) },

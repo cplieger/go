@@ -38,7 +38,7 @@ type change struct {
 	Behind time.Time `json:"behind,omitzero"`
 }
 
-const byBirth, byUpdate, byRestore, byBack = "birth", "update", "restore", "back"
+const byBirth, byUpdate, byRestore, byBack, byLog = "birth", "update", "restore", "back", "log"
 
 // changed is one file of a change. A new one has no copy. The copy of a bad one,
 // which SQLite cannot read, is a second name of the same file: it may have places
@@ -60,16 +60,12 @@ func (s *Set) change(x change, do func(copies string) error) error {
 	if len(x.Files) == 0 {
 		return nil
 	}
-	all, err := pasts(s.c.Dir) // also of one that failed just now
-	if err != nil {
+	var err error
+	if x.In, err = s.nextPast(); err != nil {
 		return err
 	}
 	for _, f := range x.Files {
 		s.coming[f.Name] = !s.goes[f.Name]
-	}
-	x.In = fmt.Sprint(pastName, 1)
-	if len(all) > 0 {
-		x.In = fmt.Sprint(pastName, numberOf(all[0])+1)
 	}
 	if s.wrote.After(time.Now()) {
 		x.Behind = s.wrote
@@ -120,6 +116,53 @@ func (s *Set) change(x change, do func(copies string) error) error {
 	}
 	s.clean()
 	return nil
+}
+
+// nextPast names the next folder for what is replaced, also after one of a change that has failed
+// just now.
+func (s *Set) nextPast() (string, error) {
+	all, err := pasts(s.c.Dir)
+	if err != nil {
+		return "", err
+	}
+	if len(all) > 0 {
+		return fmt.Sprint(pastName, numberOf(all[0])+1), nil
+	}
+	return fmt.Sprint(pastName, 1), nil
+}
+
+// setAside keeps a log that lies beside a closed file, which needs none, as long as what a change has
+// replaced. It can have the newest saves of a file that is gone, and somebody has put an older copy
+// beside it. The list comes first: without one the next start would remove the folder.
+func (s *Set) setAside(name string) error {
+	p := s.path(name)
+	st, err := os.Stat(walOf(p))
+	if errors.Is(err, fs.ErrNotExist) || err == nil && st.Size() == 0 {
+		return nil
+	}
+	if err != nil {
+		return plain(err)
+	}
+	x := change{By: byLog, Files: []changed{{Name: name, New: true}}}
+	if x.In, err = s.nextPast(); err != nil {
+		return err
+	}
+	list, err := json.Marshal(x)
+	if err != nil {
+		return err
+	}
+	to := s.in(x.In)
+	err = inOrder(
+		func() error { return plain(os.Mkdir(to, 0o700)) },
+		func() error { return put(bytes.NewReader(list), filepath.Join(to, listName)) },
+		func() error { return copyLostLog(p, filepath.Join(to, name+".db"), true) },
+		func() error { return syncPath(to) },
+		func() error { return syncPath(s.c.Dir) },
+	)
+	if err == nil {
+		s.c.log().Warn("sqlitestore.log.set_aside", "file", name, "in", x.In, "bytes", st.Size())
+	}
+	return err
 }
 
 // copyAll copies the files into a new folder and makes it certain.

@@ -310,8 +310,8 @@ func TestRun_onlyTheLogIsLeft(t *testing.T) {
 	if err := errors.Join(os.Remove(filepath.Join(c.Store.Dir, "notes.db")), os.WriteFile(log, []byte("saves"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	store(t, c, storecmd.Failed, "Put the file back there.", "check")
-	store(t, c, storecmd.Failed, "Put the file back there.", "reset", "notes")
+	store(t, c, storecmd.Failed, "Put the very file back that was there", "check")
+	store(t, c, storecmd.Failed, "Put the very file back that was there", "reset", "notes")
 	if b, err := os.ReadFile(log); err != nil || string(b) != "saves" {
 		t.Errorf("the log is %q, %v", b, err)
 	}
