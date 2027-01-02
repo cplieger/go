@@ -98,7 +98,7 @@ The runnable examples on pkg.go.dev show more cases, and `go test` keeps them tr
 - Getters: `String`, `Bool`, `Int` and `Duration`.
 - Strict getters that return a malformed value as an error and never log: `BoolStrict`, `IntStrict` and `DurationStrict`.
 - Required values and secrets: `Require`, which returns a `string`, and `Secret`, `OptionalSecret` and `SecretWithSource`, which return a `masked.Secret`. The `FileOnly()` option for a secret read from `KEY_FILE` alone, and `OwnerOnlyFile()` for one whose file must be private. `SecretFilePath` for an app that reads the file itself. `MaxSecretFileBytes`, the file cap. `MissingError`, `ErrBlankSecret` and one error value for each way a secret file can fail.
-- The outbound proxy: `Proxy`, which reads `http_proxy`, `https_proxy` and `no_proxy`, each falling back to its uppercase form. It hands them to a parser such as `httpclient.ProxyFunc`.
+- The outbound proxy: `Proxy`, which reads `http_proxy`, `https_proxy` and `no_proxy`, each falling back to its uppercase form. It hands them to a parser such as `httpclient.HomeProxyFunc`.
 - An injected environment: `Source`, which carries every getter and secret call as a method over an injected lookup and file opener.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/core/envx).
