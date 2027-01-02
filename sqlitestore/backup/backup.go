@@ -81,8 +81,9 @@ type Config struct {
 	// KeepAll says that nobody could take back now what they have chosen, such as while the
 	// accounts do not open. All backups stay then, and for 24
 	// hours after that. [Backups.Nights] asks every minute and [Backups.Next] at each call, and
-	// what they hear is written down beside the live files, so that it holds over a restart. Nil
-	// is never.
+	// what they hear is written down beside the live files, so that it holds over a restart. An
+	// app that stops them while nobody can sign in, or has not begun them, writes nothing down.
+	// Nil is never.
 	KeepAll func() bool
 	// KeyGone says that the file with the key has gone while the app runs, so that the app alone
 	// still has the key. [Backups.Ask] is [ErrKeyGone] then, since a start would lose it, and
