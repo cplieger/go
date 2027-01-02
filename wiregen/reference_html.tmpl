@@ -145,6 +145,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 {{range .Concepts}}<li><a href="#{{.Anchor}}">{{.Title}}</a></li>
 {{end}}</ul>
 </li>
+{{end}}{{if .Shared}}<li><a href="#shared">In common</a></li>
 {{end}}{{range .Areas}}<li><a href="#{{.Anchor}}">Area <code>{{.Name}}</code></a>
 <ul>
 {{range .Ops}}<li><a href="#{{.Anchor}}"><code>{{.Method}} {{.Path}}</code> {{.Name}}</a>{{if .Summary}} - {{.Summary}}{{end}}</li>
@@ -166,6 +167,28 @@ footer { margin-top: 3rem; color: var(--muted); }
 <h2 id="concepts">Shared concepts</h2>
 {{range .Concepts}}<h3 id="{{.Anchor}}">{{.Title}}</h3>
 {{template "blocks" .Body}}{{end}}</section>
+{{end}}{{with .Shared}}<section aria-labelledby="shared">
+<h2 id="shared">In common</h2>
+{{if .Headers}}<p>Each call says which of these headers it requires. Any other is optional, unless its description says when to send it or to leave it out.</p>
+<table>
+<caption>Headers that several calls take</caption>
+<thead>
+<tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Constraints</th><th scope="col">Description</th></tr>
+</thead>
+<tbody>
+{{range .Headers}}<tr><td><code>{{.Name}}</code>{{.Way}}</td><td>{{template "inline" .Type}}</td><td>{{template "inline" .Constraints}}</td><td>{{.Description}}</td></tr>
+{{end}}</tbody>
+</table>
+{{end}}{{if .Errors}}<table>
+<caption>Errors that every call can answer</caption>
+<thead>
+<tr><th scope="col">Status</th><th scope="col">Codes</th></tr>
+</thead>
+<tbody>
+{{range .Errors}}<tr><td>{{.Status}}</td><td>{{template "inline" .Body}}</td></tr>
+{{end}}</tbody>
+</table>
+{{end}}</section>
 {{end}}{{range .Areas}}<section aria-labelledby="{{.Anchor}}">
 <h2 id="{{.Anchor}}">Area <code>{{.Name}}</code></h2>
 {{template "blocks" .Description}}{{range .Ops}}{{template "op" .}}{{end}}</section>

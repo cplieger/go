@@ -16,6 +16,7 @@ Client version header\: `Client-Version`
   - [Streams and live lists](#streams-and-live-lists)
   - [Caching, waits and HTTP versions](#caching-waits-and-http-versions)
   - [How the TypeScript client reads an answer](#how-the-typescript-client-reads-an-answer)
+- [In common](#in-common)
 - [Area `auth`](#area-auth)
   - [`GET /api/auth/sso` auth.sso](#get-apiauthsso-authsso) - Sign in elsewhere
 - [Area `covers`](#area-covers)
@@ -212,6 +213,28 @@ Anything else, such as an undeclared 2xx or a 300\: `decode`.
 
 A body read that fails after the headers, under rule 6 or 7, is `truncated`, or `cancelled` or `timeout` when the caller's signal or the timeout aborted it.
 
+## In common
+
+Each call says which of these headers it requires. Any other is optional, unless its description says when to send it or to leave it out.
+
+Headers that several calls take
+
+| Name | Type | Constraints | Description |
+| --- | --- | --- | --- |
+| `Account-Expect` | string | at least `2` characters; pattern `"^[\\x20-\\x7E]*$"` | The account the request was built for, as an RFC 9651 String\: the Account-Hint of the answer the screen was built from, "" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account\_mismatch. |
+| `Client-Version` | string | pattern `"^[\\x20-\\x7E]*$"` | |
+| `Wire-Version` | string | `3` to `13` characters; pattern `"^[1-9][0-9]{0,5}\\.(?:0\|[1-9][0-9]{0,5})$"` | |
+
+Errors that every call can answer
+
+| Status | Codes |
+| --- | --- |
+| 400 Bad Request | [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
+| 403 Forbidden | [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
+| 404 Not Found | [`not_found`](#errors) |
+| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
+| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
+
 ## Area `auth`
 
 Signing in through the identity provider.
@@ -224,11 +247,9 @@ Redirects to the identity provider.
 
 Access\: public\: no credential
 
-Parameters of auth.sso
+Headers\: `Client-Version`; [In common](#in-common) says when to send each
 
-| Name | In | Required | Type | Constraints | Description |
-| --- | --- | --- | --- | --- | --- |
-| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+Errors\: those of every call, listed under [In common](#in-common), and those below
 
 Answers of auth.sso
 
@@ -240,11 +261,7 @@ Errors of auth.sso
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
-| 403 Forbidden | [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
-| 404 Not Found | [`not_found`](#errors) |
-| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
-| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
+| 400 Bad Request | [`idempotency_key_unsupported`](#errors) |
 
 ## Area `covers`
 
@@ -258,13 +275,16 @@ Reads a note's cover image, or answers that the held one is current.
 
 Access\: public\: no credential
 
+Headers\: `Client-Version`; [In common](#in-common) says when to send each
+
+Errors\: those of every call, listed under [In common](#in-common), and those below
+
 Parameters of covers.get
 
 | Name | In | Required | Type | Constraints | Description |
 | --- | --- | --- | --- | --- | --- |
 | `id` | path | yes | string | at most `64` bytes | |
 | `If-None-Match` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
-| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
 
 Answers of covers.get
 
@@ -277,12 +297,9 @@ Errors of covers.get
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
-| 403 Forbidden | [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
-| 404 Not Found | [`invalid_path`](#errors), [`not_found`](#errors) |
-| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
+| 400 Bad Request | [`idempotency_key_unsupported`](#errors) |
+| 404 Not Found | [`invalid_path`](#errors) |
 | 426 Upgrade Required | [`http11_required`](#errors) |
-| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
 
 ## Area `document`
 
@@ -296,11 +313,9 @@ Answers the RFC 9727 API catalog, which links this API's document and reference.
 
 Access\: public\: no credential
 
-Parameters of document.api\_catalog
+Headers\: `Client-Version`; [In common](#in-common) says when to send each
 
-| Name | In | Required | Type | Constraints | Description |
-| --- | --- | --- | --- | --- | --- |
-| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+Errors\: those of every call, listed under [In common](#in-common), and those below
 
 Answers of document.api\_catalog
 
@@ -312,12 +327,8 @@ Errors of document.api\_catalog
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
-| 403 Forbidden | [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
-| 404 Not Found | [`not_found`](#errors) |
-| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
+| 400 Bad Request | [`idempotency_key_unsupported`](#errors) |
 | 426 Upgrade Required | [`http11_required`](#errors) |
-| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
 
 ## Area `events`
 
@@ -333,11 +344,9 @@ Access\: a signed-in session
 
 Credentials\: `session` (cookie `fixture_session`)
 
-Parameters of events.stream
+Headers\: `Client-Version`; [In common](#in-common) says when to send each
 
-| Name | In | Required | Type | Constraints | Description |
-| --- | --- | --- | --- | --- | --- |
-| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+Errors\: those of every call, listed under [In common](#in-common), and those below
 
 Answers of events.stream
 
@@ -357,14 +366,10 @@ Errors of events.stream
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
+| 400 Bad Request | [`idempotency_key_unsupported`](#errors) |
 | 401 Unauthorized | [`auth_required`](#errors) |
-| 403 Forbidden | [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
-| 404 Not Found | [`not_found`](#errors) |
-| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
 | 409 Conflict | [`account_mismatch`](#errors) |
 | 429 Too Many Requests | [`held_limit`](#errors) |
-| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
 
 ## Area `files`
 
@@ -380,12 +385,15 @@ Access\: an API key
 
 Credentials\: `key` (HTTP bearer)
 
+Headers\: `Client-Version`; [In common](#in-common) says when to send each
+
+Errors\: those of every call, listed under [In common](#in-common), and those below
+
 Parameters of files.get
 
 | Name | In | Required | Type | Constraints | Description |
 | --- | --- | --- | --- | --- | --- |
 | `name` | path | yes | string | at most `255` bytes | |
-| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
 
 Answers of files.get
 
@@ -397,15 +405,13 @@ Errors of files.get
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
+| 400 Bad Request | [`idempotency_key_unsupported`](#errors) |
 | 401 Unauthorized | [`auth_required`](#errors) |
-| 403 Forbidden | [`auth_forbidden`](#errors), [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
-| 404 Not Found | [`invalid_path`](#errors), [`not_found`](#errors) |
-| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
+| 403 Forbidden | [`auth_forbidden`](#errors) |
+| 404 Not Found | [`invalid_path`](#errors) |
 | 409 Conflict | [`account_mismatch`](#errors) |
 | 426 Upgrade Required | [`http11_required`](#errors) |
 | 429 Too Many Requests | [`rate_limited`](#errors) |
-| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
 
 ## Area `jobs`
 
@@ -427,14 +433,15 @@ After a lost answer\: [`x-resend`](#sending-a-write-again) a client sends it aga
 
 Request body\: JSON [`JobStart`](#shape-jobstart)
 
+Headers\: `Wire-Version` required, `Account-Expect`, `Client-Version`; [In common](#in-common) says when to send each
+
+Errors\: those of every call, listed under [In common](#in-common), and those below
+
 Parameters of jobs.start
 
 | Name | In | Required | Type | Constraints | Description |
 | --- | --- | --- | --- | --- | --- |
 | `Idempotency-Key` | header | yes | string | `24` to `257` characters; pattern `"^[\\x20-\\x7E]*$"` | |
-| `Wire-Version` | header | yes | string | `3` to `13` characters; pattern `"^[1-9][0-9]{0,5}\\.(?:0\|[1-9][0-9]{0,5})$"` | |
-| `Account-Expect` | header | no | string | at least `2` characters; pattern `"^[\\x20-\\x7E]*$"` | The account the request was built for, as an RFC 9651 String\: the Account-Hint of the answer the screen was built from, "" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account\_mismatch. |
-| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
 
 Answers of jobs.start
 
@@ -446,17 +453,14 @@ Errors of jobs.start
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | [`bad_body`](#errors), [`invalid_body`](#errors), [`idempotency_key_invalid`](#errors), [`idempotency_key_required`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
+| 400 Bad Request | [`bad_body`](#errors), [`invalid_body`](#errors), [`idempotency_key_invalid`](#errors), [`idempotency_key_required`](#errors) |
 | 401 Unauthorized | [`auth_required`](#errors) |
-| 403 Forbidden | [`auth_forbidden`](#errors), [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
-| 404 Not Found | [`not_found`](#errors) |
-| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
+| 403 Forbidden | [`auth_forbidden`](#errors) |
 | 409 Conflict | [`job_running`](#errors), [`idempotency_in_flight`](#errors), [`idempotency_credential_changed`](#errors), [`wire_mismatch`](#errors), [`account_mismatch`](#errors) |
 | 413 Request Entity Too Large | [`body_too_large`](#errors) |
 | 415 Unsupported Media Type | [`unsupported_media_type`](#errors) |
 | 422 Unprocessable Entity | [`idempotency_key_reused`](#errors) |
 | 429 Too Many Requests | [`rate_limited`](#errors) |
-| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
 | 502 Bad Gateway | [`arr_failure`](#errors), [`outcome_unknown`](#errors) |
 | 503 Service Unavailable | [`idempotency_store_full`](#errors), [`store_unavailable`](#errors) |
 
@@ -474,12 +478,15 @@ Access\: a signed-in session, not counted as session activity
 
 Credentials\: `session` (cookie `fixture_session`)
 
+Headers\: `Client-Version`; [In common](#in-common) says when to send each
+
+Errors\: those of every call, listed under [In common](#in-common), and those below
+
 Parameters of lists.live
 
 | Name | In | Required | Type | Constraints | Description |
 | --- | --- | --- | --- | --- | --- |
 | `kind` | query | yes | array of string | `1` to `64` items; one name=value per element | |
-| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
 
 Answers of lists.live
 
@@ -497,14 +504,10 @@ Errors of lists.live
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | [`bad_query`](#errors), [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
+| 400 Bad Request | [`bad_query`](#errors), [`idempotency_key_unsupported`](#errors) |
 | 401 Unauthorized | [`auth_required`](#errors) |
-| 403 Forbidden | [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
-| 404 Not Found | [`not_found`](#errors) |
-| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
 | 409 Conflict | [`account_mismatch`](#errors) |
 | 429 Too Many Requests | [`held_limit`](#errors) |
-| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
 | 503 Service Unavailable | [`accounts_unavailable`](#errors) |
 
 ### `GET /api/lists/now` lists.now
@@ -517,12 +520,15 @@ Access\: a signed-in session, not counted as session activity
 
 Credentials\: `session` (cookie `fixture_session`)
 
+Headers\: `Client-Version`; [In common](#in-common) says when to send each
+
+Errors\: those of every call, listed under [In common](#in-common), and those below
+
 Parameters of lists.now
 
 | Name | In | Required | Type | Constraints | Description |
 | --- | --- | --- | --- | --- | --- |
 | `kind` | query | yes | array of string | `1` to `64` items; one name=value per element | |
-| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
 
 Answers of lists.now
 
@@ -534,13 +540,9 @@ Errors of lists.now
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | [`bad_query`](#errors), [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
+| 400 Bad Request | [`bad_query`](#errors), [`idempotency_key_unsupported`](#errors) |
 | 401 Unauthorized | [`auth_required`](#errors) |
-| 403 Forbidden | [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
-| 404 Not Found | [`not_found`](#errors) |
-| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
 | 409 Conflict | [`account_mismatch`](#errors) |
-| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
 | 503 Service Unavailable | [`accounts_unavailable`](#errors) |
 
 ## Area `notes`
@@ -557,12 +559,15 @@ Access\: a signed-in session
 
 Credentials\: `session` (cookie `fixture_session`)
 
+Headers\: `Client-Version`; [In common](#in-common) says when to send each
+
+Errors\: those of every call, listed under [In common](#in-common), and those below
+
 Parameters of notes.get
 
 | Name | In | Required | Type | Constraints | Description |
 | --- | --- | --- | --- | --- | --- |
 | `id` | path | yes | string | at most `64` bytes | |
-| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
 
 Answers of notes.get
 
@@ -574,13 +579,10 @@ Errors of notes.get
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
+| 400 Bad Request | [`idempotency_key_unsupported`](#errors) |
 | 401 Unauthorized | [`auth_required`](#errors) |
-| 403 Forbidden | [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
-| 404 Not Found | [`note_missing`](#errors), [`invalid_path`](#errors), [`not_found`](#errors) |
-| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
+| 404 Not Found | [`note_missing`](#errors), [`invalid_path`](#errors) |
 | 409 Conflict | [`account_mismatch`](#errors) |
-| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
 
 ## Area `users`
 
@@ -598,13 +600,9 @@ After a lost answer\: [`x-resend`](#sending-a-write-again) no client sends it ag
 
 Request body\: JSON [`Registration`](#shape-registration)
 
-Parameters of users.register
+Headers\: `Wire-Version`, `Account-Expect`, `Client-Version`; [In common](#in-common) says when to send each
 
-| Name | In | Required | Type | Constraints | Description |
-| --- | --- | --- | --- | --- | --- |
-| `Wire-Version` | header | no | string | `3` to `13` characters; pattern `"^[1-9][0-9]{0,5}\\.(?:0\|[1-9][0-9]{0,5})$"` | |
-| `Account-Expect` | header | no | string | at least `2` characters; pattern `"^[\\x20-\\x7E]*$"` | The account the request was built for, as an RFC 9651 String\: the Account-Hint of the answer the screen was built from, "" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account\_mismatch. |
-| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+Errors\: those of every call, listed under [In common](#in-common), and those below
 
 Answers of users.register
 
@@ -617,14 +615,10 @@ Errors of users.register
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | [`bad_body`](#errors), [`invalid_body`](#errors), [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
-| 403 Forbidden | [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
-| 404 Not Found | [`not_found`](#errors) |
-| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
+| 400 Bad Request | [`bad_body`](#errors), [`invalid_body`](#errors), [`idempotency_key_unsupported`](#errors) |
 | 409 Conflict | [`wire_mismatch`](#errors) |
 | 413 Request Entity Too Large | [`body_too_large`](#errors) |
 | 415 Unsupported Media Type | [`unsupported_media_type`](#errors) |
-| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
 
 ## Errors
 
