@@ -722,10 +722,8 @@ func (c *Calls) restore(ctx context.Context, call httpwire.Call[httpwire.None, h
 	if e := cmp.Or(p.agreed(call.Body.Agreed), p.overUnreadable(call.Body.Files, call.Body.Agreed)); e != nil {
 		return Asked{}, e
 	}
-	for i := range p.all {
-		if no := refusedOf(p.all[i].Fits); no != "" && slices.Contains(choice.Names, p.all[i].Name) {
-			return Asked{}, &httpwire.Error{Code: errcode.Code(no), Message: "this backup cannot be brought back"}
-		}
+	if e := p.taken(choice.Names); e != nil {
+		return Asked{}, e
 	}
 	choice.Wish = string(call.Body.Wish)
 	return c.ask(ctx, choice, call.Body.Agreed, Act{Does: DeedRestore, Run: p.Run.Run})
