@@ -315,7 +315,7 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 	add(true, httpwire.Endpoint{
 		Name: "state", Method: http.MethodGet, Path: "/backups/state", Access: c.c.Read, Response: reflect.TypeFor[State](),
 		Summary:     "Read how the backups stand",
-		Description: "Answers when the last good one was made, whether one is being made, what is wrong, how many of each thing there are now, at which hour the nightly one is made, in which time zone and how many of each kind stay, and how the last way back went.",
+		Description: "Answers when the last good one was made, whether one is being made, what is wrong, how many of each thing there are now, at which hour the nightly one is made, in which time zone and how many of each kind are to stay, and how the last way back went.",
 	}, func(name string) httpwire.Binding {
 		return httpwire.Bind(name, func(ctx context.Context, _ httpwire.NoParts) (State, error) {
 			return c.state(ctx, name == area+".state")

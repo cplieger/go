@@ -231,9 +231,10 @@ func (c *Calls) Apply(ctx context.Context) error {
 	}
 	now := st.Value
 	c.hour.Store(int64(now.Hour))
-	c.saved.Store(&now)
 	if len(st.Invalid) > 0 {
 		c.saved.Store(nil)
+	} else {
+		c.saved.Store(&now)
 	}
 	keep := backup.Keep{Nightly: number("nightly", now.Nightly), ByHand: number("by_hand", now.ByHand), ByKey: number("by_key", now.ByKey)}
 	c.again(spared)
