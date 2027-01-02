@@ -45,7 +45,7 @@ func TestLogging_routesInThePath(t *testing.T) {
 	mux := http.NewServeMux()
 	for _, p := range []string{
 		"/{$}", "GET /api/items/{id}", "POST /hooks/{key}", "/hooks/{key}/files/{rest...}", "/api/beats/{beat}/ping", "/lists/{list}/", "/lists/{list}/{$}",
-		"example.com/at/{key}", "/assets/", "/exact",
+		"example.com/at/{key}", "/assets/", "/exact", "/tail/{beat...}",
 	} {
 		mux.HandleFunc(p, func(http.ResponseWriter, *http.Request) {})
 	}
@@ -76,6 +76,11 @@ func TestLogging_routesInThePath(t *testing.T) {
 		"/lists/7/x/y/":                           "/lists/7/x/y/",
 		"/lists/" + hookKey + "/x/../y/":          "/lists/{list}/y/",
 		"http://example.com/at/" + hookKey:        "/at/{key}",
+		"/tail/cronbackup":                        "/tail/cronbackup",
+		"/tail/a/b":                               "/tail/a/b",
+		"/tail/4831920574639201":                  "/tail/{beat...}",
+		"/tail/" + hookKey + "/x":                 "/tail/{beat...}",
+		"/tail/":                                  "/tail/",
 		"/assets/app.js":                          "/assets/app.js",
 		"/assets//a/../b":                         "/assets//a/../b",
 		"/exact":                                  "/exact",

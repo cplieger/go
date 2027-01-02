@@ -20,8 +20,8 @@ const maxPathValue = 128
 // runs while the line is written, so it asks memory and no disk. The last call for a name
 // wins, and a nil known is ignored.
 //
-// A route that ends in a slash or in {name...} takes what it does not name. That is recorded
-// as the mux read it, without double slashes and dot segments where the route has a {part}.
+// A route that ends in a slash or in {name...} takes all the rest. Where no option names it, that
+// is recorded as the mux read it, without double slashes and dot segments where the route has a {part}.
 // The whole path is recorded as it was sent where Logging sees no route: for an address that
 // none answers, a method that does not fit, a request that was refused before the mux, and
 // behind a middleware that hands on a copy of the request without its Pattern.
@@ -70,6 +70,9 @@ func (c *logConfig) routePath(r *http.Request, asked askedPath) string {
 		switch {
 		case part == "{$}":
 		case part == "", strings.HasSuffix(part, "...}"):
+			if name := strings.Trim(part, "{.}"); c.pathValues[name] != nil && value != "" && !c.shown(name, value) {
+				value = part
+			}
 			b.WriteString(value)
 			return b.String()
 		case part[0] != '{':
