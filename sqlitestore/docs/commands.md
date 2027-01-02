@@ -16,10 +16,12 @@ If your app has a key file, give the command a `KeyGone` of its own in `backupCo
 
 ```go
 backupConfig.KeyGone = func() bool {
-    _, err := os.Stat(keyFile)
-    return errors.Is(err, fs.ErrNotExist)
+    _, err := sealed.OpenKeyFileReadOnly(ctx, keyFile)
+    return err != nil
 }
 ```
+
+It also says so of a file that is damaged or that the command may not read, for a stop loses the key then too.
 
 When the file goes [while your app runs](key.md#when-the-key-file-goes-while-your-app-runs), your app alone still has the key, and a stop loses it. Each command that finds your app running then says to put the file back first. Without `KeyGone` it says to stop your app.
 
