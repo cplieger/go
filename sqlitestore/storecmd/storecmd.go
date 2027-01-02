@@ -487,7 +487,7 @@ func explain(app, program string, err error) string {
 		{sqlitestore.ErrSilent, "a folder with backups does not answer. Is the share there? Nobody can tell whether " + app + " had data before, so it makes no new store."},
 		{sqlitestore.ErrNetworkFolder, "the folder is on a network share. The store needs a local disk. Backups may be on a share."},
 		{sqlitestore.ErrCopied, "this is a copy of a file that was in use. If you have moved or copied it here with its log, whose name ends in -wal: " + program + " store confirm FILE. Else take a backup back."},
-		{sqlitestore.ErrLogMissing, "its log, whose name ends in -wal, is gone with its newest data, or it is a copy of a file that was in use. If you still have the log, put it back beside the file. If you have opened the file with another SQLite program: " + program + " store confirm FILE " + withoutLog + ". Else take a backup back."},
+		{sqlitestore.ErrLogMissing, "its log, whose name ends in -wal, is gone with its newest data, or it is a copy of a file that was in use. If you still have that very log, put it back beside the file, and never one from an older copy, which would undo newer data. If you have opened the file with another SQLite program: " + program + " store confirm FILE " + withoutLog + ". Else take a backup back."},
 		{sqlitestore.ErrNewer, "a newer version of " + app + " wrote it. Install that version again, or: " + program + " store back. What was saved since the update is then set aside."},
 		{sqlitestore.ErrRule, "what is stored does not fit this version. Nothing was changed, and the version before still works. " + err.Error()},
 		{sqlitestore.ErrNoRoom, err.Error() + ". What was set aside takes room too: " + program + " store backups lists it, and its folder can be deleted."},

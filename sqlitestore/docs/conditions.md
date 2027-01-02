@@ -62,7 +62,7 @@ The `reason` of `store_unreadable` decides what helps, so give each its own word
 | `log_alone` | the very file that was there, back in its place: its log is still there and can hold the newest saves. An older copy or a backup does not fit the log, so a person who has no more than that moves the log to another folder first, then takes a backup |
 | `newer` | the newer version of your app, which wrote the file, or `store back`, which sets aside what was saved since the update |
 | `copied` | `store confirm FILE` when the log of the file lies beside it, as after a person has moved or copied both here. Else a backup |
-| `log_missing` | the log, back beside the file, when somebody still has it. `store confirm FILE --without-log` when a person has opened the file with another SQLite program, which carries the log into it. Else a backup |
+| `log_missing` | the very log that was there, back beside the file, when somebody still has it. An older one undoes newer saves, and nothing shows it. `store confirm FILE --without-log` when a person has opened the file with another SQLite program, which carries the log into it. Else a backup |
 | `next_start` | a restart: the file could not be read for a moment and has missed the update |
 | `no_access` | the right to read the file, for the user that your app runs as. The data is as it was |
 | `full` | room on the disk. The data is as it was, so no backup is needed |
