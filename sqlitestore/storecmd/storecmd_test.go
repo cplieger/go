@@ -274,6 +274,28 @@ func TestRun_otherVersions(t *testing.T) {
 	store(t, c, storecmd.Done, "Taken back", "restore", name, "--without-today=notes")
 }
 
+// The app alone has the key then, and whoever stops it has lost every stored secret.
+func TestRun_noStopWhileTheKeyFileIsGone(t *testing.T) {
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	name := first(store(t, c, storecmd.Done, "by_hand", "backup"))[0]
+	gone := false
+	c.KeyGone = func() bool { return gone }
+	s, err := sqlitestore.Open(t.Context(), c.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store(t, c, storecmd.Failed, "notes is running. Stop it first.", "restore", name)
+	store(t, c, storecmd.Done, "Stop notes before", "help")
+	gone = true
+	store(t, c, storecmd.Failed, "Do not stop it", "restore", name)
+	store(t, c, storecmd.Done, "put the file back before you stop it", "help")
+	if err := s.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	store(t, c, storecmd.Done, "Taken back", "restore", name) // the app is stopped, and its key is lost already
+}
+
 func TestRun_openedElsewhereAndMoved(t *testing.T) {
 	c := config(t)
 	with(t, c, sqlitestore.Create, "a")

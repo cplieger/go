@@ -148,7 +148,11 @@ var verbs = []verb{
 func (r *run) say(format string, args ...any) { fmt.Fprintf(r.out, format+"\n", args...) }
 
 func (r *run) help() {
-	r.say("Stop %s before you use these commands.\n", r.app)
+	if r.keyGone() {
+		r.say("The file with the key of %s is not in its place. If %[1]s is running, it alone still has the key: put the file back before you stop it.\n", r.app)
+	} else {
+		r.say("Stop %s before you use these commands.\n", r.app)
+	}
 	for _, v := range verbs {
 		r.say("%s store %s\n    %s", r.program, v.usage(), v.says)
 	}
@@ -411,6 +415,17 @@ type sentence struct {
 	says string
 }
 
+// keyGone says that a stop of the app would lose its key.
+func (r *run) keyGone() bool { return r.c.KeyGone != nil && r.c.KeyGone() }
+
+// running is for a command that has found the app running.
+func (r *run) running() string {
+	if r.keyGone() {
+		return r.app + " is running, and the file with its key is not in its place. Do not stop it: it alone still has the key, and a stop would lose it. Put the file back first. Nothing was changed."
+	}
+	return r.app + " is running. Stop it first."
+}
+
 // hasSecrets says that a backup leaves passwords or keys of the app out.
 func (r *run) hasSecrets() bool {
 	return slices.ContainsFunc(r.c.Store.Files, func(f sqlitestore.File) bool {
@@ -444,6 +459,7 @@ func (r *run) words(err error) string {
 	}
 	own := cmp.Or(r.c.Dir, filepath.Join(filepath.Dir(filepath.Clean(r.c.Store.Dir)), "backups"))
 	for _, x := range []sentence{
+		{sqlitestore.ErrLocked, r.running()},
 		{sqlitestore.ErrForeign, "somebody has changed this backup: it has tables or triggers that " + app + " never makes. Nothing was changed. Take another one."},
 		{sqlitestore.ErrOlder, "an older version of " + app + " wrote what was before. Run this command with that version."},
 		{sqlitestore.ErrNothingBefore, "there is nothing to go back to."},
