@@ -13,7 +13,10 @@ import (
 // *aggNode or *rangeNode.
 type logExpr any
 
-type binaryNode struct{ left, right logExpr }
+type binaryNode struct {
+	left, right logExpr
+	op          string
+}
 
 type numberNode struct{}
 
@@ -95,7 +98,7 @@ type unwrapStage struct{ field string }
 // rangeOps and aggOps are the LogQL functions the reader accepts.
 var (
 	rangeOps = []string{
-		"count_over_time", "rate", "bytes_over_time", "bytes_rate", "absent_over_time",
+		"count_over_time", "rate", "bytes_over_time", "bytes_rate", opAbsentOverTime,
 		"sum_over_time", "avg_over_time", "max_over_time", "min_over_time", "first_over_time",
 		opLastOverTime, "stdvar_over_time", "stddev_over_time", "quantile_over_time", "rate_counter",
 	}
@@ -103,9 +106,15 @@ var (
 )
 
 const (
-	opLastOverTime = "last_over_time"
-	opTopk         = "topk"
-	opBottomk      = "bottomk"
+	opAbsentOverTime = "absent_over_time"
+	opLastOverTime   = "last_over_time"
+	opTopk           = "topk"
+	opBottomk        = "bottomk"
+
+	// Of PromQL alone.
+	opVector       = "vector"
+	opLabelReplace = "label_replace"
+	opLabelJoin    = "label_join"
 )
 
 // binaryPrecedence is PromQL's, which LogQL shares.
@@ -216,7 +225,7 @@ func (p *logParser) binary(minPrec int) logExpr {
 		if op == "^" {
 			next = prec
 		}
-		left = &binaryNode{left: left, right: p.binary(next)}
+		left = &binaryNode{left: left, right: p.binary(next), op: op}
 	}
 }
 

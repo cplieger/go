@@ -65,37 +65,6 @@ func metricName(m *metricsql.MetricExpr) (string, bool) {
 	return name, name != ""
 }
 
-// groupingOf returns every label an aggregation or a binary operator's
-// modifiers name, and the labels label_replace, label_join and
-// count_values define.
-func groupingOf(e metricsql.Expr) (grouping, defined []string) {
-	var walk func(e metricsql.Expr)
-	walk = func(e metricsql.Expr) {
-		switch x := e.(type) {
-		case *metricsql.RollupExpr:
-			walk(x.Expr)
-		case *metricsql.FuncExpr:
-			defined = append(defined, definedLabel(x.Name, x.Args, 1, "label_replace", "label_join")...)
-			for _, a := range x.Args {
-				walk(a)
-			}
-		case *metricsql.AggrFuncExpr:
-			grouping = append(grouping, x.Modifier.Args...)
-			defined = append(defined, definedLabel(x.Name, x.Args, 0, "count_values")...)
-			for _, a := range x.Args {
-				walk(a)
-			}
-		case *metricsql.BinaryOpExpr:
-			grouping = append(grouping, x.GroupModifier.Args...)
-			grouping = append(grouping, x.JoinModifier.Args...)
-			walk(x.Left)
-			walk(x.Right)
-		}
-	}
-	walk(e)
-	return grouping, defined
-}
-
 // definedLabel is the label a call to one of funcs names in its string
 // argument at arg.
 func definedLabel(name string, args []metricsql.Expr, arg int, funcs ...string) []string {
@@ -165,30 +134,32 @@ func inhibits(path []step) bool {
 }
 
 // keepsLabel reports whether the selector's label survives to the rule's
-// result, by PromQL's rules for which labels an aggregation, a function
-// and a binary operator keep.
+// result.
 func keepsLabel(path []step, label string) bool {
-	for _, st := range slices.Backward(path) {
-		var keeps bool
-		switch x := st.expr.(type) {
-		case *metricsql.RollupExpr:
-			keeps = true
-		case *metricsql.FuncExpr:
-			switch strings.ToLower(x.Name) {
-			case "absent", "absent_over_time", "scalar", "vector":
-			default:
-				keeps = true
-			}
-		case *metricsql.AggrFuncExpr:
-			keeps = aggrKeeps(x, label)
-		case *metricsql.BinaryOpExpr:
-			keeps = binaryKeeps(x, st.arg, label)
-		}
-		if !keeps {
+	return !slices.ContainsFunc(path, func(s step) bool { return !passes(s.expr, s.arg, label) })
+}
+
+// passes reports that label survives the node e on its way up from argument
+// arg, by PromQL's rules for which labels an aggregation, a function and a
+// binary operator keep.
+func passes(e metricsql.Expr, arg int, label string) bool {
+	switch x := e.(type) {
+	case *metricsql.RollupExpr:
+		return true
+	case *metricsql.FuncExpr:
+		switch strings.ToLower(x.Name) {
+		case "absent", opAbsentOverTime, "scalar", opVector:
 			return false
+		case "histogram_quantile", "histogram_fraction":
+			return label != "le"
 		}
+		return true
+	case *metricsql.AggrFuncExpr:
+		return aggrKeeps(x, label)
+	case *metricsql.BinaryOpExpr:
+		return binaryKeeps(x, arg, label)
 	}
-	return true
+	return false
 }
 
 func aggrKeeps(x *metricsql.AggrFuncExpr, label string) bool {
@@ -210,18 +181,18 @@ func aggrKeeps(x *metricsql.AggrFuncExpr, label string) bool {
 // ignoring lists or keeps only what on lists, and a group_left or
 // group_right match keeps the many side's labels and those it includes.
 func binaryKeeps(x *metricsql.BinaryOpExpr, arg int, label string) bool {
+	switch strings.ToLower(x.Op) {
+	case "or":
+		return true
+	case "and", "unless":
+		return arg == 0
+	}
 	other := x.Left
 	if arg == 0 {
 		other = x.Right
 	}
 	if len(selectorsOf(other)) == 0 {
 		return true
-	}
-	switch strings.ToLower(x.Op) {
-	case "or":
-		return true
-	case "and", "unless":
-		return arg == 0
 	}
 	listed := slices.Contains(x.GroupModifier.Args, label)
 	matching := listed

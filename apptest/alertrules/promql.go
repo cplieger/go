@@ -314,7 +314,7 @@ func (c *promChecker) conditionFamily(decls []measure.Declaration) []string {
 	return nil
 }
 
-// rule checks one rule's selectors and grouping labels. metricsql's parse
+// rule checks one rule's selectors and the labels it reads. metricsql's parse
 // error is not shown, since it quotes the expression.
 func (c *promChecker) rule(ri int, r *placedRule) []string {
 	e, err := metricsql.Parse(r.Expr)
@@ -326,33 +326,10 @@ func (c *promChecker) rule(ri int, r *placedRule) []string {
 	if len(sels) == 0 {
 		return []string{string(r.at) + ": its expr reads no series"}
 	}
-	carried := slices.Clone(scrapeLabels)
 	for k, s := range sels {
-		f, problems := c.selector(ri, site(fmt.Sprintf("%s: selector %d", r.at, k+1)), s)
-		out = append(out, problems...)
-		carried = append(carried, f.labels...)
-		if f.bucket {
-			carried = append(carried, "le")
-		}
-		if f.summary {
-			carried = append(carried, "quantile")
-		}
+		out = append(out, c.selector(ri, site(fmt.Sprintf("%s: selector %d", r.at, k+1)), s)...)
 	}
-	grouping, defined := groupingOf(e)
-	carried = append(carried, defined...)
-	var uncarried []string
-	for _, l := range grouping {
-		if !slices.Contains(carried, l) && !slices.Contains(uncarried, l) {
-			uncarried = append(uncarried, l)
-		}
-	}
-	switch n := len(uncarried); {
-	case n == 1:
-		out = append(out, string(r.at)+": its expr groups by a label no family the rule reads carries")
-	case n > 1:
-		out = append(out, fmt.Sprintf("%s: its expr groups by %d labels no family the rule reads carries", r.at, n))
-	}
-	return out
+	return append(out, c.labelFindings(r, e)...)
 }
 
 // promMatcher is one label matcher of a selector and its number among the
@@ -379,37 +356,30 @@ func numbered(m *metricsql.MetricExpr) [][]promMatcher {
 // selector checks one selector of rule ri: its family and matchers, and
 // a condition selector's codes and filter. at names the selector in a
 // finding. A name the finding shows is the page's, never the selector's.
-func (c *promChecker) selector(ri int, at site, s selector) (f family, out []string) {
+func (c *promChecker) selector(ri int, at site, s selector) (out []string) {
 	name, ok := metricName(s.m)
 	if !ok {
-		return family{}, []string{string(at) + " names no metric by =, so its family cannot be known"}
+		return []string{string(at) + " names no metric by =, so its family cannot be known"}
 	}
-	f, ok = c.page[name]
+	f, ok := c.page[name]
 	if !ok {
-		return family{}, []string{string(at) + " reads a family the page does not serve"}
-	}
-	allowed := append(slices.Clone(scrapeLabels), f.labels...)
-	if f.bucket {
-		allowed = append(allowed, "le")
-	}
-	if f.summary {
-		allowed = append(allowed, "quantile")
+		return []string{string(at) + " reads a family the page does not serve"}
 	}
 	groups := numbered(s.m)
 	for _, group := range groups {
 		for _, m := range group {
-			if !slices.Contains(allowed, m.Label) {
+			if !f.has(m.Label) {
 				out = append(out, fmt.Sprintf("%s matcher %d matches a label %s does not declare", at, m.n, name))
 			}
 		}
 	}
 	if name == c.cond && c.codes != nil {
-		return f, append(out, c.condition(ri, at, s.path, groups)...)
+		return append(out, c.condition(ri, at, s.path, groups)...)
 	}
 	if len(out) == 0 {
 		out = append(out, c.values(at, name, groups)...)
 	}
-	return f, out
+	return out
 }
 
 // values checks each matcher on a label whose values the family declares
@@ -1006,7 +976,7 @@ func (c *promChecker) promtoolFile(path string, rules []placedRule) ([]string, e
 	case err != nil:
 		return nil, err
 	}
-	return c.promtool(rules, cases), nil
+	return append(c.promtool(rules, cases.alerts), c.inputSeries(cases.series)...), nil
 }
 
 // promtool checks that each alert has a case with exp_alerts and that

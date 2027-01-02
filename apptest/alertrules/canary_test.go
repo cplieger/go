@@ -165,7 +165,7 @@ func TestCheckPromQLQuotesNoInput(t *testing.T) {
 			"rule 5 (line 15) of promql.yaml: selector 1 matcher 1 matches result by a pattern",
 			"rule 6 (line 17) of promql.yaml: selector 1 matches no series the page served",
 			"rule 7 (line 19) of promql.yaml: selector 1 names no metric by =",
-			"rule 8 (line 21) of promql.yaml: its expr groups by a label",
+			"rule 8 (line 21) of promql.yaml: its by or without names a label that what it groups does not have",
 			"rule 9 (line 23) of promql.yaml: selector 1 matcher 1 matches code by a pattern",
 			"rule 9 (line 23) of promql.yaml: selector 1 matcher 1 names a code that is not in PromQL.Codes",
 			"rule 9 (line 23) of promql.yaml: selector 1 matcher 2 matches id on PromQL.Codes[1]",

@@ -59,6 +59,8 @@ func children(n parse.Node) []parse.Node {
 		}
 	case *parse.CommandNode:
 		add(x.Args...)
+	case *parse.TemplateNode:
+		add(x.Pipe)
 	}
 	return out
 }
