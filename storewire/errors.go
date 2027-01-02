@@ -59,6 +59,7 @@ var known = []struct {
 	{name: "ErrRule", err: sqlitestore.ErrRule, code: httpwire.CodeStoreUnavailable},
 	{name: "ErrConfig", err: sqlitestore.ErrConfig, why: "the program names its files or parts wrongly, which is its developer's mistake"},
 	{name: "ErrEdited", err: sqlitestore.ErrEdited, why: "a step was changed after a file went through it, which is the developer's mistake"},
+	{name: "ErrWrongKey", err: sqlitestore.ErrWrongKey, why: "only a save of a secret meets it, and settingsapi answers it as one without a key"},
 	{name: "ErrBehind", err: sqlitestore.ErrBehind, why: "only a command that reads the closed store meets it"},
 	{name: "ErrExists", err: sqlitestore.ErrExists, why: "only a first start makes the files, and it answers no call"},
 	{name: "ErrNested", err: sqlitestore.ErrNested, why: "a save inside a save is the handler's mistake"},
