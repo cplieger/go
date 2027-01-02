@@ -11,7 +11,7 @@ import (
 type slowListener struct{ down, finish chan struct{} }
 
 func (l *slowListener) Accept() (net.Conn, error) { <-l.down; return nil, net.ErrClosed }
-func (l *slowListener) Addr() net.Addr            { return &net.UnixAddr{} }
+func (*slowListener) Addr() net.Addr              { return &net.UnixAddr{} }
 func (l *slowListener) Close() error              { close(l.down); <-l.finish; return nil }
 
 // Whoever waits for Serve may open the same socket anew, so the Close of the old one is over.
