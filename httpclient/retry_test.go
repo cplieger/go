@@ -1012,19 +1012,21 @@ func TestParseRetryAfterResponse(t *testing.T) {
 
 func TestGetBytes_zero_base_delay_defaults_to_base(t *testing.T) {
 	t.Parallel()
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
 
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
 	defer cancel()
 
 	// A zero base delay must be coerced to the 1s default, so the pre-retry
-	// sleep blows the 100ms deadline and surfaces the context error.
+	// wait is longer than the 400ms left and no second attempt runs.
 	_, err := httpclient.GetBytes(ctx, srv.Client(), srv.URL, httpclient.WithMaxAttempts(2), httpclient.WithBaseDelay(0))
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("Retry(baseDelay=0) = %v, want context.DeadlineExceeded (delay defaulted)", err)
+	if err == nil || calls.Load() != 1 {
+		t.Errorf("GetBytes(baseDelay=0) = %v after %d calls, want the failure after one (delay defaulted)", err, calls.Load())
 	}
 }
 
