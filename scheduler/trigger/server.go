@@ -85,7 +85,7 @@ type Server[P any] struct {
 // event, written best-effort, or at the request read timeout. Only the executor
 // finishes jobs, so close the queue and let Execute return before waiting on
 // Serve. Serve returns nil when ctx ended, and an error matching net.ErrClosed
-// when ln was closed before ctx ended. Call Serve once per Server.
+// when it finds ln closed while ctx goes on. Call Serve once per Server.
 func (s *Server[P]) Serve(ctx context.Context, ln net.Listener) error {
 	closed := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
