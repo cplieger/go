@@ -351,12 +351,12 @@ func TestEachConditionHasASentence(t *testing.T) {
 
 ### Alert rules over the log
 
-An app that also ships rules for people who collect logs alone sets `Repeat`. A rule reads the newest `standing` of each condition in its range:
+An app that also ships rules for people who collect logs alone sets `Repeat: 10 * time.Minute`. A rule reads the newest `standing` of each condition in its range:
 
 ```logql
 last_over_time(
   {service_name="my-app"} |= `"msg":"condition.state.` |= `"condition_level":"problem"`
-    | json code="code", id="id", standing="standing" | unwrap standing [15m]
+    | json code="code", id="id", standing="standing" | unwrap standing [25m]
 ) by (code, id) > 0
 ```
 
@@ -365,16 +365,17 @@ That is for lines in JSON. For lines in text it is:
 ```logql
 last_over_time(
   {service_name="my-app"} |= `msg=condition.state.` |= `condition_level=problem`
-    | logfmt | unwrap standing [15m]
+    | logfmt | unwrap standing [25m]
 ) by (code, id) > 0
 ```
 
 Leave `logfmt` without names there. With `logfmt code, id, standing` Loki 3.7.11 stops at the first of the three, and the rule never fires. The level is a filter on the line, so Loki parses only the lines that count.
 
-`Repeat` and the range belong together, and `Record` repeats a line only when it is called, so call it more often than that. The range holds at least two repeats and some room, so a line that is lost ends no alert: 5 minutes go with a range of 15. When the app stops, the alert ends with the range, so a rule of its own has to notice that.
+`Repeat` and the range belong together, and `Record` repeats a line only when it is called, so call it more often than that. The range holds at least two repeats and some room, so a line that is lost ends no alert: 10 minutes go with a range of 25. When the app stops, the alert ends with the range, so a rule of its own has to notice that.
 
-Two things to know about the rule:
+Three things to know about the rule:
 
+- A restart that puts things right ends the alert only with its range, up to 25 minutes later, since the new process has nothing to end. Say so on your page, or the person looks for a second fault.
 - It works at every level that lets the begin through: `error` for problems, `warn` for warnings too. Only above `info` is the line of an end missing, and the alert ends with its range then.
 - One copy of the app writes the lines. With several, add the label that tells them apart to `by`, or the end in one ends the alert of another.
 
