@@ -429,6 +429,7 @@ func FuzzSampler_matchesItsReference(f *testing.F) {
 				fired = next.Add(time.Duration(rng.IntN(keepCols+2))*every + every/3)
 			}
 			edge := s.due(next, fired)
+			ts.capped, m.dropped = false, false // each step tells anew
 			if _, _, err := s.tick(t.Context(), edge); err != nil {
 				t.Fatalf("tick: %v", err)
 			}
