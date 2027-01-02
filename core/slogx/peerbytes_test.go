@@ -36,10 +36,17 @@ func (b *lockedBuffer) String() string {
 }
 
 func TestUnsolicitedResponseLineThroughNetHTTP(t *testing.T) {
+	for _, form := range []Format{JSON, Text} {
+		t.Run(form.String(), func(t *testing.T) { unsolicitedResponse(t, form) })
+	}
+}
+
+func unsolicitedResponse(t *testing.T, form Format) {
+	t.Helper()
 	// Not parallel: Setup mutates the global slog default and the log package.
 	restoreLoggingDefaults(t)
 	var out lockedBuffer
-	Setup(Options{Output: &out})
+	Setup(Options{Output: &out, Format: form})
 
 	const marker = "token-echoed-by-peer"
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -170,7 +177,7 @@ func TestReplaceAttrScope(t *testing.T) {
 func TestJSONHandlerWithholdsPeerBytes(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	handler, _ := NewHandler(Options{Output: &buf, Format: JSON})
+	handler, _, _ := NewHandler(Options{Output: &buf, Format: JSON})
 	slog.NewLogLogger(handler, slog.LevelInfo).Printf(unsolicitedFormat, []byte("secret"), errors.New("boom"))
 	if got := buf.String(); strings.Contains(got, "secret") || !strings.Contains(got, `[6 bytes]; err=boom`) {
 		t.Errorf("JSON output = %q, want the bytes counted and withheld", got)
