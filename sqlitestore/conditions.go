@@ -2,14 +2,24 @@ package sqlitestore
 
 import (
 	"cmp"
+	"context"
+	"errors"
+	"io/fs"
 	"slices"
 	"time"
 
+	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/health/v2"
+	"golang.org/x/sys/unix"
 )
 
-// The codes of [State.Conditions].
+// The codes of [Set.Conditions] and [State.Conditions].
 const (
+	// CondUnreadable: the file did not open when the app started, as [Set.DB] says.
+	CondUnreadable = "store_unreadable"
+	// CondLost: the data that was here is gone, and nobody has chosen how to go on, as
+	// [Set.Lost] has it.
+	CondLost = "store_lost"
 	// CondUnknown: nobody knows how a save ended, and the file takes no more.
 	CondUnknown = "store_end_unknown"
 	// CondGone: the file or its log was deleted or replaced while it was open, or its disk
@@ -31,15 +41,59 @@ const (
 	CondLogLong = "store_log_long"
 )
 
-// ConditionCodes are the codes of [State.Conditions], for the list of the app. The ID of a
+// red are the codes that turn the health of the app red: it cannot write where it has to, or its
+// data is not where it was.
+var red = []string{CondLost, CondUnknown, CondGone, CondFailing}
+
+// reasons are why a file does not open, the first that holds, and the last is for the rest. A
+// backup is no help for each.
+var reasons = []struct {
+	text health.Text
+	are  []error
+}{
+	{"newer", []error{ErrNewer}},
+	{"next_start", []error{errMissed}},
+	{"copied", []error{ErrCopied}},
+	{"log_missing", []error{ErrLogMissing}},
+	{"log_alone", []error{ErrLogAlone}},
+	{"missing", []error{ErrMissing}},
+	{"damaged", []error{ErrDamaged}},
+	{"no_access", []error{fs.ErrPermission, filesafe.ErrNotOwned}},
+	{"full", []error{ErrFull, ErrNoRoom, unix.ENOSPC, unix.EDQUOT}},
+	{"read_only", []error{unix.EROFS}},
+	{"other", nil},
+}
+
+func reason(err error) health.Text {
+	if cannotRead(err) {
+		return "damaged"
+	}
+	last := len(reasons) - 1
+	for _, r := range reasons[:last] {
+		if slices.ContainsFunc(r.are, func(is error) bool { return errors.Is(err, is) }) {
+			return r.text
+		}
+	}
+	return reasons[last].text
+}
+
+// ConditionCodes are the codes of [Set.Conditions], for the list of the app. The ID of a
 // condition is the name of its file.
 func ConditionCodes() health.Codes {
 	size := []health.FactSpec{
 		{Name: "in_use_bytes", Kind: health.FactNumber, Reading: true, Meaning: "What the file holds."},
 		{Name: "max_bytes", Kind: health.FactNumber, Meaning: "The limit of the file."},
 	}
+	why := make([]string, len(reasons))
+	for i, r := range reasons {
+		why[i] = string(r.text)
+	}
 	const file = "store_file"
 	return health.Codes{
+		{Name: CondUnreadable, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "The file did not open, so nothing in it can be read or saved.", Facts: []health.FactSpec{
+			{Name: "reason", Kind: health.FactText, Values: why, Meaning: "Why it did not open. A backup helps where the file is damaged or missing, the newer version of the app where that one wrote it, and the file itself where only its log is left."},
+		}},
+		{Name: CondLost, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "The data that was here is gone, and nobody has chosen yet between a backup and a fresh start."},
 		{Name: CondUnknown, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "Nobody knows whether the last save is on the disk, and the file takes no more saves and reads until it is opened anew."},
 		{Name: CondGone, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "The file is no longer in its place, so nothing can be saved. Bring the disk or the folder back."},
 		{Name: CondDamaged, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "The last check has found damage in the data. A backup brings it back."},
@@ -56,6 +110,39 @@ func ConditionCodes() health.Codes {
 	}
 }
 
+// Unreadable is the condition [CondUnreadable] of a file that nobody can read since then, and why
+// is the error that says so. [Set.Conditions] has it of a file that did not open. An app makes it
+// itself where it has no [Set], as after an [Open] that has failed, or has shut a file.
+func Unreadable(file string, since time.Time, why error) health.Condition {
+	c := health.Condition{Code: CondUnreadable, ID: file, Level: health.LevelProblem, Since: since.UTC().Truncate(time.Second), Unhealthy: true}
+	c.Facts.SetText("reason", reason(why))
+	return c
+}
+
+// Conditions says what is wrong with the whole store: what [DB.State] has of each file, and a
+// [CondUnreadable] for one that did not open. unasked are the codes of which nobody can tell now,
+// all of them once the store is closed or ctx has ended. err is why, for the log, and what is in
+// all holds with it too. A code stands for all files: beside one that cannot be asked, that of
+// another file stays too.
+func (s *Set) Conditions(ctx context.Context) (all []health.Condition, unasked []string, err error) {
+	for _, f := range s.c.Files {
+		d, e := s.DB(f.Name)
+		if e != nil && !errors.Is(e, ErrClosed) {
+			all = append(all, Unreadable(f.Name, s.taken, e))
+			continue
+		}
+		var st State
+		if e == nil {
+			st, e = d.State(ctx)
+		}
+		if e != nil {
+			return all, ConditionCodes().Names(), e
+		}
+		all, unasked, err = append(all, st.Conditions...), append(unasked, st.Unasked...), errors.Join(err, st.Why)
+	}
+	return all, unasked, err
+}
+
 // wrong puts the conditions of s into it. One that nobody could ask is as it was.
 func (d *DB) wrong(s *State) {
 	used, need := float64(s.Bytes-s.FreeBytes), max(s.Bytes, lowDisk)
@@ -65,6 +152,9 @@ func (d *DB) wrong(s *State) {
 		if holds {
 			is[code] = since
 		}
+	}
+	if at := d.set.lost.Load(); at != 0 {
+		add(true, CondLost, time.UnixMilli(at))
 	}
 	add(s.Unknown, CondUnknown, time.Time{})
 	add(s.Gone, CondGone, time.Time{})
@@ -89,7 +179,7 @@ func (d *DB) wrong(s *State) {
 		}
 		since = cmp.Or(since, d.since[code.Name], time.Now())
 		d.since[code.Name] = since
-		c := health.Condition{Code: code.Name, ID: d.name, Level: code.Level, Since: since.UTC().Truncate(time.Second)}
+		c := health.Condition{Code: code.Name, ID: d.name, Level: code.Level, Since: since.UTC().Truncate(time.Second), Unhealthy: slices.Contains(red, code.Name)}
 		for _, f := range code.Facts {
 			c.Facts.SetNumber(f.Name, facts[f.Name])
 		}

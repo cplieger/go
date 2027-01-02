@@ -95,29 +95,43 @@ func Matches(t testing.TB, path, alert, line string) bool {
 }
 
 // placed is one pipeline in its expression: its range aggregation, whether
-// that groups by, and every grouping label that applies to it.
+// that groups by, and every grouping label that applies to it. known is set
+// when Loki knows from the grouping which labels the query reads, and kept are
+// those it groups by.
 type placed struct {
 	pipe     *pipeline
 	rangeOp  string
 	grouping []string
+	kept     []string
 	rangeBy  bool
+	known    bool
 }
+
+// summedOps are the range aggregations that Loki groups by the labels of the
+// sum around them, before it adds up.
+var summedOps = []string{"count_over_time", "rate", "bytes_over_time", "bytes_rate", "sum_over_time"}
 
 func pipelinesOf(e logExpr) []placed {
 	var out []placed
-	var walk func(e logExpr, grouping []string)
-	walk = func(e logExpr, grouping []string) {
+	var walk func(e logExpr, grouping []string, around *aggNode)
+	walk = func(e logExpr, grouping []string, around *aggNode) {
 		switch x := e.(type) {
 		case *binaryNode:
-			walk(x.left, grouping)
-			walk(x.right, grouping)
+			walk(x.left, grouping, nil)
+			walk(x.right, grouping, nil)
 		case *aggNode:
-			walk(x.inner, append(slices.Clip(grouping), x.grouping...))
+			walk(x.inner, append(slices.Clip(grouping), x.grouping...), x)
 		case *rangeNode:
-			out = append(out, placed{pipe: x.pipe, rangeOp: x.op, rangeBy: x.by, grouping: append(slices.Clip(grouping), x.grouping...)})
+			p := placed{pipe: x.pipe, rangeOp: x.op, rangeBy: x.by, grouping: append(slices.Clip(grouping), x.grouping...)}
+			if x.by {
+				p.known, p.kept = true, x.grouping
+			} else if x.grouping == nil && around != nil && around.op == "sum" && !around.without && slices.Contains(summedOps, x.op) {
+				p.known, p.kept = true, around.grouping
+			}
+			out = append(out, p)
 		}
 	}
-	walk(e, nil)
+	walk(e, nil, nil)
 	return out
 }
 
@@ -147,7 +161,8 @@ func checkLogRule(r *Rule, app *LogQL) []string {
 
 // stages checks the pipeline's stages: one parser stage at most, named
 // keys or a by grouping on the range in a state rule, no label filter after
-// named keys, upper-case level filters and code filters naming listed codes.
+// named keys, no logfmt keys that hold all the query reads, upper-case level
+// filters and code filters naming listed codes.
 func (p *placed) stages(at string, codes health.Codes) []string {
 	var out []string
 	var parser *parserStage
@@ -165,10 +180,38 @@ func (p *placed) stages(at string, codes health.Codes) []string {
 			out = append(out, labelValueFindings(at, s.expr, codes)...)
 		}
 	}
+	if parser != nil && p.stopsEarly(parser) {
+		out = append(out, at+" names in | logfmt every label the query reads, so Loki stops at the first of them that a line has and leaves the others empty; write | logfmt without names")
+	}
 	if p.state() && !p.rangeBy && (parser == nil || len(parser.keys) == 0) {
 		out = append(out, at+" is a state rule, a last_over_time over unwrap, whose parser stage names no keys and whose range aggregation has no by grouping, so each line is its own series")
 	}
 	return out
+}
+
+// stopsEarly reports logfmt keys that hold every label the query reads. Loki
+// 3.7.11 sets each named label to "" first, which counts as read, so the scan of
+// a line ends at the first key it finds (LogfmtExpressionParser.Process). One key
+// alone is read all the same, and a label of the stream is never counted.
+func (p *placed) stopsEarly(parser *parserStage) bool {
+	if !p.known || parser.kind != "logfmt" || len(parser.keys) < 2 {
+		return false
+	}
+	reads := slices.Clone(p.kept)
+	for _, st := range p.pipe.stages {
+		switch s := st.(type) {
+		case *unwrapStage:
+			reads = append(reads, s.field)
+		case *labelFormat:
+			for _, d := range s.defs {
+				reads = append(reads, d.inputs...)
+			}
+		}
+	}
+	return len(reads) > 0 && !slices.ContainsFunc(reads, func(label string) bool {
+		return !slices.ContainsFunc(parser.keys, func(k parserKey) bool { return k.label == label }) ||
+			slices.ContainsFunc(p.pipe.selector, func(m matcher) bool { return m.name == label })
+	})
 }
 
 func (p *placed) state() bool {

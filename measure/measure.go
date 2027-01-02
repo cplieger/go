@@ -233,7 +233,7 @@ func (r *Registry) releaseFamily(name string, histogram bool) {
 
 // Metric is implemented by every metric type in this package: *Counter,
 // *Gauge, *LabeledCounter, *LabeledGauge, *StateSet, *Info, *Histogram,
-// *LabeledHistogram, *Collector, and *Desc, which registers on its own only
+// *LabeledHistogram, *Collector, *ErrorsLogged, and *Desc, which registers on its own only
 // with [ExportChartdata] and then serves nothing. The interface is sealed
 // (its method is unexported): a scrape-time value comes from a function
 // given to NewCollector, not from a type implementing an interface.

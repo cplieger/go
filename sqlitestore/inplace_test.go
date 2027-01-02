@@ -57,7 +57,7 @@ func TestSave_theFileIsNotInItsPlace(t *testing.T) {
 				}
 			}
 			want(t, d, "before")
-			s, _ := d.State(t.Context())
+			s := state(t, d)
 			if !s.Gone || s.Failed != 2 || !slices.Contains(codes(t, s.Conditions), sqlitestore.CondGone) {
 				t.Errorf("State() = %+v, want %s and two saves that failed", s, sqlitestore.CondGone)
 			}
@@ -133,5 +133,30 @@ func TestSave_theFileGoesDuringTheCommit(t *testing.T) {
 			}
 			closed(t, s)
 		})
+	}
+}
+
+// A disk that drops out first has no file and then answers with an error. That is no sign that
+// the file is back.
+func TestSave_theFileIsGoneAndNobodyCanLook(t *testing.T) {
+	c := config(t, file("app", people...))
+	d := db(t, create(t, c), "app")
+	if err := os.Rename(c.Dir, c.Dir+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	if err := add(d, "a"); !errors.Is(err, sqlitestore.ErrGone) {
+		t.Fatalf("Save() error = %v, want %v", err, sqlitestore.ErrGone)
+	}
+	if err := os.Symlink(c.Dir, c.Dir); err != nil { // it leads to itself, so nobody can look
+		t.Fatal(err)
+	}
+	if err := add(d, "a"); !errors.Is(err, sqlitestore.ErrGone) {
+		t.Errorf("Save() error = %v while nobody can look, want %v", err, sqlitestore.ErrGone)
+	}
+	if err := errors.Join(os.Remove(c.Dir), os.Rename(c.Dir+"-away", c.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := add(d, "a"); err != nil {
+		t.Errorf("Save() with the file back in its place error = %v", err)
 	}
 }

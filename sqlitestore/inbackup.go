@@ -41,10 +41,11 @@ func (b *InBackup) LeavesOut(table string) (rows bool, columns []string) { retur
 // no [Part.Restored] runs. What [Restore] refuses is refused with the same error. No backup
 // is made meanwhile, and the end of the store ends it.
 func (b *InBackup) Read(ctx context.Context, do func(ctx context.Context, tx *Tx) error) (err error) {
-	if e := b.d.enter(); e != nil {
+	u, e := b.d.enter("look into a backup")
+	if e != nil {
 		return e
 	}
-	defer b.d.leave()
+	defer b.d.leave(u)
 	ctx, ended := b.d.long(ctx)
 	defer ended(&err)
 	done, err := b.d.noBackup(ctx)

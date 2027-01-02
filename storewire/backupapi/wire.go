@@ -81,12 +81,15 @@ const (
 	TroubleDamaged    Trouble = "damaged" // the backup cannot be read, or somebody has changed it
 	TroubleRefused    Trouble = "refused" // the app does not take these settings
 	TroubleUnknown    Trouble = "unknown" // nobody knows whether these settings are saved
-	TroubleFailed     Trouble = "failed"  // the log has it
+	// TroubleLost: the data was lost, and nobody has said yet how to go on. A backup of the
+	// empty store would stand above those to choose from.
+	TroubleLost   Trouble = "store_lost"
+	TroubleFailed Trouble = "failed" // the log has it
 )
 
 // Values are the troubles.
 func (Trouble) Values() []string {
-	return []string{string(TroubleRunning), string(TroubleNotKept), string(TroubleFolderGone), string(TroubleNoRoom), string(TroubleDamaged), string(TroubleRefused), string(TroubleUnknown), string(TroubleFailed)}
+	return []string{string(TroubleRunning), string(TroubleNotKept), string(TroubleFolderGone), string(TroubleNoRoom), string(TroubleDamaged), string(TroubleRefused), string(TroubleUnknown), string(TroubleLost), string(TroubleFailed)}
 }
 
 // Runs are the backups, the newest first.

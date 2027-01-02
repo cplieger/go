@@ -2,11 +2,14 @@ package sqlitestore_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/sqlitestore"
 )
@@ -26,21 +29,10 @@ func TestCheck_isRemembered(t *testing.T) {
 		t.Fatal(err)
 	}
 	closed(t, s)
+	restore(t, c, made)
+	closed(t, open(t, c))
 	p := filepath.Join(c.Dir, "app.db")
-	good, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := bytes.Clone(good)
-	const page, leafOfAnIndex = 4096, 0x0a
-	for at := page; at < len(b); at += page {
-		if b[at] == leafOfAnIndex {
-			copy(b[at+page/2:], "zzzz")
-		}
-	}
-	if err := os.WriteFile(p, b, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	good, b := spoil(t, p)
 
 	damaged := func(d *sqlitestore.DB) bool {
 		t.Helper()
@@ -56,7 +48,15 @@ func TestCheck_isRemembered(t *testing.T) {
 	}
 	since := state(t, d).DamagedSince
 	closed(t, s)
+	kept := filepath.Join(c.Dir, "before-1", "files")
+	then := time.Now().Add(-60 * 24 * time.Hour)
+	if err := os.Chtimes(kept, then, then); err != nil {
+		t.Fatal(err)
+	}
 	s = open(t, c)
+	if _, err := os.Stat(kept); err != nil {
+		t.Errorf("a start has removed what can have the last good copy: %v", err)
+	}
 	d = db(t, s, "app")
 	if _, err := d.Check(t.Context()); err != nil {
 		t.Fatal(err)
@@ -115,4 +115,66 @@ func TestCheck_isRemembered(t *testing.T) {
 	if s = open(t, c); damaged(db(t, s, "app")) {
 		t.Error("a backup that came back counts as damaged")
 	}
+}
+
+// spoil damages a file where only a check finds it, and returns what was in it and what is.
+func spoil(t *testing.T, p string) (good, bad []byte) {
+	t.Helper()
+	good, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad = bytes.Clone(good)
+	const page, leafOfAnIndex = 4096, 0x0a
+	for at := page; at < len(bad); at += page {
+		if bad[at] == leafOfAnIndex {
+			copy(bad[at+page/2:], "zzzz")
+		}
+	}
+	if err := os.WriteFile(p, bad, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return good, bad
+}
+
+// The command on the server reads the whole store before it makes a backup. What it finds has to be
+// known to the start after it, and still when a restore has failed and the damaged file is back.
+func TestExamine_isRemembered(t *testing.T) {
+	c := config(t, file("app", people...))
+	s := create(t, c)
+	for i := range 300 {
+		if err := add(db(t, s, "app"), fmt.Sprint("a rather long address ", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closed(t, s)
+	b := backupOf(t, c, "a")
+	spoil(t, filepath.Join(c.Dir, "app.db"))
+	all, err := sqlitestore.Examine(t.Context(), c)
+	if err != nil || len(all) != 1 || len(all[0].Problems) == 0 {
+		t.Fatalf("Examine() = %+v, %v, want problems", all, err)
+	}
+	known := func(when string) {
+		t.Helper()
+		s := open(t, c)
+		defer closed(t, s)
+		if state(t, db(t, s, "app")).DamagedSince.IsZero() {
+			t.Errorf("%s: the next start does not know of the damage", when)
+		}
+	}
+	known("after Examine")
+	no := errors.New("the app says no")
+	bad := c
+	bad.Files = []sqlitestore.File{file("app", people...)}
+	bad.Files[0].Parts[0].Restored = func(context.Context, *sqlitestore.Tx, *sqlitestore.Tx) error { return no }
+	if err := sqlitestore.Restore(t.Context(), bad, sqlitestore.Restoring{File: "app", Backup: b}); !errors.Is(err, no) {
+		t.Fatalf("Restore() error = %v, want %v", err, no)
+	}
+	known("after a restore that failed")
+	restore(t, c, b)
+	s = open(t, c)
+	if got := state(t, db(t, s, "app")).DamagedSince; !got.IsZero() {
+		t.Errorf("the file from the backup counts as damaged since %v", got)
+	}
+	closed(t, s)
 }

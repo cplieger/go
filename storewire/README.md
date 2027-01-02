@@ -1,6 +1,6 @@
 # storewire
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/storewire.svg)](https://pkg.go.dev/github.com/cplieger/go/storewire) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=storewire%2Fgo.mod)](https://github.com/cplieger/go/blob/main/storewire/go.mod)
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/storewire.svg)](https://pkg.go.dev/github.com/cplieger/go/storewire) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=storewire%2Fgo.mod)](https://github.com/cplieger/go/blob/dev/storewire/go.mod)
 
 storewire joins the SQLite files of your Go app to its HTTP API, so that a request sent twice takes effect once, also when your app was killed in between.
 

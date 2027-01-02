@@ -114,7 +114,7 @@ func TestNoLogOnRepairedDir(t *testing.T) {
 		stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
 			writes++
 			probe := filepath.Join(probes, fmt.Sprint(writes))
-			if _, err := filesafe.WriteFile(ctx, filepath.Join(probe, "f"), data, append(slices.Clone(opts), filesafe.WithMkdirMode(0o700))...); err != nil {
+			if _, err := filesafe.WriteFile(ctx, filepath.Join(probe, "f"), data, append(slices.Clone(opts), filesafe.WithExpected(nil), filesafe.WithMkdirMode(0o700))...); err != nil {
 				t.Errorf("probe the options of the write of %s: %v", name, err)
 			}
 			checkPrivateMode(t, probe)

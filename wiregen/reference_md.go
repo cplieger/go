@@ -69,6 +69,13 @@ func (w *mdWriter) page(p *refPage) {
 			w.blocks(c.Body)
 		}
 	}
+	if p.Shared != nil {
+		w.heading(2, []refInline{text(sharedTitle)}, "shared", "")
+		if len(p.Shared.Headers) > 0 {
+			w.para([]refInline{text(sharedHeadersNote)})
+		}
+		w.tables(sharedTables(p.Shared), "")
+	}
 	for i := range p.Areas {
 		a := &p.Areas[i]
 		w.heading(2, areaTitle(a), a.Anchor, "")
@@ -100,15 +107,17 @@ func (w *mdWriter) contents(p *refPage) {
 	add := func(title []refInline, anchor string, nested bool, about ...refInline) {
 		items = append(items, entry{append([]refInline{anchorLink(anchor, title...)}, about...), nested})
 	}
-	if len(p.Overview) > 0 {
-		add([]refInline{text("Overview")}, "overview", false)
-	}
-	if len(p.Concepts) > 0 {
-		add([]refInline{text("Shared concepts")}, "concepts", false)
-		for _, c := range p.Concepts {
-			add([]refInline{text(c.Title)}, c.Anchor, true)
+	part := func(is bool, title, anchor string) {
+		if is {
+			add([]refInline{text(title)}, anchor, false)
 		}
 	}
+	part(len(p.Overview) > 0, "Overview", "overview")
+	part(len(p.Concepts) > 0, "Shared concepts", "concepts")
+	for _, c := range p.Concepts {
+		add([]refInline{text(c.Title)}, c.Anchor, true)
+	}
+	part(p.Shared != nil, sharedTitle, "shared")
 	for i := range p.Areas {
 		a := &p.Areas[i]
 		add(areaTitle(a), a.Anchor, false)
@@ -116,14 +125,10 @@ func (w *mdWriter) contents(p *refPage) {
 			add(opTitle(&a.Ops[j]), a.Ops[j].Anchor, true, opAbout(&a.Ops[j])...)
 		}
 	}
-	if len(p.Errors) > 0 {
-		add([]refInline{text("Errors")}, "errors", false)
-	}
-	if len(p.Shapes) > 0 {
-		add([]refInline{text("Shapes")}, "shapes", false)
-		for i := range p.Shapes {
-			add(shapeTitle(&p.Shapes[i]), p.Shapes[i].Anchor, true)
-		}
+	part(len(p.Errors) > 0, "Errors", "errors")
+	part(len(p.Shapes) > 0, "Shapes", "shapes")
+	for i := range p.Shapes {
+		add(shapeTitle(&p.Shapes[i]), p.Shapes[i].Anchor, true)
 	}
 	if len(items) == 0 {
 		return
@@ -208,14 +213,26 @@ func (w *mdWriter) op(op *refOp) {
 	}
 	w.blocks(op.Description)
 	w.facts(op.Facts)
-	for _, t := range opTables(op) {
+	w.tables(opTables(op), op.Name)
+}
+
+// tables writes those of ts that have a row, each caption with of behind it.
+func (w *mdWriter) tables(ts []mdTable, of string) {
+	for _, t := range ts {
 		if len(t.rows) > 0 {
-			w.table(t.caption+op.Name, t.head, t.rows)
+			w.table(t.caption+of, t.head, t.rows)
 		}
 	}
 }
 
-const headStatus = "Status"
+const (
+	headStatus      = "Status"
+	headType        = "Type"
+	headConstraints = "Constraints"
+	sharedTitle     = "In common"
+	// Also in reference_html.tmpl.
+	sharedHeadersNote = "Each call says which of these headers it requires. Any other is optional, unless its description says when to send it or to leave it out."
+)
 
 type mdTable struct {
 	caption string
@@ -223,8 +240,20 @@ type mdTable struct {
 	rows    [][][]refInline
 }
 
+func sharedTables(s *refShared) []mdTable {
+	headers := mdTable{caption: "Headers that several calls take", head: []string{"Name", headType, headConstraints, "Description"}}
+	for _, p := range s.Headers {
+		headers.rows = append(headers.rows, [][]refInline{p.title(), p.Type, p.Constraints, {text(p.Description)}})
+	}
+	errs := mdTable{caption: "Errors that every call can answer", head: []string{headStatus, "Codes"}}
+	for _, e := range s.Errors {
+		errs.rows = append(errs.rows, [][]refInline{{text(e.Status)}, e.Body})
+	}
+	return []mdTable{headers, errs}
+}
+
 func opTables(op *refOp) []mdTable {
-	params := mdTable{caption: "Parameters of ", head: []string{"Name", "In", "Required", "Type", "Constraints", "Description"}}
+	params := mdTable{caption: "Parameters of ", head: []string{"Name", "In", "Required", headType, headConstraints, "Description"}}
 	for _, p := range op.Params {
 		params.rows = append(params.rows, [][]refInline{{code(p.Name)}, {text(p.In)}, {text(p.Required)}, p.Type, p.Constraints, {text(p.Description)}})
 	}
@@ -272,7 +301,7 @@ func (w *mdWriter) shape(s *refShape) {
 		for _, m := range s.Members {
 			rows = append(rows, [][]refInline{{code(m.Path)}, m.Type, {text(m.Required)}, m.Constraints})
 		}
-		w.table("Members of "+s.Name, []string{"Member", "Type", "Required", "Constraints"}, rows)
+		w.table("Members of "+s.Name, []string{"Member", headType, "Required", headConstraints}, rows)
 	}
 }
 

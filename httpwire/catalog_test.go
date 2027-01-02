@@ -48,6 +48,7 @@ var libraryCodes = map[errcode.Code]struct {
 	"person_required":                {403, true},
 	"store_unavailable":              {503, true},
 	"store_full":                     {http.StatusInsufficientStorage, true},
+	"store_saves_failing":            {http.StatusServiceUnavailable, true},
 	"store_damaged":                  {http.StatusServiceUnavailable, true},
 	"accounts_unavailable":           {503, true},
 	"sealing_key_unavailable":        {503, true},

@@ -3,8 +3,11 @@ package sqlitestore_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -55,6 +58,53 @@ func TestLimit_stopsGrowth(t *testing.T) {
 	if err := add(d, long); err != nil {
 		t.Errorf("Save() without a limit error = %v", err)
 	}
+}
+
+// An app saves seldom, and its disk takes nothing any more. Somebody who looks at its state hears
+// of it before the next save is lost, and the store itself goes on.
+func TestState_aDiskThatTakesNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := config(t, file("app", people...))
+		set := create(t, c)
+		d := db(t, set, "app")
+		look := func(minutes int) (s sqlitestore.State) {
+			t.Helper()
+			for range minutes {
+				time.Sleep(time.Minute)
+				s = state(t, d)
+				synctest.Wait()
+			}
+			return s
+		}
+		if s := look(150); len(s.Conditions) > 0 || s.Saves != 0 || s.NotSaved != 0 {
+			t.Errorf("State() on a good disk = %+v with %v, want nothing", s, s.Conditions)
+		}
+		if left, err := filepath.Glob(filepath.Join(c.Dir, "*.try")); err != nil || len(left) > 0 {
+			t.Errorf("the store has left %v, %v", left, err)
+		}
+		defer testhook.SmallFile.Store(nil)
+		for name, tt := range map[string]struct {
+			err  error
+			want []string
+		}{
+			"a disk that turned read-only": {&os.PathError{Op: "open", Path: "x", Err: syscall.EROFS}, []string{sqlitestore.CondFailing}},
+			"too many open files":          {syscall.EMFILE, nil},
+		} {
+			refuse := func() error { return tt.err }
+			testhook.SmallFile.Store(&refuse)
+			if s := look(64); !slices.Equal(codes(t, s.Conditions), tt.want) || s.Failed != 0 {
+				t.Errorf("%s: State() = %+v with %v, want %v", name, s, s.Conditions, tt.want)
+			}
+			if _, err := d.State(t.Context()); err != nil || d.Read(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }) != nil {
+				t.Errorf("%s: the store no longer reads, %v", name, err)
+			}
+			testhook.SmallFile.Store(nil)
+			if s := look(2); len(s.Conditions) > 0 || !s.FailingSince.IsZero() {
+				t.Errorf("%s: State() with the disk in order again = %+v, want nothing", name, s)
+			}
+		}
+		closed(t, set)
+	})
 }
 
 // Only what SQLite or the disk refuses counts, also when the function has its own word for it.

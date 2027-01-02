@@ -2,6 +2,16 @@
 
 This page lists, newest first, each change of httpclient that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff httpclient/<your version>..httpclient/<new version> -- httpclient/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpclient/v2.0.0-dev.12..httpclient/v2.0.0-dev.14 -- httpclient/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A deadline that comes before the next attempt gives the last failure
+
+`Do`, `GetBytes` and the retrying client no longer sleep towards a deadline they cannot beat. They return the last failure at once, where they waited and returned `context.DeadlineExceeded`. The retrying client hands you the last response, such as the 503, with its body.
+
+1. If a branch or a test of yours expects `context.DeadlineExceeded` after a failed attempt, let it expect that failure. A deadline that ends an attempt while it runs is told as before, and so is a context that somebody cancels.
+2. If a loop of your own calls again as long as `IsTransient(err)` is true, give it a wait of its own: the `RetryAfterHint` of the error where the server asked for one, else `httpclient.Backoff`. The call used to spend the rest of your time by waiting, and now it hands that time back to you. End the loop when its next wait is longer than what is left.
+3. With the retrying client, check `resp.StatusCode` before you read the body. In this case you now get the last response and no error, such as a 503 with its error page, where the deadline was an error. If a loop of yours calls again on such a status, give it a wait as in step 2, above all with an `http.Client.Timeout`, since each call then has a new deadline.
+4. If you run such a call inside `Do` with `WithAttemptTimeout`, a 429 that asks for a longer wait now ends `Do`. The attempt's timeout used to hide it, and `Do` tried again. Add `WithRateLimitRetry` when you want that.
+5. The line of `Do` and `GetBytes` about used up attempts is now written in this case too, and `attempts` is the number that was made.
+
 ## The message of a log line is a name
 
 Each message was a sentence, or began with one. It is a name now, and what the sentence said beyond the name stands in the field `detail`. If a test, an alert or a log query of yours looks for an old message, look for the name. A test that wants an old message to be absent passes without proving anything, so change it too.

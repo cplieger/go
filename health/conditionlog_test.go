@@ -158,10 +158,10 @@ func TestConditionLogRepeats(t *testing.T) {
 	}{
 		{0, full(9, 10), "ERROR began"},
 		{5*time.Minute - 1, full(9, 10), ""},
-		{1, full(8, 10), "INFO stands"},
+		{1, full(8, 10), "ERROR stands"},
 		{4 * time.Minute, full(8, 11), "ERROR changed"},
 		{4 * time.Minute, full(8, 11), ""}, // counted from the change
-		{time.Minute, full(8, 11), "INFO stands"},
+		{time.Minute, full(8, 11), "ERROR stands"},
 	} {
 		c.advance(step.after)
 		l.Record([]Condition{step.c})

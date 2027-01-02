@@ -18,7 +18,7 @@ func BenchmarkParseLevel(b *testing.B) {
 func BenchmarkNewHandler(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		_, _ = NewHandler(Options{Output: io.Discard})
+		_, _, _ = NewHandler(Options{Output: io.Discard})
 	}
 }
 
@@ -55,7 +55,7 @@ func BenchmarkUTCTime(b *testing.B) {
 func BenchmarkEmitRecord(b *testing.B) {
 	for _, f := range emitFormats {
 		b.Run(f.name, func(b *testing.B) {
-			handler, _ := NewHandler(Options{Output: io.Discard, Format: f.format})
+			handler, _, _ := NewHandler(Options{Output: io.Discard, Format: f.format})
 			logger := slog.New(handler)
 
 			b.Run("empty", func(b *testing.B) {
@@ -102,7 +102,7 @@ func BenchmarkEmitRecordWith(b *testing.B) {
 	const width = 10
 	for _, f := range emitFormats {
 		b.Run(f.name, func(b *testing.B) {
-			handler, _ := NewHandler(Options{Output: io.Discard, Format: f.format})
+			handler, _, _ := NewHandler(Options{Output: io.Discard, Format: f.format})
 			logger := slog.New(handler)
 			args := emitAttrs(width)
 			derived := logger.With(args...)
@@ -142,7 +142,7 @@ func BenchmarkEmitBelowLevel(b *testing.B) {
 	args := emitAttrs(10)
 	for _, f := range emitFormats {
 		b.Run(f.name, func(b *testing.B) {
-			handler, _ := NewHandler(Options{Output: io.Discard, Format: f.format, Level: slog.LevelInfo})
+			handler, _, _ := NewHandler(Options{Output: io.Discard, Format: f.format, Level: slog.LevelInfo})
 			logger := slog.New(handler)
 			if logger.Enabled(b.Context(), slog.LevelDebug) {
 				b.Fatal("Logger.Enabled(Debug) = true at level Info, want false: this series must measure a SUPPRESSED call")

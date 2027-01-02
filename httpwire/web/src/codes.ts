@@ -43,6 +43,7 @@ export const WIRE_CODES = [
   "stale_version",
   "store_damaged",
   "store_full",
+  "store_saves_failing",
   "store_unavailable",
   "timeout",
   "too_many_auth_failures",
