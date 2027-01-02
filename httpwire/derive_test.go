@@ -260,6 +260,7 @@ func TestDeriveKeepsAnExplicitMaxBody(t *testing.T) {
 func TestDeriveLeavesItsInputAlone(t *testing.T) {
 	tb := fixtureTable(t)
 	row(tb, "jobs.list").Access.Scope, row(tb, "jobs.list").Access.Or = "read", []string{"edit"}
+	row(tb, "live.stream").Events[0].Readers = httpwire.Access{Class: httpwire.Scoped, Scope: "read", Or: []string{"edit"}}
 	got, err := httpwire.Derive(described(tb), guardCodes)
 	if err != nil {
 		t.Fatal(err)
@@ -276,6 +277,7 @@ func TestDeriveLeavesItsInputAlone(t *testing.T) {
 	row(got, "jobs.start").Reasons["job_running"].Listed[0] = "changed"
 	row(got, "job.get").Changes[0] = "changed"
 	row(got, "jobs.list").Access.Or[0] = "changed"
+	row(got, "live.stream").Events[0].Readers.Or[0] = "changed"
 	if c := row(tb, "jobs.start").Codes[0]; c != "job_running" {
 		t.Errorf("an edit of the derived Codes reached the input: %q", c)
 	}
@@ -287,6 +289,9 @@ func TestDeriveLeavesItsInputAlone(t *testing.T) {
 	}
 	if s := row(tb, "jobs.list").Access.Or[0]; s != "edit" {
 		t.Errorf("an edit of the derived Access reached the input: %q", s)
+	}
+	if s := row(tb, "live.stream").Events[0].Readers.Or[0]; s != "edit" {
+		t.Errorf("an edit of the derived Readers reached the input: %q", s)
 	}
 }
 

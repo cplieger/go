@@ -95,6 +95,14 @@ func TestAccessDocumentFindsWhereDocumentAndGuardDiffer(t *testing.T) {
 			},
 			want: []string{`"items.get": a read key`, `by the scheme "key"`},
 		},
+		"a document that leaves one scope out of security": {
+			edit: func(row string, op map[string]any) {
+				if row == "audit.get" {
+					op["security"] = []any{map[string]any{"session": []string{"admin"}}, map[string]any{"key": []string{"admin"}}, map[string]any{"key": []string{"export"}}}
+				}
+			},
+			want: []string{`"audit.get": an operate key`, `by the scheme "key"`}, only: true,
+		},
 		"a document that states nothing": {
 			edit: func(row string, op map[string]any) {
 				if row == "me.get" {

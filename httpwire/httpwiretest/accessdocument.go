@@ -95,8 +95,9 @@ func (c *checker) agrees(ep *httpwire.Endpoint, op *operation, cr Credential, r 
 	case !ok && why == "":
 		c.t.Errorf("%sthe guard refuses it, and the document lets it in", at)
 	case ok && op.Access.Class != "public" && !c.untyped(scheme) && !slices.ContainsFunc(op.Security, func(s map[string][]string) bool {
-		_, has := s[scheme]
-		return has && len(s) == 1 // two in one object are asked for together
+		roles, has := s[scheme]
+		lacks := slices.ContainsFunc(roles, func(r string) bool { return !slices.Contains(cr.Scopes, r) })
+		return has && len(s) == 1 && !lacks // all that one object names is asked for together
 	}):
 		c.t.Errorf("%sthe guard admits it by the scheme %q, which the document's security does not name as enough", at, scheme)
 	}

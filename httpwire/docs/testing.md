@@ -88,19 +88,19 @@ It fails the test where one of these is not refused with a code of `Guard.Codes`
 A program chooses its credential by your API's document. `httpwiretest.AccessDocument(t, api, creds)` proves that the document states what the guard asks for. `creds` are the credentials of `AccessMatrix`, best one of each kind, and keys that lack a scope your rows name. For each row and credential it compares the guard's decision with `x-access` and `security` in the document that `WithSchema` gave the API. It fails the test, naming the row and the credential:
 
 - where the document lets a credential in that the guard refuses, or the other way round;
-- where the guard admits by a scheme that the row's `security` does not name;
+- where the guard admits by a scheme that the row's `security` does not name, or names only with a scope that the credential lacks;
 - where the document states no `x-access` for a row, so it was not generated from this table.
 
 It asks your guard alone, so no handler of your app runs. `AccessMatrix`, `AccessEnded` and the `Refused` cases of `Contract` prove what the API answers. The rows of an adapter that admits them itself are left out.
 
 ## AccessReads
 
-A write with `If-Match` sends the tag that the read at its path answered. `httpwiretest.AccessReads(t, api)` proves that an API key with the one right for the write may make that read too. It fails the test, naming both rows:
+A write with `If-Match` sends the tag that the read at its path answered. `httpwiretest.AccessReads(t, api)` proves that your table lets an API key with the one right for the write make that read too. It fails the test, naming both rows:
 
 - where the write's `Scope` alone does not open the read. Name it in `Or` of the read's `Access`;
 - where the write takes API keys and the read takes none.
 
-It reads your table alone, and looks at no write that is for persons. A write whose tag comes from another path, such as from a list, needs a case of your own: a key with this one right reads, takes the tag and saves.
+It does not ask your guard: give `AccessMatrix` a key with this right alone for that. It looks at no write that is for persons. A write whose tag comes from another path, such as from a list, needs a case of your own: a key with this one right reads, takes the tag and saves.
 
 ## Sentinels
 

@@ -8,11 +8,11 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// AccessReads proves that an API key with the one right for a write with
-// If-Match may also make the read at its path, which answers the tag that the
-// write has to send. It fails t where that read takes no key, or asks for
+// AccessReads proves that the table lets an API key with the one right for a
+// write with If-Match make the read at its path too, which answers the tag that
+// the write has to send. It fails t where that read takes no key, or asks for
 // another right: name the write's Scope in the read's [httpwire.Access.Or]. It
-// reads the table alone, so no handler runs, and leaves out the rows that an
+// asks no guard, which [AccessMatrix] does, and leaves out the rows that an
 // adapter admits itself.
 func AccessReads(t testing.TB, api *httpwire.API) {
 	t.Helper()

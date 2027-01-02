@@ -282,9 +282,17 @@ func cloneUses(in []AdapterUse, owners map[*Owner]*Owner) []AdapterUse {
 		a.Specs = maps.Clone(a.Specs)
 		a.Endpoints = cloneRows(a.Endpoints, owners)
 		a.Owners = cloneOwners(a.Owners, owners)
-		a.Bindings, a.Topics, a.Events = slices.Clone(a.Bindings), slices.Clone(a.Topics), slices.Clone(a.Events)
+		a.Bindings, a.Topics, a.Events = slices.Clone(a.Bindings), slices.Clone(a.Topics), cloneEvents(a.Events)
 		a.Areas = slices.Clone(a.Areas)
 		u.Adapter = &a
+	}
+	return out
+}
+
+func cloneEvents(in []Event) []Event {
+	out := slices.Clone(in)
+	for i := range out {
+		out[i].Readers = cloneAccess(out[i].Readers)
 	}
 	return out
 }
@@ -308,7 +316,7 @@ func cloneRows(rows []Endpoint, owners map[*Owner]*Owner) []Endpoint {
 		ep.Owners = cloneOwners(ep.Owners, owners)
 		ep.Changes = slices.Clone(ep.Changes)
 		ep.Searches = slices.Clone(ep.Searches)
-		ep.Events = slices.Clone(ep.Events)
+		ep.Events = cloneEvents(ep.Events)
 		ep.PersonActions = slices.Clone(ep.PersonActions)
 		ep.Errors = slices.Clone(ep.Errors)
 		if ep.Reasons != nil {

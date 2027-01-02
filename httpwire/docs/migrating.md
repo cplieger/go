@@ -14,8 +14,8 @@ Nothing changes for a table without `Or`. To use it:
 
 1. Let your guard ask for any one of `a.Scopes()` where it asked for `a.Scope`, in `Admit` and in `MayRead`, and name them all in its refusal. A guard that does not know the field goes on asking for `Scope` alone.
 2. On each read, name the rights that change what this read shows, and no others. `Derive` refuses `Or` on a write and on a `Socket`.
-3. Generate again. The document says all rights of a row in `x-access` and in `security`, so raise the second number of your table's `Version`.
-4. Call `httpwiretest.AccessReads(t, api)` in a test. It finds each write with `If-Match` where an API key with its one right cannot make the read at the same path.
+3. Raise the second number of your table's `Version`, then generate again. The document says all rights of a row in `x-access` and in `security`.
+4. Call `httpwiretest.AccessReads(t, api)` in a test. It finds each write with `If-Match` where your table does not let an API key with its one right make the read at the same path. It does not ask your guard. So give `AccessMatrix` and `AccessDocument` a key with that right alone, and let your `Expect` ask for any one of `row.Access.Scopes()`.
 
 ## A store that cannot write has a code of its own
 
