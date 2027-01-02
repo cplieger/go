@@ -3110,7 +3110,7 @@
     "accounts_unavailable": {
       "no_effect": true,
       "pre_lookup": true,
-      "remediation": "Wait for the server's account store to open, then retry.",
+      "remediation": "Wait for the server's account store to open, then retry. If it stays closed, the server's status or its log says what is wrong.",
       "status": 503
     },
     "arr_failure": {
@@ -3288,7 +3288,7 @@
     },
     "store_unavailable": {
       "no_effect": true,
-      "remediation": "Wait for the server's data store to open, then retry.",
+      "remediation": "Wait for the server's data store to open, then retry. If it stays closed, the server's status or its log says what is wrong.",
       "status": 503
     },
     "unsupported_media_type": {

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="document-digest" content="1c0075a568a9d203">
+<meta name="document-digest" content="9626555017234e22">
 <meta name="generator" content="wiregen">
 <title>Fixture 1.0</title>
 <!-- [html-validate-disable-next no-style-tag] -->
@@ -733,7 +733,7 @@ when it has one</li>
 </thead>
 <tbody>
 <tr><td><code>account_mismatch</code></td><td>409</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Another account is signed in on this server now; reload, then act again as that account or sign in again.</td></tr>
-<tr><td><code>accounts_unavailable</code></td><td>503</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Wait for the server&#39;s account store to open, then retry.</td></tr>
+<tr><td><code>accounts_unavailable</code></td><td>503</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Wait for the server&#39;s account store to open, then retry. If it stays closed, the server&#39;s status or its log says what is wrong.</td></tr>
 <tr><td><code>arr_failure</code></td><td>502</td><td>yes</td><td>no</td><td></td><td><a href="#shapeEnvelopeArrFailure"><code>Envelope.arr_failure</code></a></td><td>Check the media server the detail names, then retry.</td></tr>
 <tr><td><code>auth_forbidden</code></td><td>403</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use a key with the scope this needs.</td></tr>
 <tr><td><code>auth_https_required</code></td><td>403</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend the request over HTTPS.</td></tr>
@@ -765,7 +765,7 @@ when it has one</li>
 <tr><td><code>note_missing</code></td><td>404</td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Read the note list again; this note is gone.</td></tr>
 <tr><td><code>outcome_unknown</code></td><td>502</td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>The request may have run. Read its result before you send it again.</td></tr>
 <tr><td><code>rate_limited</code></td><td>429</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Wait for the Retry-After delay, then retry.</td></tr>
-<tr><td><code>store_unavailable</code></td><td>503</td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Wait for the server&#39;s data store to open, then retry.</td></tr>
+<tr><td><code>store_unavailable</code></td><td>503</td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Wait for the server&#39;s data store to open, then retry. If it stays closed, the server&#39;s status or its log says what is wrong.</td></tr>
 <tr><td><code>unsupported_media_type</code></td><td>415</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Send the body as JSON, with Content-Type: application/json.</td></tr>
 <tr><td><code>upgrade_required</code></td><td>400</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Install the client release the message names.</td></tr>
 <tr><td><code>wire_mismatch</code></td><td>409</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Reload the page, or update the program: it was built for a version of the API this server does not have.</td></tr>

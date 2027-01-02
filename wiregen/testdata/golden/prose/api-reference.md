@@ -633,7 +633,7 @@ Every error code
 | Code | Status | No effect | Before lookup | Adapter | Body | Remediation |
 | --- | --- | --- | --- | --- | --- | --- |
 | `account_mismatch` | 409 | yes | yes | | [the error envelope](#the-error-envelope) | Another account is signed in on this server now; reload, then act again as that account or sign in again. |
-| `accounts_unavailable` | 503 | yes | yes | | [the error envelope](#the-error-envelope) | Wait for the server's account store to open, then retry. |
+| `accounts_unavailable` | 503 | yes | yes | | [the error envelope](#the-error-envelope) | Wait for the server's account store to open, then retry. If it stays closed, the server's status or its log says what is wrong. |
 | `arr_failure` | 502 | yes | no | | [`Envelope.arr_failure`](#shape-envelopearr_failure) | Check the media server the detail names, then retry. |
 | `auth_forbidden` | 403 | yes | yes | | [the error envelope](#the-error-envelope) | Use a key with the scope this needs. |
 | `auth_https_required` | 403 | yes | yes | | [the error envelope](#the-error-envelope) | Resend the request over HTTPS. |
@@ -665,7 +665,7 @@ Every error code
 | `note_missing` | 404 | no | no | | [the error envelope](#the-error-envelope) | Read the note list again; this note is gone. |
 | `outcome_unknown` | 502 | no | no | | [the error envelope](#the-error-envelope) | The request may have run. Read its result before you send it again. |
 | `rate_limited` | 429 | yes | yes | | [the error envelope](#the-error-envelope) | Wait for the Retry-After delay, then retry. |
-| `store_unavailable` | 503 | yes | no | | [the error envelope](#the-error-envelope) | Wait for the server's data store to open, then retry. |
+| `store_unavailable` | 503 | yes | no | | [the error envelope](#the-error-envelope) | Wait for the server's data store to open, then retry. If it stays closed, the server's status or its log says what is wrong. |
 | `unsupported_media_type` | 415 | yes | yes | | [the error envelope](#the-error-envelope) | Send the body as JSON, with Content-Type\: application/json. |
 | `upgrade_required` | 400 | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
 | `wire_mismatch` | 409 | yes | yes | | [the error envelope](#the-error-envelope) | Reload the page, or update the program\: it was built for a version of the API this server does not have. |

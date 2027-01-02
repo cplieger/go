@@ -664,11 +664,11 @@ export const ERROR_CODES = {
   "idempotency_in_flight": { status: 409, remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer.", noEffect: true, preLookup: false },
   "idempotency_store_full": { status: 503, remediation: "Retry after earlier requests on this account finish.", noEffect: true, preLookup: true },
   "idempotency_credential_changed": { status: 409, remediation: "This key's request was made under an earlier sign-in and was answered there. Check whether the action happened before doing it again.", noEffect: true, preLookup: false },
-  "store_unavailable": { status: 503, remediation: "Wait for the server's data store to open, then retry.", noEffect: true, preLookup: false },
+  "store_unavailable": { status: 503, remediation: "Wait for the server's data store to open, then retry. If it stays closed, the server's status or its log says what is wrong.", noEffect: true, preLookup: false },
   "outcome_unknown": { status: 502, remediation: "The request may have run. Read its result before you send it again.", noEffect: false, preLookup: false },
   "wire_mismatch": { status: 409, remediation: "Reload the page, or update the program: it was built for a version of the API this server does not have.", noEffect: true, preLookup: true },
   "bad_query": { status: 400, remediation: "Fix the query parameters as the fields describe, then resend the request.", noEffect: true, preLookup: false },
-  "accounts_unavailable": { status: 503, remediation: "Wait for the server's account store to open, then retry.", noEffect: true, preLookup: true },
+  "accounts_unavailable": { status: 503, remediation: "Wait for the server's account store to open, then retry. If it stays closed, the server's status or its log says what is wrong.", noEffect: true, preLookup: true },
   "note_missing": { status: 404, remediation: "Read the note list again; this note is gone.", noEffect: false, preLookup: false },
 } as const;
 
