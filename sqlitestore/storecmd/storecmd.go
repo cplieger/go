@@ -462,7 +462,7 @@ func mayNot(app string, err error) string {
 	if errors.Is(err, backup.ErrNoAccess) {
 		return fmt.Sprintf("this backup is there, and user %d may not read it. Nothing was changed. On the host, give that user the file, then take it back.", os.Getuid())
 	}
-	return "the system does not let this command read or write there. Run it as the user " + app + " runs as. docker compose run does that."
+	return fmt.Sprintf("user %d, whom this command runs as, cannot read or write there. Run it as the user %s runs as. docker compose run does that. If it is that user already, the files belong to another one. %s", os.Getuid(), app, giveIt)
 }
 
 const giveIt = "On the host, give that user the data folder and everything in it."

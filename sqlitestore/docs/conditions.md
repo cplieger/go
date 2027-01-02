@@ -64,7 +64,7 @@ The `reason` of `store_unreadable` decides what helps, so give each its own word
 | `copied` | `store confirm FILE` when the log of the file lies beside it, as after a person has moved or copied both here. Else a backup |
 | `log_missing` | the very log that was there, back beside the file, when somebody still has it. An older one undoes newer saves, and nothing shows it. `store confirm FILE --without-log` when a person has opened the file with another SQLite program, which carries the log into it. Else a backup |
 | `next_start` | a restart: the file could not be read for a moment and has missed the update |
-| `no_access` | the right to read the file, for the user that your app runs as. The data is as it was |
+| `no_access` | the right to read and write the file, its log and its folder, for the user that your app runs as. So it is after a person has copied them as root. Your app has changed nothing in it |
 | `full` | room on the disk. The data is as it was, so no backup is needed |
 | `read_only` | a folder that your app can write to: it is mounted read-only, or its disk has failed |
 | `other` | the log of your app, which has the error |

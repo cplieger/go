@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -76,14 +77,34 @@ func TestAsked_whatTheDiskSays(t *testing.T) {
 	for name, tt := range map[string]struct {
 		disk error
 		want health.Text
-	}{"full": {syscall.ENOSPC, "full"}, "read-only": {syscall.EROFS, "read_only"}, "in order": {nil, "other"}} {
+	}{"full": {syscall.ENOSPC, "full"}, "read-only": {syscall.EROFS, "read_only"}, "of another user": {syscall.EACCES, "no_access"}, "in order": {nil, "other"}} {
 		says := func() error { return tt.disk }
 		testhook.SmallFile.Store(&says)
-		if got := set.asked(refused); reason(got) != tt.want || !errors.Is(got, refused) {
+		if got := set.asked(set.path("app"), refused); reason(got) != tt.want || !errors.Is(got, refused) {
 			t.Errorf("a disk that is %s: %v with the reason %q, want %q", name, got, reason(got), tt.want)
 		}
 	}
-	if got := set.asked(ErrMissing); got != ErrMissing { //nolint:errorlint // it is not touched
+	if got := set.asked(set.path("app"), ErrMissing); got != ErrMissing { //nolint:errorlint // it is not touched
 		t.Errorf("asked(%v) = %v", ErrMissing, got)
+	}
+	if os.Geteuid() == 0 {
+		return // who may write to everything
+	}
+	testhook.SmallFile.Store(nil)
+	p := set.path("app")
+	for _, of := range []string{p, walOf(p), filepath.Dir(p)} {
+		st, err := os.Stat(of)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(of, st.Mode()&^0o222); err != nil {
+			t.Fatal(err)
+		}
+		if got := set.asked(p, refused); reason(got) != "no_access" || !errors.Is(got, refused) {
+			t.Errorf("%s can only be read: %v with the reason %q, want no_access", filepath.Base(of), got, reason(got))
+		}
+		if err := os.Chmod(of, st.Mode()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

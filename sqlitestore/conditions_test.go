@@ -90,8 +90,12 @@ func TestSet_conditions(t *testing.T) {
 		"missing":   os.Remove,
 		"log_alone": func(p string) error { return errors.Join(os.Remove(p), os.WriteFile(p+"-wal", []byte("saves"), 0o600)) },
 		"other":     func(p string) error { return errors.Join(os.Remove(p), os.Symlink(p, p)) }, // it leads to itself
+		"no_access": func(p string) error { return os.Chmod(p, 0o400) },                          // SQLite opens it, and the first write is refused
 	} {
 		t.Run(reason, func(t *testing.T) {
+			if reason == "no_access" && os.Geteuid() == 0 {
+				t.Skip("root may write to every file")
+			}
 			c := config(t, file("notes", people[0]), file("people", people...))
 			s := create(t, c)
 			if all, unasked, err := s.Conditions(t.Context()); all != nil || unasked != nil || err != nil {

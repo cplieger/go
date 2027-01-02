@@ -79,8 +79,8 @@ const MemoryPerFile = (readerCount + 2) * 4 << 20
 
 // open opens one file. judge is false for a file that is only made whole.
 func (s *Set) open(ctx context.Context, f File, judge bool) (_ *DB, err error) {
-	defer func() { err = s.asked(err) }()
 	p := s.path(f.Name)
+	defer func() { err = s.asked(p, err) }()
 	if here, e := exists(p); e != nil {
 		return nil, e
 	} else if !here {
@@ -124,18 +124,35 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (_ *DB, err error) {
 }
 
 // asked says of an error what the disk itself has to say. For SQLite a full disk is an I/O error
-// while it opens a file, and a person would take that for damage.
-func (s *Set) asked(err error) error {
+// while it opens a file, and a person would take that for damage. Nor does it tell a file that
+// belongs to another user, as after a copy made by root, from one that nobody can write to.
+func (s *Set) asked(p string, err error) error {
 	if errors.Is(err, ErrDamaged) || !slices.Contains([]int{lib.SQLITE_IOERR, lib.SQLITE_CANTOPEN, lib.SQLITE_READONLY}, code(err)) {
 		return err
 	}
-	switch e := tryfile.Write(s.in("open.try")); {
+	e := inOrder(
+		func() error { return mayWrite(p) },
+		func() error { return mayWrite(walOf(p)) },
+		func() error { return tryfile.Write(s.in("open.try")) },
+	)
+	switch {
 	case errors.Is(e, unix.ENOSPC), errors.Is(e, unix.EDQUOT):
 		return fmt.Errorf("%w: %w", ErrFull, err)
 	case errors.Is(e, unix.EROFS):
 		return fmt.Errorf("%w: %w", unix.EROFS, err)
+	case errors.Is(e, fs.ErrPermission):
+		return fmt.Errorf("%w: %w", fs.ErrPermission, err)
 	}
 	return err
+}
+
+// mayWrite asks the system whether the app may read and write a file. One that is not there is no
+// question of rights.
+func mayWrite(p string) error {
+	if err := unix.Faccessat(unix.AT_FDCWD, p, unix.R_OK|unix.W_OK, unix.AT_EACCESS); !absent(err) {
+		return err
+	}
+	return nil
 }
 
 // gone says whether a missing file has left its log.
