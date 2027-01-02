@@ -20,6 +20,8 @@ The guarantee covers these three functions and nothing else this package writes:
 
 ## Client IP
 
+An app that opens its ports with [`OpenPorts`](listener.md#opening-it) asks `ports.Visitor(r)` and needs nothing of this.
+
 `ResolveClient(r, trusted...)` resolves the client address against the trusted proxy prefixes, a `[]netip.Prefix`, and says where the answer came from.
 
 With no trusted prefixes, or when the direct peer is outside them, it ignores `X-Forwarded-For` and answers the host of `r.RemoteAddr`. That is the TCP peer, which a client cannot spoof at this layer.
