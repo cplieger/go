@@ -288,7 +288,7 @@ func TestRun_noStopWhileTheKeyFileIsGone(t *testing.T) {
 	store(t, c, storecmd.Failed, "notes is running. Stop it first.", "restore", name)
 	store(t, c, storecmd.Done, "Stop notes before", "help")
 	gone = true
-	store(t, c, storecmd.Failed, "Do not stop it", "restore", name)
+	store(t, c, storecmd.Failed, "a stop would lose it: put the file back first. If it says that the file was missing at its start, stop it.", "restore", name)
 	store(t, c, storecmd.Done, "put the file back before you stop it", "help")
 	if err := s.Close(t.Context()); err != nil {
 		t.Fatal(err)

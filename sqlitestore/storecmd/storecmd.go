@@ -149,7 +149,7 @@ func (r *run) say(format string, args ...any) { fmt.Fprintf(r.out, format+"\n", 
 
 func (r *run) help() {
 	if r.keyGone() {
-		r.say("The file with the key of %s is not in its place. If %[1]s is running, it alone still has the key: put the file back before you stop it.\n", r.app)
+		r.say("The file with the key of %s is not in its place. If %[1]s is running and had the key when it started, it alone still has it: put the file back before you stop it.\n", r.app)
 	} else {
 		r.say("Stop %s before you use these commands.\n", r.app)
 	}
@@ -421,7 +421,7 @@ func (r *run) keyGone() bool { return r.c.KeyGone != nil && r.c.KeyGone() }
 // running is for a command that has found the app running.
 func (r *run) running() string {
 	if r.keyGone() {
-		return r.app + " is running, and the file with its key is not in its place. Do not stop it: it alone still has the key, and a stop would lose it. Put the file back first. Nothing was changed."
+		return r.app + " is running, and the file with its key is not in its place. If it had the key when it started, it alone still has it, and a stop would lose it: put the file back first. If it says that the file was missing at its start, stop it. Nothing was changed."
 	}
 	return r.app + " is running. Stop it first."
 }
