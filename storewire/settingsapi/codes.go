@@ -30,7 +30,7 @@ const (
 	// caller lacks a right. The reason names it.
 	CodeRightMissing errcode.Code = "right_missing"
 	// CodeNoKey: a save has a secret, and the app runs without a key it can use, so it cannot
-	// seal it: its key file is missing, or is there and does not open.
+	// seal it: its key file is missing, does not open, or has a key that is not the store's.
 	CodeNoKey errcode.Code = "secret_without_key"
 )
 
