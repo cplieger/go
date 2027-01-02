@@ -69,7 +69,8 @@ type Template struct {
 	// Name, Help and Link are for the page: Link is an https address of the
 	// service's own page, or empty.
 	Name, Help, Link string
-	// Own reports that the file lies in the app's folder.
+	// Own reports that the file lies in the folder of whoever runs the app, and did not come
+	// with it.
 	Own bool
 	// open says that the parts of the request are fields too.
 	open bool

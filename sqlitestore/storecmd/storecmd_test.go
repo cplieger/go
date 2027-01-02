@@ -228,6 +228,41 @@ func TestRun_theShareIsGone(t *testing.T) {
 	store(t, c, storecmd.Usage, "backups does not take one of these options. Write it as: notes store backups [--from=FOLDER]", "backups", "--from=")
 }
 
+// The disk with the data is gone, and the backups are on a stick. The app says "store backups lists
+// the backups", and that has to be true.
+func TestRun_listsWhatOtherFoldersHave(t *testing.T) {
+	c := config(t)
+	mounts := filepath.Join(filepath.Dir(c.Dir), "mounted")
+	usb := filepath.Join(mounts, "my book")
+	if err := errors.Join(os.MkdirAll(usb, 0o700), os.Mkdir(filepath.Join(mounts, "empty"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	c.Store.Signs = []string{filepath.Join(mounts, "*", "notes-*.db")}
+	with(t, c, sqlitestore.Create, "a")
+	name := first(store(t, c, storecmd.Done, "", "backup"))[0]
+	store(t, c, storecmd.Done, name, "backups")
+	if out := store(t, c, storecmd.Done, "", "backups"); strings.Contains(out, "--from") {
+		t.Errorf("with backups in its own folder the command speaks of others: %s", out)
+	}
+	all, err := filepath.Glob(filepath.Join(c.Dir, "*.db"))
+	if err != nil || len(all) != 2 {
+		t.Fatalf("there are %v, %v, want two backups", all, err)
+	}
+	for _, p := range all {
+		if err := os.Rename(p, filepath.Join(usb, filepath.Base(p))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.RemoveAll(c.Store.Dir); err != nil {
+		t.Fatal(err)
+	}
+	out := store(t, c, storecmd.Done, "In "+usb+". To take one back, add '--from="+usb+"':\n"+name, "backups")
+	if strings.Contains(out, "empty") {
+		t.Errorf("a folder without backups is named: %s", out)
+	}
+	store(t, c, storecmd.Done, "Taken back", "restore", name, "--from="+usb)
+}
+
 func TestRun_otherVersions(t *testing.T) {
 	c := config(t)
 	with(t, c, sqlitestore.Create, "a")
@@ -275,8 +310,8 @@ func TestRun_onlyTheLogIsLeft(t *testing.T) {
 	if err := errors.Join(os.Remove(filepath.Join(c.Store.Dir, "notes.db")), os.WriteFile(log, []byte("saves"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	store(t, c, storecmd.Failed, "Put the file back there.", "check")
-	store(t, c, storecmd.Failed, "Put the file back there.", "reset", "notes")
+	store(t, c, storecmd.Failed, "Put the very file back that was there", "check")
+	store(t, c, storecmd.Failed, "Put the very file back that was there", "reset", "notes")
 	if b, err := os.ReadFile(log); err != nil || string(b) != "saves" {
 		t.Errorf("the log is %q, %v", b, err)
 	}
@@ -350,9 +385,49 @@ func TestExplain(t *testing.T) {
 			t.Errorf("Explain(%v) = %q", err, got)
 		}
 	}
+	if got := storecmd.Explain("notes", sqlitestore.ErrExists); !strings.Contains(got, "store backups lists what can come back") || !strings.Contains(got, "store reset FILE") {
+		t.Errorf("Explain(%v) = %q", sqlitestore.ErrExists, got)
+	}
+	// A second server with the same share finds the backups of the first one.
+	if got := storecmd.Explain("notes", sqlitestore.ErrLost); !strings.Contains(got, "only when no other one uses them: move the folder") {
+		t.Errorf("Explain(%v) = %q", sqlitestore.ErrLost, got)
+	}
 	other := errors.New("of somebody else")
 	if got := storecmd.Explain("notes", other); got != other.Error() {
 		t.Errorf("Explain(%v) = %q", other, got)
+	}
+}
+
+// Somebody has brought the backups to a new server with sudo, so the copies belong to root. They are
+// as good as before, and a person has to hear what to do.
+func TestRun_aCopyMadeByRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	name := first(store(t, c, storecmd.Done, "", "backup"))[0]
+	p := filepath.Join(c.Dir, name)
+	if err := os.Chmod(p, 0); err != nil {
+		t.Fatal(err)
+	}
+	me := strconv.Itoa(os.Getuid())
+	store(t, c, storecmd.Done, name+"  ", "backups")
+	store(t, c, storecmd.Done, "cannot be taken back yet: user "+me+" may not read it", "backups")
+	store(t, c, storecmd.Failed, "user "+me+" may not read it. Nothing was changed. On the host, give that user the file", "restore", name)
+	if err := os.Chmod(p, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store(t, c, storecmd.Done, "Taken back", "restore", name)
+
+	closed := filepath.Join(filepath.Dir(c.Dir), "closed")
+	if err := errors.Join(os.Mkdir(closed, 0), os.RemoveAll(c.Store.Dir), os.RemoveAll(c.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	c.Store.Signs = []string{filepath.Join(closed, "notes-*.db")}
+	_, err := sqlitestore.Create(t.Context(), c.Store)
+	if got := storecmd.Explain("notes", err); !strings.Contains(got, "user "+me+", who may not look into "+closed) || strings.Contains(got, "data folder") {
+		t.Errorf("Explain(%v) = %q", err, got)
 	}
 }
 

@@ -1151,6 +1151,33 @@ func TestAStoreIsLost(t *testing.T) {
 	}
 }
 
+// The data is lost, and its backups are there. Until somebody has said how to go on, none of the
+// empty store is put on top of them, and whoever asks for one reads why.
+func TestNoBackupBeforeSomebodyHasChosenAfterALoss(t *testing.T) {
+	a := newApp(t)
+	a.made(t)
+	if err := a.set.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(a.root, "live")); err != nil {
+		t.Fatal(err)
+	}
+	a.set = nil
+	a.start(t, sqlitestore.CreateAnew)
+	if !a.set.Lost() {
+		t.Fatal("the store does not know that there was one before it")
+	}
+	if v := a.ended(t, as[backupapi.Attempt](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/make", "")).Attempt); v.Failed != backupapi.TroubleLost || len(a.runs(t)) != 1 {
+		t.Errorf("the attempt: %+v, and there are %d backups, want it refused and the one of before", v, len(a.runs(t)))
+	}
+	if err := a.set.StartFresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if a.made(t); len(a.runs(t)) != 2 {
+		t.Errorf("after a fresh start there are %d backups, want 2", len(a.runs(t)))
+	}
+}
+
 // One file is damaged. Its backups are of this server all the same, and nobody is told that
 // they belong to another.
 func TestADamagedFileKeepsItsBackups(t *testing.T) {

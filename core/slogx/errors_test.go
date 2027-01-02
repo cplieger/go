@@ -11,7 +11,7 @@ import (
 
 func TestOptions_Errors(t *testing.T) {
 	var got []string
-	h, level := slogx.NewHandler(slogx.Options{
+	h, level, _ := slogx.NewHandler(slogx.Options{
 		Output: io.Discard, Errors: func(event string) { got = append(got, event) }, Cause: func(error) string { return "refused" },
 	})
 	log := slog.New(h)

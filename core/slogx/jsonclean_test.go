@@ -27,7 +27,7 @@ func TestJSONLineShowsNothingATerminalObeys(t *testing.T) {
 		"several":                        "\u202e\u202dx\u0085",
 	} {
 		var buf bytes.Buffer
-		h, _ := NewHandler(Options{Output: &buf, Format: JSON})
+		h, _, _ := NewHandler(Options{Output: &buf, Format: JSON})
 		slog.New(h).Info(in, "k"+in, in, slog.Group("g", "v", in))
 		line := buf.String()
 		if strings.ContainsFunc(strings.TrimSuffix(line, "\n"), func(r rune) bool { return !unicode.IsPrint(r) }) {
@@ -69,7 +69,7 @@ func FuzzPrintableJSON_readsBackTheSame(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, s string) {
 		var buf bytes.Buffer
-		h, _ := NewHandler(Options{Output: &buf, Format: JSON})
+		h, _, _ := NewHandler(Options{Output: &buf, Format: JSON})
 		slog.New(h).Info("m", "k", s)
 		var back struct{ K string }
 		if err := json.Unmarshal(buf.Bytes(), &back); err != nil {

@@ -19,6 +19,9 @@ backups, err := backup.New(backup.Config{
 	Store: config, App: "notes", Dir: "/data/backups",
 	Open:    func() *sqlitestore.Set { return app.store() },
 	Changed: func() { calls.Changed() },              // tells the open pages
+	KeepAll: app.nobodyCanSignIn,                     // then none is removed
+	// The command "store restore" ends with the settings that count then.
+	Settings: map[string]*settings.Settings{"app": sections},
 })
 calls, err = backupapi.New(backupapi.Config{
 	Backups: backups, Store: config, Open: func() *sqlitestore.Set { return app.store() },
@@ -58,7 +61,7 @@ go backups.Nights(ctx, calls.Night)
 An app that has lost its data and begins with an empty store beside its backups looks like a new one to everybody. So two things ask before there is a new store:
 
 - **`calls.Found` looks for backups,** also in each folder that is mounted below `Place`. It finds the ones on your share when the whole data folder is new.
-- **`Create` answers `ErrLost` when the key of your app is still there,** or a backup beside the live folder. Name the file with the key in `Config.Signs`, and `Dir` when it is another folder than `backups` there. Make a new key only after `Create`, or the first start of all takes it for one from before.
+- **`Create` answers `ErrLost` when the key of your app is still there,** or a backup beside the live folder. Name the file with the key in `Config.Signs`, `Dir` when it is another folder than `backups` there, and with a star the folders that are mounted below `Place`: `/backups/notes-*.db` and `/backups/*/notes-*.db`. Make a new key only after `Create`, or the first start of all takes it for one from before.
 
 `storecmd.Explain` says which command brings the data back. `--from=FOLDER` names a folder that a person has mounted.
 
@@ -85,6 +88,10 @@ When this version of your app cannot read a saved number any more, such as after
 **After a save with fewer, all backups stay for a day.** Whoever has typed 3 in place of 30 sets it right and has lost none. Whoever needs the room at once deletes single backups by hand, so say that where your page warns of a full disk.
 
 No backup is removed either before somebody has [confirmed the settings](settings.md#settings-that-nobody-has-looked-at). Somebody keeps 30 backups, the store is damaged, and they bring the newest backup back. The number belongs to the installation, so it is only offered then, and the start value 7 would remove the other 23 at the next run. After the yes they stay for one more day.
+
+And none goes by the numbers while nobody can sign in, if your app says so with `KeepAll` of its `backup.Config`. Say true while the accounts are lost or cannot be read, and while the key file is missing, since a second factor does not work then. A script with an API key can still make backups on such a day, and would push the older ones out. `KeepAll` is asked before each removal. After it says false again, the next run removes at once what is beyond the number. So go on saying true for 24 hours after people can sign in again.
+
+Write that down, or a restart forgets it: in the file of your store that has the settings, that nobody can sign in, and later the moment from which they can again. Most often a restart ends the trouble, as when somebody puts the key file back. So a start that finds the note and no trouble any more writes the moment down then, once, and the hours count from there. A start that finds no note begins no hours, or a container that starts anew every night would remove no backup at all.
 
 Give `Settings` to everybody who has `Restore`, or somebody who brings a backup back cannot choose the folder it lies in.
 
@@ -194,8 +201,8 @@ The scheme stands among the `Schemes` of your table, with the header that carrie
 - **Only the setup has this scheme.** `New` refuses one that `Read`, `Make`, `Settings` or `Restore` has too, and does not know the other rows of your app. Somebody's own key or sign-in must not open these calls.
 - **Your guard refuses this scheme as soon as the app has an owner.**
 
-1. The app makes its new, empty store and shows its setup. Where the start above ends because there was a store, or on `ErrSilent` because a folder with backups does not answer, it calls `CreateAnew` in place of `Create`. As long as there is no owner, leave `Nights` out, ask `calls.Found` at every start, and let the setup say first that backups are there, or that a folder does not answer.
-2. The page asks for the code, then "fresh" or "from a backup".
+1. The app makes its new, empty store and shows its setup. Where the start above ends because there was a store, or on `ErrSilent` because a folder with backups does not answer, it calls `CreateAnew` in place of `Create`. As long as there is no owner, ask `calls.Found` and `store.Lost()` at every start, and let the setup say first that backups are there, or that a folder does not answer. The store remembers that it was begun anew after a loss, also over a restart, and makes no backup until the person has chosen. An attempt by hand ends with `store_lost` in `failed`. Else one of the empty store would stand above those they choose from.
+2. The page asks for the code, then "fresh" or "from a backup". For "fresh" call `store.StartFresh(ctx)`, and the nights begin. A restore needs no such call.
 3. For a backup it shows the folders, moves to the chosen one, lists what is there and sends the restore. The backups are of another store, so `other_store` stands in their `asks`.
 4. The app starts again with the data of the backup. If your setup keeps its code in the store, the old one is gone and the command prints a new one. Say so before the person presses the button.
 5. The page asks `backups.setup.state` with the code it has until `change` has its `wish` and an `ended`. With `refused`, nothing has changed, and the word says why. If the code itself is refused, the data is another by now: ask for the new code, and read the state with that.

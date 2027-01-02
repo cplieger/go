@@ -93,6 +93,9 @@ const (
 	// CodeStoreDamaged is a handler's answer when its data store cannot be
 	// read, so only a backup helps.
 	CodeStoreDamaged errcode.Code = "store_damaged"
+	// CodeStoreSavesFailing is a handler's answer when its data store cannot
+	// write: the disk is failing, gone or read-only, or the folder is closed to it.
+	CodeStoreSavesFailing errcode.Code = "store_saves_failing"
 	// CodeAccountsUnavailable answers while the account store is not open.
 	CodeAccountsUnavailable errcode.Code = "accounts_unavailable"
 	// CodeSealingKeyUnavailable answers a row that seals while the sealing
@@ -193,10 +196,11 @@ var libraryCodes = map[errcode.Code]errcode.Spec{
 	CodeIdempotencyStoreFull:         {Status: http.StatusServiceUnavailable, Remediation: "Retry after earlier requests on this account finish.", NoEffect: true},
 	CodeUpgradeRequired:              {Status: http.StatusBadRequest, Remediation: "Install the client release the message names.", NoEffect: true},
 	CodeHeldLimit:                    {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request or stream to end, then retry.", NoEffect: true},
-	CodePersonRequired:               {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session; an API key cannot.", NoEffect: true},
+	CodePersonRequired:               {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session. An API key cannot, unless the message says that it needs a right for it.", NoEffect: true},
 	CodeStoreUnavailable:             {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
 	CodeStoreFull:                    {Status: http.StatusInsufficientStorage, Remediation: "The disk with the server's data is full. Free some space on it, then send the request again.", NoEffect: true},
 	CodeStoreDamaged:                 {Status: http.StatusServiceUnavailable, Remediation: "The server cannot read its data. Restore a backup, then send the request again.", NoEffect: true},
+	CodeStoreSavesFailing:            {Status: http.StatusServiceUnavailable, Remediation: "The server cannot write its data. Check that the disk is connected and not failing, and that the server may write to the folder with its data. Put that right, then send the request again. If the error stays, restart the server.", NoEffect: true},
 	CodeAccountsUnavailable:          {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's account store to open, then retry.", NoEffect: true},
 	CodeSealingKeyUnavailable:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's sealing key to load, then retry.", NoEffect: true},
 	CodeWebsocketRequired:            {Status: http.StatusUpgradeRequired, Remediation: "Open a WebSocket at this address, over HTTP/1.1.", NoEffect: true},

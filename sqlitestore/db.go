@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/sqlitestore/internal/testhook"
+	"github.com/cplieger/go/sqlitestore/internal/tryfile"
+	"golang.org/x/sys/unix"
 	lib "modernc.org/sqlite/lib"
 )
 
@@ -41,6 +43,7 @@ type DB struct {
 	unsaid  []func()      // for the log
 	n       counts
 	trial   *time.Timer          // the store's own try, while the disk refuses saves
+	tried   time.Time            // when the store has last written its small file
 	max     int64                // the limit of the file
 	soft    int64                // that of the app
 	damaged time.Time            // since when, by the last check
@@ -75,10 +78,11 @@ const (
 const MemoryPerFile = (readerCount + 2) * 4 << 20
 
 // open opens one file. judge is false for a file that is only made whole.
-func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
+func (s *Set) open(ctx context.Context, f File, judge bool) (_ *DB, err error) {
+	defer func() { err = s.asked(err) }()
 	p := s.path(f.Name)
-	if here, err := exists(p); err != nil {
-		return nil, err
+	if here, e := exists(p); e != nil {
+		return nil, e
 	} else if !here {
 		return nil, gone(p)
 	}
@@ -88,7 +92,9 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	}
 	log := freshLog
 	if mark == 0 {
-		log = dropLog
+		log = func(p string) error {
+			return inOrder(func() error { return s.setAside(f.Name) }, func() error { return dropLog(p) })
+		}
 	}
 	err = inOrder(
 		func() error { return log(p) },
@@ -98,7 +104,7 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &DB{name: f.Name, set: s, path: p, dir: s.c.Dir, parts: f.Parts, gone: f.Gone, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan *conn, readerCount), stopped: make(chan struct{}), closing: make(chan struct{}), epoch: newEpoch(), since: map[string]time.Time{}, uses: map[*use]struct{}{}}
+	d := &DB{name: f.Name, set: s, path: p, dir: s.c.Dir, parts: f.Parts, gone: f.Gone, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan *conn, readerCount), stopped: make(chan struct{}), closing: make(chan struct{}), epoch: newEpoch(), since: map[string]time.Time{}, uses: map[*use]struct{}{}, tried: time.Now()}
 	if d.w, err = openConn(ctx, p, writing); err != nil {
 		return nil, err
 	}
@@ -115,6 +121,21 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 		return nil, errors.Join(err, d.shut(context.WithoutCancel(ctx)))
 	}
 	return d, nil
+}
+
+// asked says of an error what the disk itself has to say. For SQLite a full disk is an I/O error
+// while it opens a file, and a person would take that for damage.
+func (s *Set) asked(err error) error {
+	if errors.Is(err, ErrDamaged) || !slices.Contains([]int{lib.SQLITE_IOERR, lib.SQLITE_CANTOPEN, lib.SQLITE_READONLY}, code(err)) {
+		return err
+	}
+	switch e := tryfile.Write(s.in("open.try")); {
+	case errors.Is(e, unix.ENOSPC), errors.Is(e, unix.EDQUOT):
+		return fmt.Errorf("%w: %w", ErrFull, err)
+	case errors.Is(e, unix.EROFS):
+		return fmt.Errorf("%w: %w", unix.EROFS, err)
+	}
+	return err
 }
 
 // gone says whether a missing file has left its log.
@@ -360,7 +381,7 @@ func (d *DB) written() (rows int64) {
 }
 
 func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) error {
-	tx, committing, hooks := &Tx{c: d.w, epoch: d.epoch}, false, testhook.For(d)
+	tx, committing, hooks := &Tx{c: d.w, epoch: d.epoch, saves: true}, false, testhook.For(d)
 	// Runs after a panic or runtime.Goexit in fn too, and the panic goes on.
 	defer func() {
 		if !committing {
@@ -369,7 +390,7 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 			_ = d.takeBack() // what it finds stops the file, and the save has failed anyway
 		}
 	}()
-	if d.refusal = known(d.w.do(ctx, "begin immediate")); d.refusal != nil {
+	if d.refusal = unsaved(d.w.do(ctx, "begin immediate")); d.refusal != nil {
 		return d.refusal
 	}
 	d.w.app.Store(true)
@@ -423,7 +444,18 @@ func (d *DB) mayEnd(before func() error) error {
 			return err
 		}
 	}
-	return d.inPlace()
+	return inOrder(d.inPlace, d.writable)
+}
+
+// writable is [ErrDisk] on a file system that can only be read by now: Linux turns one so after an
+// error of the disk. SQLite finds it in the middle of a commit, and then nobody would know how
+// that has ended.
+func (d *DB) writable() error {
+	var s unix.Statfs_t
+	if testhook.ReadOnly.Load() || unix.Statfs(d.path, &s) == nil && s.Flags&unix.ST_RDONLY != 0 {
+		return fmt.Errorf("%w: it can only be read now", ErrDisk)
+	}
+	return nil
 }
 
 // takeBack ends the transaction. SQLite has done so by itself after some errors.

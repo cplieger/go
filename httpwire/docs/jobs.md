@@ -14,11 +14,11 @@ Give the job `httpwire.Detached(ctx)`, where `ctx` is that of the call that star
 | --- | --- | --- |
 | `jobs.list` | `GET /jobs` | The queued, running and recently ended jobs, a page at a time |
 | `jobs.get` | `GET /jobs/{id}` | One job: its state, its progress, and how it ended |
-| `jobs.history` | `GET /jobs/history` | The ended jobs, newest first. Leave it out if you keep none, or if your activity log shows them |
+| `ended_jobs.list` | `GET /ended-jobs` | The ended jobs, newest first, a page at a time. Leave it out if you keep none, or if your activity log shows them |
 | `jobs.cancel` | `POST /jobs/{id}/cancel` | The job after somebody asked it to stop |
 | one start for each kind | your own, such as `POST /library/scan` | 202 and the job's receipt |
 
-`jobs.list` and `jobs.history` take `kind`, once or more often. Without it they answer every kind that the caller may read.
+`jobs.list` and `ended_jobs.list` take `kind`, once or more often. Without it they answer every kind that the caller may read.
 
 ## Starting one
 

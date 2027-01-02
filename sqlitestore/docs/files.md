@@ -43,7 +43,7 @@ A backup that a person copies over a file counts as it is. A log of the old file
 | `ErrMissing` | the file is not there | calls `Create` at a first start, and otherwise says that the data is gone or the disk is not mounted |
 | `ErrLogAlone`, with `ErrMissing` | the file is not there, and its log is | asks for the file, which belongs back beside the log. Nothing removes the log unless a person restores with `WithoutToday` |
 | `ErrLogMissing` | the app was cut off and its log is gone, or a copy of a running app's file was put here | offers the newest backup, or calls `Confirm` with `withoutLog` when a person says that they opened the file with another SQLite program, which carries the log into the file |
-| `ErrCopied` | the file was copied while an app had it open, or moved after a crash | asks for a backup, or calls `Confirm` when a person says that the file was moved with its log |
+| `ErrCopied` | the file was copied while an app had it open, or moved after a crash | calls `Confirm` when a person says that the file was moved or copied with its log, else asks for a backup |
 | `ErrDamaged` | SQLite cannot read the file | offers the newest backup |
 | `ErrNewer` | a newer version of your app wrote it, or added a file | says which version, and names `Back` |
 | `ErrEdited` | a step it has gone through was changed afterwards | is a mistake of the developer |
@@ -58,7 +58,7 @@ No text of an error holds a path or a stored value. When a function of your app 
 | --- | --- | --- |
 | an error of your function | no | what it meant |
 | the context's error | no | nothing |
-| `ErrFull`, `ErrBusy` | no | answers "try again later" |
+| `ErrFull`, `ErrBusy`, `ErrDisk` | no | answers "try again later". When it goes on, the condition `store_saves_failing` says so |
 | `ErrGone` | no | goes on with what it can do without a save, and says that the data folder is not in its place |
 | `Conflict(err)` is true | no | answers what was not unique, or what a row still points at |
 | `ErrClosed` | no | nothing, it is closing |
@@ -86,7 +86,7 @@ The text of deleted rows is written over in the file. These places can hold it l
 
 - the log, until later saves have filled it again
 - the index of a search table
-- the files that a change has replaced, until the first start or change after 30 days
+- the files that a change has replaced, until the first start after 30 days
 - the file itself, for a few remains
 
 When something has to be gone for certain, call `DB.Rewrite`, while your app runs. It writes the file anew and empties its log. Afterwards nothing that was deleted before is left in either, nor in the index of a search table. Saves wait for it, 2 or 3 seconds for 100 MB, so call it at night. It needs room for the file twice more. The files that a change has replaced keep the old text for their 30 days, because a person can still go back to them.

@@ -98,10 +98,12 @@ type Site struct {
 	// microphone and the place it is opened at; an app that takes dictation passes
 	// "camera=(), microphone=(self), geolocation=()". It counts with a PagePolicy alone.
 	PagePermissions string
-	// Outer runs before the access log, such as what resolves a client's address, and
+	// Outer runs before the access log, such as what adds a value to the context, and
 	// Inner between the gate and Handler, such as [Gzip].
 	Outer, Inner []Middleware
-	// Log and Recover are added to those of the ports' own [Logging] and [Recoverer].
+	// Log and Recover are added to those of the ports' own [Logging] and [Recoverer]. Each
+	// line names the visitor as client_ip, behind the proxies that were trusted as the
+	// request arrived.
 	Log      []LogOption
 	Recover  []RecoverOption
 	Surfaces []ProtocolSurface
@@ -246,9 +248,9 @@ func (p *Ports) gates(s *Site) (https, plain Middleware, err error) {
 
 // server is a product port's. Every request's context ends with ctx.
 func (p *Ports) server(ctx context.Context, s *Site, gate Middleware) *http.Server {
-	chain := append([]Middleware{p.handlers.count}, s.Outer...)
+	chain := append([]Middleware{p.handlers.count, p.keepArrival}, s.Outer...)
 	chain = append(chain,
-		Logging(append([]LogOption{WithLogger(p.logger)}, s.Log...)...),
+		Logging(append([]LogOption{WithLogger(p.logger), WithClientIPFunc(func(r *http.Request) string { return p.trusted.arrived(r).res.IP.String() })}, s.Log...)...),
 		Recoverer(append([]RecoverOption{WithRecoverLogger(p.logger), WithRecoverResponder(s.Errors)}, s.Recover...)...),
 		gate)
 	srv := New(Chain(s.Handler, append(chain, s.Inner...)...))
@@ -394,7 +396,8 @@ func (p *Ports) Addrs() PortAddrs {
 // Certs is the store of the app's certificates, for its commands about the local root.
 func (p *Ports) Certs() *Certs { return p.certs }
 
-// TrustedProxies is the live set, for what resolves a client's address.
+// TrustedProxies is the live set, for an app's own look at its entries. Who a request comes
+// from is [Ports.Visitor].
 func (p *Ports) TrustedProxies() *TrustedProxies { return p.trusted }
 
 // OpsHosts is the live check of a Host on the operations port, for an app that opens that

@@ -287,7 +287,8 @@ func (g *gate) build(a *Authorities) (http.Handler, error) {
 // serve runs below the gate's SecurityHeaders step. The transport is decided
 // before any refusal, so HSTS and the surface headers are on every answer.
 func (g *gate) serve(w http.ResponseWriter, r *http.Request, next http.Handler) {
-	res, forwarded, https := g.trusted.live.Load().transport(r)
+	at := g.trusted.arrived(r)
+	res, forwarded, https := &at.res, at.forwarded, at.https
 	h := w.Header()
 	if https {
 		h.Set("Strict-Transport-Security", g.hsts)

@@ -460,13 +460,18 @@ func (d *DB) Check(ctx context.Context) (problems []string, err error) {
 	if e := d.inPlace(); e != nil { // it can have been another file
 		return nil, e
 	}
+	d.judged(problems, err)
+	return problems, err
+}
+
+// judged keeps what a check says, when it says anything about the file.
+func (d *DB) judged(problems []string, err error) {
 	switch {
 	case err == nil:
 		d.found(problems)
 	case errors.Is(err, ErrDamaged):
 		d.found([]string{err.Error()})
 	}
-	return problems, err
 }
 
 // Restoring names a backup and the file it takes the place of.

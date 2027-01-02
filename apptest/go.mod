@@ -4,9 +4,9 @@ go 1.27.5
 
 require (
 	github.com/VictoriaMetrics/metricsql v0.87.6
-	github.com/cplieger/go/core v1.0.0-dev.12
-	github.com/cplieger/go/health/v2 v2.1.0-dev.21
-	github.com/cplieger/go/measure/v3 v3.0.0-dev.8
+	github.com/cplieger/go/core v1.0.0-dev.27
+	github.com/cplieger/go/health/v2 v2.1.0-dev.31
+	github.com/cplieger/go/measure/v3 v3.0.0-dev.9
 	go.yaml.in/yaml/v4 v4.0.0
 )
 

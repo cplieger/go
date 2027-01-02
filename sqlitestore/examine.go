@@ -38,6 +38,7 @@ func Examine(ctx context.Context, c Config) ([]Examined, error) {
 		}
 		all[i].Behind = d.behind
 		all[i].Problems, err = check(ctx, d.w)
+		d.judged(all[i].Problems, err)
 		all[i].Err = errors.Join(err, d.close(ctx))
 	}
 	return all, ctx.Err()

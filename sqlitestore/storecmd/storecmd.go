@@ -243,9 +243,15 @@ func (r *run) list(ctx context.Context) error {
 	if err == nil && len(f.Backups) == 0 {
 		r.say("There is no backup in %s.", f.Dir)
 	}
+	if r.from == "" && len(f.Backups) == 0 {
+		r.elsewhere(ctx, b, f.Dir)
+	}
 	past, e := sqlitestore.Earlier(ctx, r.c.Store)
 	for _, x := range past {
 		until := x.Until.Format(time.DateOnly)
+		if time.Until(x.Until) < 0 {
+			until = "the next start at which every file opens"
+		}
 		if x.By == "update" {
 			until += ", or until the room is needed"
 		}
@@ -262,8 +268,44 @@ func (r *run) list(ctx context.Context) error {
 	return errors.Join(err, e)
 }
 
+// elsewhere lists the backups in the other folders that are mounted. After a loss the app's own
+// folder is often empty, and nobody remembers which one had been chosen.
+func (r *run) elsewhere(ctx context.Context, b *backup.Backups, own string) {
+	at, err := sqlitestore.Left(ctx, r.c.Store)
+	for _, dir := range at {
+		if dir == own {
+			continue
+		}
+		f, e := b.From(dir).List(ctx)
+		if errors.Is(e, sqlitestore.ErrSilent) || !errors.Is(e, backup.ErrFolderGone) { // one is the file with the key
+			err = errors.Join(err, e)
+		}
+		if len(f.Backups) == 0 {
+			continue
+		}
+		r.say("In %s. To take one back, add %s:", dir, quoted(from+dir))
+		for _, x := range f.Backups {
+			r.say("%s", line(x))
+		}
+	}
+	if err != nil {
+		r.say("Not every folder that can have backups could be read: %v", err)
+	}
+}
+
+// quoted is a word as a person has to type it, in a shell.
+func quoted(word string) string {
+	if !strings.ContainsAny(word, " \t\n\"'`$&|;<>()*?[]#~\\!{}") {
+		return word
+	}
+	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+}
+
 func line(x backup.Backup) string {
 	s := fmt.Sprintf("%s  %s  %.1f MB  %s", x.Name, x.Made.Format(time.DateTime+" MST"), float64(x.Bytes)/(1<<20), x.Why)
+	if x.Fits == backup.StoreNoAccess {
+		return fmt.Sprintf("%s  cannot be taken back yet: user %d may not read it", s, os.Getuid())
+	}
 	if x.Fits != "" {
 		s = fmt.Sprintf("%s  cannot be taken back: %s", s, x.Fits)
 	}
@@ -398,7 +440,7 @@ func (r *run) words(err error) string {
 	case errors.Is(err, filesafe.ErrNotOwned): // whatever could not be read because of it
 		return "the store belongs to another user than this command runs as. Run it as the user " + app + " runs as. docker compose run does that."
 	case errors.Is(err, fs.ErrPermission):
-		return "the system does not let this command read or write there. Run it as the user " + app + " runs as. docker compose run does that."
+		return mayNot(app, err)
 	}
 	own := cmp.Or(r.c.Dir, filepath.Join(filepath.Dir(filepath.Clean(r.c.Store.Dir)), "backups"))
 	for _, x := range []sentence{
@@ -415,24 +457,37 @@ func (r *run) words(err error) string {
 	return explain(app, program, err)
 }
 
+// mayNot says what to do about rights: those of one backup, or of this command.
+func mayNot(app string, err error) string {
+	if errors.Is(err, backup.ErrNoAccess) {
+		return fmt.Sprintf("this backup is there, and user %d may not read it. Nothing was changed. On the host, give that user the file, then take it back.", os.Getuid())
+	}
+	return "the system does not let this command read or write there. Run it as the user " + app + " runs as. docker compose run does that."
+}
+
 const giveIt = "On the host, give that user the data folder and everything in it."
 
 // Explain says what a person can do about a store that does not open: about an error of
 // [sqlitestore.Open] or [sqlitestore.Set.DB], for the line the app logs then. app is the
-// app's name. The sentences name the commands of this package, and no path.
+// app's name. The sentences name the commands of this package, and a folder
+// only where a person has to change something about it.
 func Explain(app string, err error) string { return explain(app, app, err) }
 
 func explain(app, program string, err error) string {
+	if place := sqlitestore.PlaceOf(err); place != "" && errors.Is(err, fs.ErrPermission) {
+		return fmt.Sprintf("%s runs as user %d, who may not look into %s. Backups can be in there, so it makes no new store beside them. On the host, give that user this folder and everything in it.", app, os.Getuid(), place)
+	}
 	for _, x := range []sentence{
 		{sqlitestore.ErrLocked, app + " is running. Stop it first."},
-		{sqlitestore.ErrLogAlone, "the file is gone, and its log beside it, whose name ends in -wal, can hold the newest data. Put the file back there. If it is lost: move the log to another folder and keep it there, then take a backup back."},
+		{sqlitestore.ErrLogAlone, "the file is gone, and its log beside it, whose name ends in -wal, can hold the newest data. Put the very file back that was there, for an older copy or a backup does not fit this log. If it is lost: move the log to another folder and keep it there, then take a backup back."},
 		{sqlitestore.ErrNotMounted, "the data folder is not mounted: what " + app + " saves would be gone with the container. Mount a folder of the machine or a volume with a name there. Only to try " + app + ", mount a tmpfs. " + err.Error()},
-		{sqlitestore.ErrLost, "the data of " + app + " is gone, and a backup or its key is still there. Is the right disk mounted? If it is: " + program + " store backups lists the backups, and " + program + " store restore NAME takes one back. To begin with nothing: " + program + " store reset FILE. Without a command line, move the folder of the backups and the key file somewhere else instead."},
+		{sqlitestore.ErrLost, "the data of " + app + " is gone, and a backup or its key is still there. Is the right disk mounted? If it is: " + program + " store backups lists the backups, and " + program + " store restore NAME takes one back, with the " + from + "FOLDER that the list names, if it names one. To begin with nothing: " + program + " store reset FILE, which leaves the backups where they are, for another " + app + " can use the same folder. Without a command line, and only when no other one uses them: move the folder of the backups and the key file somewhere else."},
+		{sqlitestore.ErrExists, "the folder has files of a store already, so it makes no new one. If the data is gone: " + program + " store backups lists what can come back. To begin with nothing: " + program + " store reset FILE."},
 		{sqlitestore.ErrMissing, "there is no such file. Is the disk mounted? Else take a backup back: " + program + " store backups lists them."},
 		{sqlitestore.ErrSilent, "a folder with backups does not answer. Is the share there? Nobody can tell whether " + app + " had data before, so it makes no new store."},
 		{sqlitestore.ErrNetworkFolder, "the folder is on a network share. The store needs a local disk. Backups may be on a share."},
-		{sqlitestore.ErrCopied, "this is a copy of a file that was in use. Take a backup back. If you have moved it here with its log: " + program + " store confirm FILE."},
-		{sqlitestore.ErrLogMissing, "its log is gone, so its newest data is lost, or it is a copy of a file that was in use. Take a backup back. If you have opened it with another SQLite program: " + program + " store confirm FILE " + withoutLog + "."},
+		{sqlitestore.ErrCopied, "this is a copy of a file that was in use. If you have moved or copied it here with its log, whose name ends in -wal: " + program + " store confirm FILE. Else take a backup back."},
+		{sqlitestore.ErrLogMissing, "its log, whose name ends in -wal, is gone with its newest data, or it is a copy of a file that was in use. If you still have that very log, put it back beside the file, and never one from an older copy, which would undo newer data. If you have opened the file with another SQLite program: " + program + " store confirm FILE " + withoutLog + ". Else take a backup back."},
 		{sqlitestore.ErrNewer, "a newer version of " + app + " wrote it. Install that version again, or: " + program + " store back. What was saved since the update is then set aside."},
 		{sqlitestore.ErrRule, "what is stored does not fit this version. Nothing was changed, and the version before still works. " + err.Error()},
 		{sqlitestore.ErrNoRoom, err.Error() + ". What was set aside takes room too: " + program + " store backups lists it, and its folder can be deleted."},

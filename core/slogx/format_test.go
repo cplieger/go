@@ -7,35 +7,25 @@ import (
 
 func TestParseFormat(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
-		name       string
-		raw        string
-		def        Format
-		wantFormat Format
-		wantOK     bool
+	for _, tc := range []struct {
+		name, raw string
+		want      Format
+		ok        bool
 	}{
-		{name: "empty uses default and is not an error", raw: "", def: Text, wantFormat: Text, wantOK: true},
-		{name: "empty honors a json default", raw: "", def: JSON, wantFormat: JSON, wantOK: true},
-		{name: "whitespace only is treated as empty", raw: "   ", def: JSON, wantFormat: JSON, wantOK: true},
-		{name: "text", raw: "text", def: JSON, wantFormat: Text, wantOK: true},
-		{name: "json", raw: "json", def: Text, wantFormat: JSON, wantOK: true},
-		{name: "uppercase", raw: "JSON", def: Text, wantFormat: JSON, wantOK: true},
-		{name: "mixed case", raw: "Text", def: JSON, wantFormat: Text, wantOK: true},
-		{name: "surrounding space is trimmed", raw: "  json  ", def: Text, wantFormat: JSON, wantOK: true},
-		{name: "unrecognized falls back and flags", raw: "logfmt", def: JSON, wantFormat: JSON, wantOK: false},
-		{name: "unrecognized honors a text default", raw: "yaml", def: Text, wantFormat: Text, wantOK: false},
-		{name: "partial match is not accepted", raw: "jso", def: Text, wantFormat: Text, wantOK: false},
-		{name: "superstring is not accepted", raw: "jsonl", def: Text, wantFormat: Text, wantOK: false},
-	}
-	for _, tc := range cases {
+		{name: "not set", raw: "", want: JSON, ok: true},
+		{name: "blank", raw: "   ", want: JSON, ok: true},
+		{name: "text", raw: "text", want: Text, ok: true},
+		{name: "json", raw: "json", want: JSON, ok: true},
+		{name: "mixed case", raw: "Text", want: Text, ok: true},
+		{name: "space around it", raw: "  text  ", want: Text, ok: true},
+		{name: "another word", raw: "logfmt", want: JSON},
+		{name: "a part of a word", raw: "tex", want: JSON},
+		{name: "more than a word", raw: "texts", want: JSON},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			gotFormat, gotOK := ParseFormat(tc.raw, tc.def)
-			if gotFormat != tc.wantFormat {
-				t.Errorf("ParseFormat(%q, %v) format = %v, want %v", tc.raw, tc.def, gotFormat, tc.wantFormat)
-			}
-			if gotOK != tc.wantOK {
-				t.Errorf("ParseFormat(%q, %v) ok = %v, want %v", tc.raw, tc.def, gotOK, tc.wantOK)
+			if got, ok := ParseFormat(tc.raw); got != tc.want || ok != tc.ok {
+				t.Errorf("ParseFormat(%q) = %v, %v, want %v, %v", tc.raw, got, ok, tc.want, tc.ok)
 			}
 		})
 	}
@@ -54,7 +44,7 @@ func TestFormat_asText(t *testing.T) {
 		}
 	}
 	var loud Format
-	if err := loud.UnmarshalText([]byte(" JSON ")); err != nil || loud != JSON {
+	if err := loud.UnmarshalText([]byte(" TEXT ")); err != nil || loud != Text {
 		t.Errorf("UnmarshalText is stricter than ParseFormat: %v (%v)", loud, err)
 	}
 	for _, f := range []Format{-1, 2} {
@@ -66,8 +56,8 @@ func TestFormat_asText(t *testing.T) {
 		t.Errorf("String = %q, want Format(2)", s)
 	}
 	for _, text := range []string{"", " ", "yaml", "KEY-made-up"} {
-		kept := JSON
-		if err := kept.UnmarshalText([]byte(text)); err == nil || kept != JSON || strings.Contains(err.Error(), "KEY") {
+		kept := Text
+		if err := kept.UnmarshalText([]byte(text)); err == nil || kept != Text || strings.Contains(err.Error(), "KEY") {
 			t.Errorf("UnmarshalText(%q) = %v (%v), want an error without the text, and the value kept", text, kept, err)
 		}
 	}
