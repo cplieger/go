@@ -79,7 +79,7 @@ type Server[P any] struct {
 }
 
 // Serve accepts run requests on ln until ctx is done, then closes ln and waits
-// for every connection it accepted; it blocks, so start it in its own goroutine.
+// until that is done and every connection it accepted has ended; it blocks, so start it in its own goroutine.
 // It trusts every connection ln accepts: bind ln with ownersock.Listen, which
 // admits only the server's own user. A connection ends after its job's final
 // event, written best-effort, or at the request read timeout. Only the executor
@@ -87,12 +87,18 @@ type Server[P any] struct {
 // Serve. Serve returns nil when ctx ended, and an error matching net.ErrClosed
 // when ln was closed before ctx ended. Call Serve once per Server.
 func (s *Server[P]) Serve(ctx context.Context, ln net.Listener) error {
-	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
-	defer stop()
+	closed := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(closed)
+		_ = ln.Close()
+	})
 	s.serve(ln)
 	// Read before the drain: a ctx ending during it keeps a closed ln an error.
 	ctxEnded := ctx.Err() != nil
 	s.handlers.Wait()
+	if !stop() {
+		<-closed // Accept ends before a Close that has more to do, such as removing a file
+	}
 	if ctxEnded {
 		return nil
 	}
