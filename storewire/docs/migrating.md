@@ -7,12 +7,12 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 Your document listed a code such as `mail_no_password` as an answer with a status of its own, although it only ever stands at a field of a 400, and it said nothing about the meaning of `save_deletes`. Both have a place of their own now ([the steps of httpwire](../../httpwire/docs/migrating.md)).
 
 1. In the catalog of your table, write each code that your `Rule`, your section's `Check` or your `Saved` refuses a field with as `httpwire.Spec{Finding: true, Remediation: "..."}`, without `Status` and `NoEffect`. Keep the `Status` of a code that one of your calls answers by itself as well.
-2. Add such a line for each code in the `Warns` of a section. Your program refuses to start without it. `settingsapi` brings the one for `save_deletes`, so take out a line of your own for it.
+2. Add such a line for each code in the `Warns` of a section. Your program refuses to start without it. The document lists these codes for `settings.import.check` too. `settingsapi` brings the one for `save_deletes`, so take out a line of your own for it.
 3. The codes of `reachapi.Specs` are findings now. If a call of your own answers with one of them alone, answer an `invalid_body` that names the field in place of it.
 
 ## An API key with the right to save a section can read it
 
-Somebody gives an API key the right for your settings and nothing else. Where `Read` and `Save` of your set ask for two rights, such a key could read no section, got no tag and could save nothing. Each `.get` of a section now opens with the right of its save as well. So a `ReadRight` no longer keeps the values of a section from whoever may save it. The check of a save still says what would be deleted only to whoever has the right to read. A section that only a person may save stays as it was.
+Somebody gives an API key the right for your settings and nothing else. Where `Read` and `Save` of your set ask for two rights, such a key could read no section, got no tag and could save nothing. Each `.get` of a section now opens with the right of its save as well. So a `ReadRight` no longer keeps the values of a section from whoever may save it. The check of a save warns such a key that something would be deleted, and says how much only to whoever has the right to read. A section that only a person may save stays as it was.
 
 1. Let your guard ask for any one of `a.Scopes()` where it asked for `a.Scope` ([the steps of httpwire](../../httpwire/docs/migrating.md)). Do this first: your document will say that such a key may read, and a guard that asks for `a.Scope` refuses it.
 2. On the reads of your own tables, name the rights that change them in `Access.Or`.

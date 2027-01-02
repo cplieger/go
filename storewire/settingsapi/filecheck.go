@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/settings"
@@ -58,14 +59,14 @@ type ChangedTable struct {
 // errOnlyChecked takes back what a check has brought in.
 var errOnlyChecked = errors.New("settingsapi: this was a check")
 
-func checkRow(row, path string, of *httpwire.Endpoint) httpwire.Endpoint {
+func checkRow(row, path string, of *httpwire.Endpoint, warns []errcode.Code) httpwire.Endpoint {
 	access := of.Access
 	access.RecentAuth = 0
 	return httpwire.Endpoint{
 		Name: row + "import.check", Method: http.MethodPost, Path: path + "import/check", Access: access, Adapter: adapterName, Owners: of.Owners, RequestTypes: of.RequestTypes, MaxBody: of.MaxBody,
 		Summary:     "Say what a file of settings would change",
 		Description: "Takes the file that " + of.Name + " takes, and saves nothing. It answers what would change, with the values that each section would have, what would be refused, what the new values delete, and which secrets somebody has to type. Where a value deletes something, the import asks for the right, the person or the recent sign-in that the deletion takes, and this call does not say whether the caller has them. It asks for the right to read each section beside the right to save it.",
-		Response:    reflect.TypeFor[CheckedFile](), Codes: of.Codes, Reasons: of.Reasons,
+		Response:    reflect.TypeFor[CheckedFile](), Codes: of.Codes, Reasons: of.Reasons, Warns: warns,
 	}
 }
 

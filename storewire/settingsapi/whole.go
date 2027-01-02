@@ -131,7 +131,11 @@ func (s *Set) whole() part {
 	inFile := both([]errcode.Code{httpwire.CodeInvalidBody, CodeRightMissing, CodeNewerFile, CodeOldFile, CodeRuleFile, settings.FieldOpenSecret}, s.Codes)
 	fromApp := both(owners, s.Owners)
 	var actions []string
+	var warns []errcode.Code
 	for _, p := range s.sections {
+		if !p.local {
+			warns = both(warns, p.warns)
+		}
 		if !p.local && p.action != "" {
 			actions = both(actions, []string{p.action})
 		}
@@ -173,7 +177,7 @@ func (s *Set) whole() part {
 		},
 	}
 	bringsIn := &out.endpoints[len(out.endpoints)-1]
-	out.endpoints = append(out.endpoints, checkRow(row, path, bringsIn))
+	out.endpoints = append(out.endpoints, checkRow(row, path, bringsIn, warns))
 	if s.confirmable() {
 		access, rights, actions := s.confirmer()
 		s.confirms = rights

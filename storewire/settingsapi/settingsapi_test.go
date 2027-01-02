@@ -359,12 +359,32 @@ func TestACheckWarnsOfWhatTheSaveDeletes(t *testing.T) {
 		t.Errorf("a form that is refused deletes nothing: %d %s", got.status, got.body)
 	}
 	a.lacks = "history_read"
-	if got := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"hours":23,"report":false}}`); got.status != http.StatusOK || strings.Contains(got.body, "save_deletes") {
-		t.Errorf("whoever may only save the section learns that there is something to delete: %d %s", got.status, got.body)
+	if got := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"hours":23,"report":false}}`); !strings.Contains(got.body, "save_deletes") {
+		t.Errorf("whoever may save the section may read it, and hears that the save deletes: %d %s", got.status, got.body)
 	}
 	a.lacks = "nothing"
 	if v := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")); v.Value.Hours != 24 {
 		t.Errorf("after the checks there are %d hours", v.Value.Hours)
+	}
+}
+
+// The number is of the history, which a right to save the section does not open.
+func TestWhoeverMayOnlySaveHearsNoNumber(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		r, _ := s.Rows[2].(*settingsapi.Section[scan, settingsapi.NoSecrets])
+		r.Removes, r.Effects, r.RemoveRight, r.ReadRight = fewerHours, byHours, "history.delete", "history_read"
+		r.Losses = func(context.Context, sqlitestore.Queryer, scan, string) (settingsapi.Loss, error) {
+			return settingsapi.Loss{Count: 212}, nil
+		}
+	})
+	for lacks, want := range map[string]string{
+		"nothing":      `{"fields":{},"warnings":[{"code":"save_deletes","field":"value.hours","count":212}]}`,
+		"history_read": `{"fields":{},"warnings":[{"code":"save_deletes","field":"value.hours"}]}`,
+	} {
+		a.lacks = lacks
+		if got := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"hours":23,"report":false}}`); got.body != want {
+			t.Errorf("without the right %q: %s, want %s", lacks, got.body, want)
+		}
 	}
 }
 

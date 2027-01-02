@@ -216,6 +216,8 @@ func TestACheckAsksForTheRightToRead(t *testing.T) {
 		switch ep := &table.Endpoints[i]; {
 		case ep.Name == "settings.import" && ep.Access.RecentAuth != httpwire.RecentFullSignIn, ep.Name == "settings.import.check" && ep.Access.RecentAuth != 0:
 			t.Errorf("%s asks for a recent sign-in: %v", ep.Name, ep.Access.RecentAuth)
+		case ep.Name == "settings.import.check" && (httpwire.FindingsAt(ep) != http.StatusOK || !slices.Contains(ep.Warns, "mail_in_the_open")):
+			t.Errorf("%s does not say what it warns with: %q at %d", ep.Name, ep.Warns, httpwire.FindingsAt(ep))
 		}
 	}
 }

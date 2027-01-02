@@ -150,6 +150,7 @@ type sectionPart struct {
 	saveRight string
 	save      httpwire.Access // of the save by hand
 	codes     []errcode.Code
+	warns     []errcode.Code
 	owners    []*httpwire.Owner
 	local     bool
 	person    bool   // no key makes an offer for it
@@ -228,16 +229,17 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 				return v, err
 			}),
 			httpwire.BindCheck(row+".save", func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, Save[T, S], httpwire.None]) (out httpwire.Checked, err error) {
-				reads := read.Scope == save.Scope || set.may(ctx, read.Scope)
+				counts := read.Scope == save.Scope || set.may(ctx, read.Scope)
+				reads := counts || slices.Contains(read.Or, save.Scope)
 				err = set.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-					out, err = s.check(ctx, tx, c.Body, reads)
+					out, err = s.check(ctx, tx, c.Body, reads, counts)
 					return err
 				})
 				return out, err
 			}),
 		},
 		section: &sectionPart{
-			name: name, local: s.Section.Local, deletes: slices.ContainsFunc(effects, func(e SectionEffect) bool { return e.Effect == Deletes }), person: s.takesPerson(save), action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, save: save, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
+			name: name, local: s.Section.Local, deletes: slices.ContainsFunc(effects, func(e SectionEffect) bool { return e.Effect == Deletes }), person: s.takesPerson(save), action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, save: save, codes: codes, warns: s.warns(), owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
 			state: func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error) {
 				st, err := s.Section.Stored(ctx, q)
 				state := stateOf(name, title, st)
@@ -391,12 +393,14 @@ func (*Section[T, S]) told(field string) string {
 	return inValue(isForm(reflect.TypeFor[T]()), sayable(field))
 }
 
-// losing is what a check warns of: each field by which the save deletes something.
-func (s *Section[T, S]) losing(ctx context.Context, q sqlitestore.Queryer, was *settings.Stored[T], now T) (all []httpwire.CheckedWarning, err error) {
+// losing is what a check warns of: each field by which the save deletes something, and how
+// much where counts says so. That takes the right to read, and not only the one to save,
+// which opens the read of the section too.
+func (s *Section[T, S]) losing(ctx context.Context, q sqlitestore.Queryer, was *settings.Stored[T], now T, counts bool) (all []httpwire.CheckedWarning, err error) {
 	fields, named := s.removed(was, now)
 	for i, field := range fields {
 		w := httpwire.CheckedWarning{Code: CodeDeletes, Field: s.told(field)}
-		if s.Losses != nil && i < named {
+		if counts && s.Losses != nil && i < named {
 			lost, err := s.Losses(ctx, q, now, field)
 			if err != nil {
 				return nil, err
@@ -542,7 +546,7 @@ func (s *Section[T, S]) put(ctx context.Context, tx *sqlitestore.Tx, set *Set, b
 
 // check says what put would refuse. The store looks at the section when all its
 // fields are there and of their types, the Rule before that too.
-func (s *Section[T, S]) check(ctx context.Context, q sqlitestore.Queryer, body Save[T, S], reads bool) (httpwire.Checked, error) {
+func (s *Section[T, S]) check(ctx context.Context, q sqlitestore.Queryer, body Save[T, S], reads, counts bool) (httpwire.Checked, error) {
 	old, err := s.Section.Stored(ctx, q)
 	if err != nil {
 		return httpwire.Checked{}, err
@@ -563,11 +567,10 @@ func (s *Section[T, S]) check(ctx context.Context, q sqlitestore.Queryer, body S
 		return httpwire.Checked{}, err
 	}
 	out, err := f.Answer()
-	// The warnings say how much is stored, which takes the right to read, and not only
-	// the one to save that opens the read of the section too.
+	// Whoever may not read the section would learn from the warnings what is stored.
 	if err == nil && s.Removes != nil && reads && !refuses(&out) {
 		var losing []httpwire.CheckedWarning
-		if losing, err = s.losing(ctx, q, &old, body.Value); err != nil {
+		if losing, err = s.losing(ctx, q, &old, body.Value, counts); err != nil {
 			return httpwire.Checked{}, err
 		}
 		out.Warnings = append(out.Warnings, losing...)
@@ -644,7 +647,7 @@ func (s *Section[T, S]) tried(ctx context.Context, q sqlitestore.Queryer, before
 		return out, err
 	}
 	if s.Removes != nil && !refuses(&said) {
-		gone, err := s.losing(ctx, q, &old, st.Value)
+		gone, err := s.losing(ctx, q, &old, st.Value, true)
 		if err != nil {
 			return out, err
 		}

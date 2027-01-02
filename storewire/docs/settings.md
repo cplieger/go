@@ -170,7 +170,7 @@ Losses: func(ctx context.Context, q sqlitestore.Queryer, now History, field stri
 },
 ```
 
-Count by the same condition as the job that deletes, here `keepsSince`, for the moment at which the day is over: what is not old enough yet can be by then. Where nothing would go, the check does not warn, and the save still asks for its right. A check runs while somebody types, so count by an index. Everybody with the right to read the section learns the number, and a key that may only save it gets no warning. If your history asks for a right of its own, give the section that `ReadRight`, or leave `Losses` out.
+Count by the same condition as the job that deletes, here `keepsSince`, for the moment at which the day is over: what is not old enough yet can be by then. Where nothing would go, the check does not warn, and the save still asks for its right. A check runs while somebody types, so count by an index. Everybody with the right to read the section learns the number, and a key that may only save it gets the warning without the number. If your history asks for a right of its own, give the section that `ReadRight`, or leave `Losses` out.
 
 Two entries of a map whose keys no path can hold are told at the map, as one warning without a number.
 
