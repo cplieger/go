@@ -12,7 +12,18 @@ if len(os.Args) > 1 && os.Args[1] == "store" {
 
 Make the `sqlitestore.Config` in one function, for your server and for the command. A part that only the server names makes every backup look like one of a newer version, and nobody can take it back. `settings.New` needs a sealer where a section has secrets. For the command `sealed.NewEphemeral()` is enough, since it opens no secret. Leave `KeyID` empty then, or its backups have the name of a key that nobody has.
 
-It needs no shell in your image. With `docker compose run` it has the folders and the user of your app:
+If your app has a key file, give the command a `KeyGone` of its own in `backupConfig`, which looks for that file:
+
+```go
+backupConfig.KeyGone = func() bool {
+    _, err := os.Stat(keyFile)
+    return errors.Is(err, fs.ErrNotExist)
+}
+```
+
+When the file goes [while your app runs](key.md#when-the-key-file-goes-while-your-app-runs), your app alone still has the key, and a stop loses it. Each command that finds your app running then says to put the file back first. Without `KeyGone` it says to stop your app.
+
+It needs no shell in your image. With `docker compose run` it has the folders and the user of your app. Look first whether the key file is in its place, if your app has one. Then stop your app:
 
 ```sh
 docker compose stop notes
