@@ -56,7 +56,7 @@ Somebody can also find an old key file and put it in the place of the new one. `
 
 ## When the key file goes while your app runs
 
-Your app still has the key, and a start would lose it. So do not let your app start itself again before the file is back. Give `KeyGone` in the `backup.Config`, which rests on what your condition `key_file_gone` rests on. While it says true, `Backups.Ask` refuses a restore, and no run removes a backup.
+Your app still has the key, and a start would lose it. So do not let your app start itself again before the file is back. Give `KeyGone` in the `backup.Config`, which rests on what your condition `key_file_gone` rests on. While it says true, `Backups.Ask` refuses a restore, and no run removes a backup. Give the [command on the server](commands.md) one too, or it tells a person to stop your app.
 
 ## When the key is lost
 
