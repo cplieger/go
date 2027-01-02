@@ -32,6 +32,9 @@ const (
 	// CodeNotAgreed: a person has to agree to something first, which the refusal's
 	// reason names.
 	CodeNotAgreed errcode.Code = "backup_not_agreed"
+	// CodeKeyFileGone: the app has its key in memory alone, and the restart for a restore
+	// or a way back would lose it.
+	CodeKeyFileGone errcode.Code = "backup_key_file_gone"
 )
 
 // codeSpecs are the codes [Calls.Adapter] brings into the table.
@@ -50,6 +53,7 @@ func codeSpecs() map[errcode.Code]httpwire.Spec {
 		CodeDamaged:      conflict("Choose another backup. This one cannot be read."),
 		CodeOtherApp:     conflict("Choose a backup that this app has made."),
 		CodeNoAccess:     conflict("On the host, give this backup to the user the app runs as."),
+		CodeKeyFileGone:  conflict("Put the key file back first. A restart now would lose the key that the app still has."),
 		CodeNotAgreed:    conflict("Ask the person about what the reason names, and send in agreed what the asks of this backup have for it."),
 	}
 }
@@ -71,6 +75,7 @@ func Owner() *httpwire.Owner {
 		{"ErrFolderGone", backup.ErrFolderGone, CodeFolderGone},
 		{"ErrNotOurs", backup.ErrNotOurs, CodeUnknown},
 		{"ErrNoAccess", backup.ErrNoAccess, CodeNoAccess},
+		{"ErrKeyGone", backup.ErrKeyGone, CodeKeyFileGone},
 		{"ErrNotKept", backup.ErrNotKept, ""},
 		{"ErrConfig", backup.ErrConfig, ""},
 		// What the store says of a backup or an earlier state, not of the app's own file.

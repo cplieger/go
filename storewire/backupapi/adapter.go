@@ -339,7 +339,7 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 		Description: "Deletes a backup with all its files, for good.",
 		Codes:       []errcode.Code{CodeUnknown, CodeRunning, CodeFolderGone},
 	}, bound(c.remove))
-	back := []errcode.Code{CodeUnknown, CodeRunning, CodeNotAgreed, CodeNewer, CodeOlder, CodeDamaged, CodeOtherApp, CodeNoAccess}
+	back := []errcode.Code{CodeUnknown, CodeRunning, CodeNotAgreed, CodeNewer, CodeOlder, CodeDamaged, CodeOtherApp, CodeNoAccess, CodeKeyFileGone}
 	add(true, httpwire.Endpoint{
 		Name: "restore", Method: http.MethodPost, Path: "/backups/restore", Access: c.c.Restore, Status: http.StatusAccepted,
 		Request: reflect.TypeFor[Restore](), Response: reflect.TypeFor[Asked](),

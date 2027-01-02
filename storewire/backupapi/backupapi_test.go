@@ -66,6 +66,7 @@ type app struct {
 	lacks   string // a right that the caller does not have
 	heard   atomic.Int32
 	restart atomic.Int32
+	keyGone atomic.Bool
 }
 
 func (a *app) Admit(r *http.Request, _ string, access httpwire.Access, _ bool) httpwire.Admission {
@@ -159,7 +160,7 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 	}}
 	a.b, err = backup.New(backup.Config{
 		Store: store, App: "test", Dir: filepath.Join(a.root, "backups"), Logger: slog.New(slog.NewTextHandler(&a.log, nil)),
-		Open: func() *sqlitestore.Set { return a.set },
+		Open: func() *sqlitestore.Set { return a.set }, KeyGone: a.keyGone.Load,
 		Before: func(context.Context) error {
 			if a.before == nil {
 				return nil
@@ -808,6 +809,39 @@ func TestAReasonOfALaterStoreIsNoYes(t *testing.T) {
 	if got := backupapi.RefusedOf(""); got != "" {
 		t.Errorf("a backup that can be taken: %q", got)
 	}
+}
+
+// Somebody deletes the folder with the key file while the app runs, and brings a
+// backup back to repair it: the restart for that would lose the key for good.
+func TestNoRestartWhileTheKeyIsInMemoryAlone(t *testing.T) {
+	a := newApp(t)
+	first := a.made(t).Run
+	run := `{"run":"` + string(first) + `"}`
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", run))
+	a.again(t) // leaves an earlier state
+	past := string(as[backupapi.Replaced](t, http.StatusOK, a.call(t, http.MethodGet, "backups/replaced", "")).States[0].State)
+	before, restarts := *a.state(t).Change, a.restart.Load()
+
+	a.keyGone.Store(true)
+	for what, got := range map[string]answer{
+		"a restore":              a.call(t, http.MethodPost, "backups/restore", run),
+		"a way back":             a.call(t, http.MethodPost, "backups/back", `{"state":"`+past+`"}`),
+		"a restore in the setup": a.call(t, http.MethodPost, "backups/setup/restore", run, "X-Setup", "made-up", "Account-Expect", ""),
+	} {
+		if got.status != http.StatusConflict || got.code != backupapi.CodeKeyFileGone {
+			t.Errorf("%s: %d %s", what, got.status, got.body)
+		}
+	}
+	if now := *a.state(t).Change; !now.Asked.Equal(before.Asked) || a.restart.Load() != restarts {
+		t.Errorf("something waits for the next start: %+v, %d restarts", now, a.restart.Load()-restarts)
+	}
+	// The settings alone need no restart.
+	if got := a.ended(t, as[backupapi.Attempt](t, http.StatusAccepted, a.settingsOf(t, first, "")).Attempt); got.Failed != "" {
+		t.Errorf("the settings alone: %+v", got)
+	}
+
+	a.keyGone.Store(false)
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", run))
 }
 
 // Two servers with one share make theirs in the same second, and a person has
