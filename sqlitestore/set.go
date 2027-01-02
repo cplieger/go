@@ -71,6 +71,7 @@ type Set struct {
 	goes    map[string]bool  // those it takes away
 	left    map[string]error // the files an update had to leave out, and why
 	wrote   time.Time        // the newest write to the live files, by whatever clock
+	taken   time.Time        // when it was opened
 	lost    atomic.Int64     // since when that is so and nobody has chosen how to go on, or 0
 
 	mu      sync.Mutex
@@ -106,7 +107,7 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	if err != nil {
 		return nil, orNotMounted(c.Dir, err)
 	}
-	s := &Set{c: c, fuse: fuse, dbs: map[string]*DB{}, errs: map[string]error{}, left: map[string]error{}, coming: map[string]bool{}, goes: map[string]bool{}}
+	s := &Set{c: c, fuse: fuse, taken: time.Now(), dbs: map[string]*DB{}, errs: map[string]error{}, left: map[string]error{}, coming: map[string]bool{}, goes: map[string]bool{}}
 	wait, cancel := context.WithTimeout(ctx, lockWait)
 	defer cancel()
 	s.lease, err = filesafe.AcquireLease(wait, filepath.Join(c.Dir, lockName))
