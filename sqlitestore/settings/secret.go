@@ -159,6 +159,16 @@ func (s *Section[T]) states(ctx context.Context, q sqlitestore.Queryer) (map[str
 	return all, nil
 }
 
+// sealed is a secret as it is stored. Nothing is sealed with a key that the store knows for a wrong one.
+func (s *Section[T]) sealed(q sqlitestore.Queryer, binding int64, text masked.Secret) (string, error) {
+	if tx, is := q.(*sqlitestore.Tx); is {
+		if err := tx.MaySeal(s.seal); err != nil {
+			return "", err
+		}
+	}
+	return Seal(s.seal, secretsTable, "", binding, text)
+}
+
 // changes are the rows to put. A secret that is typed counts as a new one, also when it
 // is the same: else whoever may save could find out whether a guess is right.
 func (s *Section[T]) changes(ctx context.Context, q sqlitestore.Queryer, in map[string]SecretChange) (todo []secretRow, bad errcode.FieldErrors, err error) {
@@ -177,7 +187,7 @@ func (s *Section[T]) changes(ctx context.Context, q sqlitestore.Queryer, in map[
 		case c.clear, c.text.IsZero(), c.text.Reveal() == "":
 		default:
 			r := secretRow{name: name, binding: newBinding(), at: now()}
-			r.text.String, err = Seal(s.seal, secretsTable, "", r.binding, c.text)
+			r.text.String, err = s.sealed(q, r.binding, c.text)
 			if errors.Is(err, sealed.ErrTooLarge) {
 				bad = append(bad, errcode.Field{Path: "secrets." + name, Code: errcode.FieldRange})
 				continue

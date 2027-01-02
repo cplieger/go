@@ -1469,6 +1469,55 @@ func TestSecret_lostKey(t *testing.T) {
 	}
 }
 
+// The file with the settings has nothing sealed yet, and another file of the store shows that the
+// key is that of another installation. What a person types now would not open with the right one.
+func TestSet_aSecretUnderTheWrongKey(t *testing.T) {
+	theirs := sealed.New([32]byte{2})
+	a := newApp(t, theirs)
+	part := sqlitestore.Part{Name: "doors", Steps: []sqlitestore.Step{{SQL: "create table doors(code text) strict"}}, Secret: []string{"doors.code"}, Sealed: []string{"doors.code"}}
+	a.c.Dir = filepath.Join(t.TempDir(), "live")
+	a.c.Files = append(a.c.Files, sqlitestore.File{Name: "doors", Parts: []sqlitestore.Part{part}})
+	both, err := sqlitestore.Create(t.Context(), a.c)
+	a.use(t, both, err)
+	doors, err := both.DB("doors")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := doors.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "insert into doors values('sealed')")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := both.CheckKey(t.Context(), sealed.New([32]byte{1})); err != nil {
+		t.Fatal(err)
+	}
+	if k, err := both.CheckKey(t.Context(), theirs); err != nil || !k.Foreign {
+		t.Fatalf("CheckKey() = %+v, %v, want a foreign one", k, err)
+	}
+
+	_, err = set(t, a, a.mail, alice, withPassword("", "a", "hunter2"))
+	if !errors.Is(err, sqlitestore.ErrWrongKey) || !errors.Is(err, sealed.ErrNoKey) {
+		t.Errorf("Set() error = %v, want %v", err, sqlitestore.ErrWrongKey)
+	}
+	if st := get(t, a, a.mail); !st.At.IsZero() || st.Secrets["password"] != settings.NotSet {
+		t.Errorf("after the refusal the section is %+v, want that nothing was saved", st)
+	}
+	st, err := set(t, a, a.mail, alice, withPassword("", "a", ""))
+	if err != nil {
+		t.Errorf("Set() without a secret error = %v", err)
+	}
+	if err := both.NewKey(t.Context(), theirs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := set(t, a, a.mail, alice, withPassword(st.Tag, "a", "hunter2")); err != nil {
+		t.Errorf("Set() after a person goes on with this key error = %v", err)
+	}
+	if p, _ := password(t, a); p != "hunter2" {
+		t.Errorf("the password is %q", p)
+	}
+}
+
 func TestExport_andImport(t *testing.T) {
 	seal := sealed.NewEphemeral()
 	a := newApp(t, seal)

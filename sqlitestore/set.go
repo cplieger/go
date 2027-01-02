@@ -73,6 +73,7 @@ type Set struct {
 	wrote   time.Time        // the newest write to the live files, by whatever clock
 	taken   time.Time        // when it was opened
 	lost    atomic.Int64     // since when that is so and nobody has chosen how to go on, or 0
+	wrong   sync.Map         // the names of the keys that nothing may be sealed with, by the last look at each
 
 	mu      sync.Mutex
 	dbs     map[string]*DB
