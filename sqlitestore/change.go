@@ -67,9 +67,7 @@ func (s *Set) change(x change, do func(copies string) error) error {
 	for _, f := range x.Files {
 		s.coming[f.Name] = !s.goes[f.Name]
 	}
-	if s.wrote.After(time.Now()) {
-		x.Behind = s.wrote
-	}
+	s.behind(&x)
 	copies := s.in(x.In)
 	list, err := json.Marshal(x)
 	if err == nil {
@@ -118,6 +116,13 @@ func (s *Set) change(x change, do func(copies string) error) error {
 	return nil
 }
 
+// behind notes that the clock is behind the files, so that the days of a state begin once it is right.
+func (s *Set) behind(x *change) {
+	if s.wrote.After(time.Now()) {
+		x.Behind = s.wrote
+	}
+}
+
 // nextPast names the next folder for what is replaced, also after one of a change that has failed
 // just now.
 func (s *Set) nextPast() (string, error) {
@@ -133,7 +138,7 @@ func (s *Set) nextPast() (string, error) {
 
 // setAside keeps a log that lies beside a closed file, which needs none, as long as what a change has
 // replaced. It can have the newest saves of a file that is gone, and somebody has put an older copy
-// beside it. The list comes first: without one the next start would remove the folder.
+// beside it. The list comes first, and whole: without one the next start would remove the folder.
 func (s *Set) setAside(name string) error {
 	p := s.path(name)
 	st, err := os.Stat(walOf(p))
@@ -147,14 +152,17 @@ func (s *Set) setAside(name string) error {
 	if x.In, err = s.nextPast(); err != nil {
 		return err
 	}
+	s.behind(&x)
 	list, err := json.Marshal(x)
 	if err != nil {
 		return err
 	}
 	to := s.in(x.In)
+	all := filepath.Join(to, listName)
 	err = inOrder(
 		func() error { return plain(os.Mkdir(to, 0o700)) },
-		func() error { return put(bytes.NewReader(list), filepath.Join(to, listName)) },
+		func() error { return put(bytes.NewReader(list), all+".new") },
+		func() error { return rename(all+".new", all) },
 		func() error { return copyLostLog(p, filepath.Join(to, name+".db"), true) },
 		func() error { return syncPath(to) },
 		func() error { return syncPath(s.c.Dir) },

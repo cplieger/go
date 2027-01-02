@@ -1066,6 +1066,9 @@ func TestOpen_anOlderCopyBesideTheLog(t *testing.T) {
 	if all := earlier(t, cut); len(all) != 0 {
 		t.Errorf("Earlier() = %+v, want none to go back to", all)
 	}
+	if es, err := os.ReadDir(filepath.Dir(kept)); err != nil || len(es) != 2 {
+		t.Errorf("beside the log there is %v, %v, want the list alone", es, err)
+	}
 	then := time.Now().Add(-31 * 24 * time.Hour)
 	if err := os.Chtimes(filepath.Join(cut.Dir, "before-1", "files"), then, then); err != nil {
 		t.Fatal(err)
