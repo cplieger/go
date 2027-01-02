@@ -45,7 +45,7 @@ func seconds(t time.Time) float64 {
 
 // nightly reports that some file has nightly backups. b.mu is held.
 func (b *Backups) nightly() bool {
-	return slices.ContainsFunc(b.c.Store.Files, func(f sqlitestore.File) bool { return b.keep[f.Name].of(Nightly) > 0 })
+	return slices.ContainsFunc(b.c.Store.Files, func(f sqlitestore.File) bool { return b.most(f.Name, Nightly) > 0 })
 }
 
 // deadline is by when the next nightly run has to have ended, zero while there is none. Only what

@@ -6,11 +6,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/cplieger/go/health/v2"
+	"github.com/cplieger/go/sqlitestore/internal/tryfile"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -22,7 +24,8 @@ const (
 // State is how a file is. The counts are those since it was opened.
 type State struct {
 	// Bytes is the size of the data with what is still in the log, FreeBytes what
-	// of it is unused and will be used again, LogBytes the size of the log.
+	// of it is unused and will be used again, LogBytes the size of the log. While Why is set
+	// one of these or DiskBytes can be 0 because nobody could ask, so show none then.
 	Bytes, FreeBytes, LogBytes int64
 	// MaxBytes is the limit, the smaller one of [DB.Limit] and [DB.SoftLimit], or [NoLimit].
 	MaxBytes int64
@@ -36,7 +39,9 @@ type State struct {
 	// when the first of them was since the last save that has changed a row on the disk, or
 	// zero. What the app itself refuses, a rule of a table or a caller who gives up is none.
 	// When nobody saves after a refusal, the store tries a small write itself every minute,
-	// and FailingSince is zero again once that is on the disk.
+	// and FailingSince is zero again once that is on the disk. Once an hour, while somebody asks
+	// for the state, it also writes a small file beside the store, and a disk that refuses that
+	// counts too.
 	Failed       uint64
 	FailingSince time.Time
 	// Waiting is how many saves wait for their turn.
@@ -48,16 +53,18 @@ type State struct {
 	// DamagedSince is when [DB.Check] has first found the damage that the last one found
 	// too, also before a restart, and zero without any.
 	DamagedSince time.Time
-	// Conditions are what is wrong, of [ConditionCodes], the one that says most first. Beside
-	// an error they are those that are known all the same, and Unasked are the codes of which
-	// nobody can tell now.
+	// Conditions are what is wrong, of [ConditionCodes], the one that says most first.
 	Conditions []health.Condition
-	Unasked    []string
+	// Unasked are the codes of which nobody can tell now, such as the room on a disk that has
+	// gone, and Why is what kept the store from asking, for the log.
+	Unasked []string
+	Why     error
 }
 
 type counts struct {
 	saves, notSaved, long, failed uint64
 	failingSince                  time.Time
+	byTry                         bool // no save has failed since then, only the small file
 	took                          time.Duration
 	waiting                       int
 }
@@ -68,14 +75,14 @@ func (n *counts) ended(start time.Time, saved, wrote bool, refusal error) (byDis
 	if saved {
 		n.saves++
 		if wrote {
-			n.failingSince = time.Time{}
+			n.failingSince, n.byTry = time.Time{}, false
 		}
 		return false
 	}
 	n.notSaved++
 	if refused(refusal) {
 		n.failed++
-		n.failingSince = cmp.Or(n.failingSince, start)
+		n.failingSince, n.byTry = cmp.Or(n.failingSince, start), false
 		return true
 	}
 	return false
@@ -84,6 +91,54 @@ func (n *counts) ended(start time.Time, saved, wrote bool, refusal error) (byDis
 // quiet is for how long nobody has been refused when the store tries the disk itself.
 const quiet = time.Minute
 
+// hourly is how often the store looks whether the disk takes anything. More often would keep a
+// disk awake that is meant to sleep.
+const hourly = time.Hour
+
+// tryHourly writes a small file beside the store once an hour. Else an app that saves seldom
+// would learn of a full disk, or of one that turned read-only, from the person whose save it
+// refuses. It is no save: one that fails at its last step would stop the store.
+func (d *DB) tryHourly() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.over || d.failed != nil || !d.n.failingSince.IsZero() || time.Since(d.tried) < hourly {
+		return
+	}
+	d.tried = time.Now()
+	d.trial = time.AfterFunc(0, d.trySmall)
+}
+
+// trySmall has the verdict of the disk about a small file, and tries again in a minute while
+// that is the only thing that has failed.
+func (d *DB) trySmall() {
+	u, err := d.enter("try of the disk")
+	if err != nil {
+		return
+	}
+	defer d.leave(u)
+	if d.inPlace() != nil { // that is told as it is
+		return
+	}
+	err = tryfile.Write(d.path + ".try")
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch {
+	case noDisk(err):
+		if d.n.failingSince.IsZero() {
+			d.n.failingSince, d.n.byTry = time.Now(), true
+		}
+		d.tryLater()
+	case d.n.byTry:
+		d.n.failingSince, d.n.byTry = time.Time{}, false
+	}
+}
+
+// noDisk says that the disk takes nothing. Any other error, such as too many open files, says
+// nothing about it.
+func noDisk(err error) bool {
+	return slices.ContainsFunc([]error{unix.ENOSPC, unix.EDQUOT, unix.EROFS, unix.EIO}, func(is error) bool { return errors.Is(err, is) })
+}
+
 // tryLater has the store try the disk after a while. In a file with few saves one refusal
 // would otherwise say for days that the disk takes nothing. d.mu is held.
 func (d *DB) tryLater() {
@@ -91,7 +146,11 @@ func (d *DB) tryLater() {
 		d.trial.Stop()
 	}
 	if !d.over && d.failed == nil {
-		d.trial = time.AfterFunc(quiet, d.tryDisk)
+		try := d.tryDisk
+		if d.n.byTry {
+			try = d.trySmall
+		}
+		d.trial = time.AfterFunc(quiet, try)
 	}
 }
 
@@ -99,6 +158,7 @@ func (d *DB) tryDisk() {
 	ctx, cancel := context.WithTimeout(context.Background(), quiet)
 	defer cancel()
 	s, err := d.State(ctx)
+	err = errors.Join(err, s.Why)
 	if err == nil && s.FailingSince.IsZero() { // somebody has saved meanwhile
 		return
 	}
@@ -130,11 +190,13 @@ func (d *DB) tryDisk() {
 	}
 }
 
-// State reads how the file is. It asks SQLite for two numbers and is cheap. Beside an error it
-// has all that could be read.
+// State reads how the file is. It asks SQLite for two numbers and is cheap. What cannot be
+// asked is no error, since the rest is needed most then: [State.Unasked] names it. An error
+// means that the store is closed or the context has ended.
 func (d *DB) State(ctx context.Context) (State, error) {
 	d.mu.Lock()
 	s := State{Saves: d.n.saves, NotSaved: d.n.notSaved, Failed: d.n.failed, FailingSince: d.n.failingSince, Long: d.n.long, SaveTime: d.n.took, Waiting: d.n.waiting, Unknown: d.failed != nil, MaxBytes: d.limit(), DamagedSince: d.damaged}
+	over := d.over
 	d.mu.Unlock()
 	s.Gone = d.inPlace() != nil
 	if ctx.Value(saving{}) == nil { // the logger of the app can use the store
@@ -155,16 +217,18 @@ func (d *DB) State(ctx context.Context) (State, error) {
 		s.Unasked = append(s.Unasked, CondDiskLow)
 	}
 	st, noLog := os.Stat(walOf(d.path))
-	switch {
-	case noLog == nil:
+	if noLog == nil {
 		s.LogBytes = st.Size()
-	case errors.Is(noLog, fs.ErrNotExist):
-		noLog = nil
-	default:
+	} else {
 		s.Unasked = append(s.Unasked, CondLogLong)
 	}
 	d.wrong(&s)
-	return s, errors.Join(noRoom, noSize, plain(noLog))
+	s.Why = errors.Join(noRoom, noSize, plain(noLog))
+	d.tryHourly()
+	if over || errors.Is(noSize, ErrClosed) {
+		return s, ErrClosed
+	}
+	return s, ctx.Err()
 }
 
 // short says that the disk or SQLite may refuse a save for want of room. The limit of the app
@@ -192,10 +256,11 @@ func (d *DB) asStore(ctx context.Context, do func(asks) error) error {
 		}
 		return do(tx)
 	}
-	if err := d.enter(); err != nil {
+	u, err := d.enter("look of the store")
+	if err != nil {
 		return err
 	}
-	defer d.leave()
+	defer d.leave(u)
 	r, err := d.reader(ctx)
 	if err != nil {
 		return err
@@ -260,11 +325,12 @@ func (d *DB) inTurn(ctx context.Context, do func() error) error {
 	if ctx.Value(saving{}) != nil {
 		return ErrNested
 	}
-	if err := d.enter(); err != nil {
+	u, err := d.enter("save")
+	if err != nil {
 		return err
 	}
 	defer d.say() // after the two below
-	defer d.leave()
+	defer d.leave(u)
 	return d.atTurn(ctx, do)
 }
 

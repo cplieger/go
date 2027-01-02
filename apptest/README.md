@@ -162,6 +162,7 @@ fixtures: session.json: request: marker api_key
 
 - `importrules.Check` runs `OnlyFrom`, `NotFrom`, `OnlyImports` and `NeverReach` rules, each refined by `Production`, `InDependencies` and `Because`, over the builds `WithTags` and `WithGOOS` add to the default Linux build.
 - `alertrules.CheckPromQL` checks a PromQL rule file and its promtool cases against a `PromQL` value.
+- `alertrules.CheckCodes` checks the condition codes of a PromQL rule file alone, for an app that cannot hand over its registry.
 - `alertrules.CheckLogQL` checks a LogQL rule file against a `LogQL` value.
 - `alertrules.Matches` reports whether an alert's pipeline selects a line, and `alertrules.Load` returns a rule file's alerting rules.
 - `alertrules.Loki.Push` sends `Stream` values of `Entry` lines to a new Loki tenant and returns it as a `Tenant`, whose `Query` returns an instant vector of `Sample` values.

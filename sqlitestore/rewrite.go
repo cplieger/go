@@ -21,10 +21,11 @@ func (d *DB) Rewrite(ctx context.Context) (err error) {
 	if ctx.Value(insideR{d}) != nil {
 		return ErrNested
 	}
-	if e := d.enter(); e != nil { // until the end: a close waits for both turns
+	u, e := d.enter("rewrite") // until the end: a close waits for both turns
+	if e != nil {
 		return e
 	}
-	defer d.leave()
+	defer d.leave(u)
 	ctx, ended := d.long(ctx)
 	defer ended(&err)
 	done, err := d.noBackup(ctx) // one reads the log

@@ -84,6 +84,7 @@ func (b *Backups) State(now time.Time) State {
 // wrong are the conditions that hold now. b.mu is held.
 func (b *Backups) wrong(now time.Time) (all []health.Condition) {
 	failed := slices.ContainsFunc(slices.Collect(maps.Values(b.files)), func(x FileState) bool { return !x.LastFailed.IsZero() })
+	b.red = b.red && failed
 	is := map[string]bool{
 		CondFolderGone: b.gone,
 		CondFailed:     failed && !b.gone, // the folder is where to look, not the app
@@ -100,6 +101,9 @@ func (b *Backups) wrong(now time.Time) (all []health.Condition) {
 		}
 		b.since[code.Name] = cmp.Or(b.since[code.Name], now)
 		c := health.Condition{Code: code.Name, Level: code.Level, Since: b.since[code.Name].UTC().Truncate(time.Second)}
+		// A folder that a look has not found can be a NAS that sleeps. One that took no backup is a
+		// fault, until it takes something again.
+		c.Unhealthy = b.red && (code.Name == CondFailed || code.Name == CondFolderGone)
 		if good := b.lastGood(); len(code.Facts) > 0 && !good.IsZero() {
 			c.Facts.SetInstant("last_good_at", good)
 		}
@@ -126,7 +130,7 @@ func (b *Backups) lastGood() (t time.Time) {
 // refresh works out from the folder when the last good backups were made. A person
 // can have removed some, or brought others.
 func (b *Backups) refresh(ctx context.Context) error {
-	s, err := b.see(ctx, false)
+	s, err := b.see(ctx, false, true)
 	b.learn(&s, err)
 	return err
 }
@@ -146,6 +150,7 @@ func (b *Backups) learn(s *seen, err error) {
 	}
 	b.mu.Lock()
 	b.dir, b.gone, b.reach = s.Dir, errors.Is(err, ErrFolderGone), s.reach
+	b.red = b.red && (err != nil || !s.takes.Equal(b.failed)) // one can have failed since
 	for _, name := range s.removed {
 		delete(b.stay, name)
 	}
@@ -235,18 +240,18 @@ func (b *Backups) note(ctx context.Context, why Reason, files []string, made Bac
 	now := time.Now()
 	b.gone = errors.Is(err, ErrFolderGone)
 	if err != nil {
-		b.failed = now
+		b.failed, b.red = now, true
 	}
 	for _, name := range files {
 		s := b.files[name]
-		delete(b.night, name)
-		if err != nil && why == Nightly {
+		if err != nil && why == Nightly { // one by hand that fails after it makes nothing good
 			b.night[name] = true
 		}
 		if err != nil {
 			s.LastFailed = now
 			b.fails[name]++
 		} else {
+			delete(b.night, name)
 			s.LastGood, s.LastFailed, s.Took = now, time.Time{}, made.Took
 		}
 		if err == nil && made.Why == Nightly {

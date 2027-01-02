@@ -89,6 +89,7 @@ var notes = []string{
 	aboutSQL,
 	fromSQL,
 	keysSQL,
+	lostSQL,
 }
 
 const (

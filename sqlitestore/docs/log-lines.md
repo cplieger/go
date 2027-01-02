@@ -40,6 +40,7 @@ Most of what is wrong is a [condition](conditions.md) too. That is the better ba
 | `sqlitestore.update.done` | INFO | all of them have | `version` |
 | `sqlitestore.update.file_left_out` | WARN | one file could not, because it is damaged. The others have | `file`, `error` |
 | `sqlitestore.step.panic` | ERROR | a function of a step or a part has ended in a panic. Nothing has changed | those of `slogx.PanicAttrs` |
+| `sqlitestore.log.set_aside` | WARN | a log lay beside a file that was closed in order, such as an older copy in the place of a lost one. It is kept in that folder for 30 days | `file`, `in`, `bytes` |
 | `sqlitestore.before.removed_for_room` | WARN | the disk was too full for a change, so an older state that was set aside is gone | `name` |
 | `sqlitestore.change.mark_left` | WARN | a change is done, and the next start clears up after it | `error` |
 | `sqlitestore.numbers.unknown` | WARN | the file of today could not be read, so a number of a row can be given a second time | `error` |
@@ -55,6 +56,8 @@ Most of what is wrong is a [condition](conditions.md) too. That is the better ba
 | `backup.remove_failed` | ERROR | an old one could not be removed, so the folder grows | `name`, `error` |
 | `backup.folder.unreadable` | WARN | the folder of the backups could not be read | `error` |
 | `backup.folder.reach_wide` | WARN | others can read the folder of the backups | `reach` |
+| `backup.keep_all.not_noted` | WARN | that no backup is to be removed could not be written down. This start knows it all the same | `error` |
+| `backup.keep_all.unreadable` | WARN | what an earlier start has written down about that cannot be read, so all backups stay for a day | `error` |
 | `backup.room_given_back` | INFO | a file was written anew, and the disk has the room of deleted rows again | `file`, `bytes`, `seconds` |
 | `backup.room_not_given_back` | WARN | that has failed. The next night tries again | `file`, `error` |
 | `backup.live_file_not_checked` | WARN | the nightly check could not be made. It is tried again after 15 minutes | `file`, `error` |

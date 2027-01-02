@@ -25,9 +25,11 @@ type Findings struct {
 	secrets map[string]settings.SecretState
 	// typed are the secrets that the request changes or removes.
 	typed []string
-	// file is set for an import: it has nobody who reads a warning, and it can
-	// bring no secret along, so what a person has to type its answer names.
-	file bool
+	// file is set for an import, and for its check: it can bring no secret along, so what a
+	// person has to type its answer names. An import has nobody who reads a warning, and the
+	// check of it takes those of the rule out of warned.
+	file   bool
+	warned []httpwire.CheckedWarning
 	// form is set where the values are a map[string]any, whose outermost keys the
 	// store calls fields.
 	form bool
@@ -82,9 +84,11 @@ func (f *Findings) Close(path string, value any, code errcode.Code, restsOn ...s
 // Warn warns of something that stops no save. code is one of the section's
 // Warns.
 func (f *Findings) Warn(code errcode.Code) {
-	if !f.file {
-		f.of.Warn(code)
+	if f.file {
+		f.warned = append(f.warned, httpwire.CheckedWarning{Code: code})
+		return
 	}
+	f.of.Warn(code)
 }
 
 // WarnCount is Warn of something that concerns n things, such as the passkeys
@@ -92,6 +96,8 @@ func (f *Findings) Warn(code errcode.Code) {
 func (f *Findings) WarnCount(code errcode.Code, n int) {
 	if !f.file {
 		f.of.WarnCount(code, n)
+	} else if n > 0 {
+		f.warned = append(f.warned, httpwire.CheckedWarning{Code: code, Count: Loss{Count: n}.count()})
 	}
 }
 

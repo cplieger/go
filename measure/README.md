@@ -155,6 +155,16 @@ var turns = measure.NewLabeledCounter("turns_total", "Turns taken, by agent", me
 
 The [package reference](https://pkg.go.dev/github.com/cplieger/go/measure/v3) has a runnable example of each pattern but two, and `go test` keeps them true. Tests check the other two, serving `Handler` alone and taking a series with no labels off the page.
 
+- Count the app's own ERROR lines by their names with `NewErrorsLogged`, so that one alert covers every line that anybody ever writes at ERROR:
+
+  ```go
+  errorsLogged := measure.NewErrorsLogged()
+  reg.MustRegister(errorsLogged)
+  slogx.Setup(slogx.Options{Errors: func(event string) { errorsLogged.Inc(event) }})
+  ```
+
+  It registers in every registry you make, and each serves the same counts. So make it once, also in an app that starts anew inside its process, as after a restore, or that serves a page of its own while its database does not open.
+
 - Seed a labeled counter at 0. A labeled counter has no series until its first record, so an alert on `increase()` cannot tell no failures from no series. Pass the label sets known at startup, from your configuration or an enum, with `WithSeed`. Record a value added later with `Add(0, labels...)` where your code adds it.
 
   A labeled histogram's label set added later, such as a profile created in the UI, takes `Seed(labels...)`. That serves every bucket, `_sum` and `_count` at 0 until its first observation.
@@ -180,6 +190,7 @@ The [package reference](https://pkg.go.dev/github.com/cplieger/go/measure/v3) ha
 - Run-time seeding: `(*LabeledHistogram).Seed`, and a labeled counter seeds with `Add(0, labels...)`.
 - Declarations: `Unit`, `Kind`, `Export` and `Source` with their constants, and the `Option` functions `WithExport`, `WithUnbounded`, `WithValues`, `WithSeed` and `WithBuckets`. Every instrument and `Desc` returns a `Declaration` through the sealed `Declared` interface. `Declaration.Values` holds each declared label's list.
 - Buckets: `DefaultBuckets` and `APIBuckets`.
+- The app's own log: `NewErrorsLogged`, an `ErrorsLogged`, the counter `errors_logged_total` with the label `event`.
 - Timing and HTTP: `NewTimer`, `(*LabeledHistogram).NewTimer` and `RecordHTTP`.
 - Errors: `DeclarationError`, whose `Metric()` and `Value()` accessors hand back the declaration a refusal names. Neither its message nor any rendering of the error prints them. The two operands sit in unexported fields, so `json.Marshal`, a nested slog record, `%#v` and a copy of the struct are safe by default.
 - Registry: `NewRegistry` with its `WithLogger` option (`RegistryOption`), `Register`, `MustRegister`, `Handler` and the `Metric` interface, which only this package can implement. An `ExportChartdata` `Desc` registers on its own too, reserving its name for a series only charts draw.

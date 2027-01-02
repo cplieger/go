@@ -6,6 +6,7 @@ This page is for a developer wiring httpserver's access log and request metrics.
 
 - `HeaderRequestID` is the `X-Request-ID` header name.
 - `ValidRequestID(s)` accepts 1 to 64 characters, each one of `A-Z`, `a-z`, `0-9`, `_` or `-`.
+- `RequestID(sent)` checks an id that a client has sent in the same way and gives it back written anew. Use that one in your own log lines: a code scan such as GitHub's takes the text that was sent for a stranger's, whatever has checked it.
 - `NewRequestID()` returns 16 random bytes from `crypto/rand`, hex-encoded.
 - `WithRequestID(ctx, id)` and `RequestIDFromContext(ctx)` carry the id through a context.
 

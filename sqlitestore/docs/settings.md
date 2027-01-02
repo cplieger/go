@@ -52,7 +52,7 @@ A section that nobody has saved has a tag too, so two people who both save it fo
 
 `Check` has to take the default, for example a mail server that nobody has named yet. `New` refuses a struct with `omitempty`, because a chosen "off" would then read as the default. It also refuses the option `string`, and a password in the open.
 
-A switch that saves by itself uses `Change`, which reads the section inside the save. Two people with two switches never get in each other's way.
+A switch that saves by itself uses `Change`, which reads the section inside the save. Two people with two switches never get in each other's way. For a command on the server, such as one that trusts a proxy, take `Repair`: it does the same, and begins with your defaults where nobody can read the section any more. Name the fields that the command sets, as in `Repair(ctx, tx, who, do, "proxies")`, or one that nobody can read stays as it is when it gets its default.
 
 Make a field a pointer when "never chosen" has to stay apart from "off": it follows your default until a person chooses. Setting it to `nil` in `Change` goes back to never chosen.
 

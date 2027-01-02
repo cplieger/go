@@ -20,7 +20,7 @@ func ConditionCodes() health.Codes {
 	return health.Codes{{
 		Name: CondInvalid, Subject: "settings_section", Level: health.LevelProblem,
 		Facts:   []health.FactSpec{{Name: "fields_count", Kind: health.FactNumber, Meaning: "How many values of the section are not valid."}},
-		Meaning: "A stored setting is not valid any more, such as after an update. What rests on it does not run until a person has saved it anew.",
+		Meaning: "A stored setting is not valid any more, such as after an update. What rests on it does not run, or goes by a safe value, until a person has saved it anew.",
 	}}
 }
 

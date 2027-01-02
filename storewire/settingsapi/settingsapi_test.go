@@ -103,6 +103,9 @@ func (a *app) Person(context.Context, string) error {
 	return nil
 }
 
+// KeyMay lets every key take every action, which opens no section without RemoveByKey.
+func (*app) KeyMay(context.Context, string) bool { return true }
+
 func (*app) Codes(httpwire.Access) []errcode.Code { return []errcode.Code{"auth_forbidden"} }
 
 func newApp(t testing.TB, edit ...func(*settingsapi.Set)) *app {
@@ -170,6 +173,61 @@ func TestASaveThatDeletesAsksForItsRight(t *testing.T) {
 	a.lacks = "nothing"
 	if _, status, _ := save("5"); status != http.StatusOK {
 		t.Errorf("a shorter time with the right: %d", status)
+	}
+}
+
+// The log of an app hears of every change in the step of the save, by hand and by a file, and
+// of nothing else. What it cannot write down is not saved.
+func TestEveryChangeIsNoted(t *testing.T) {
+	var heard []string
+	var full error
+	a := newApp(t, func(s *settingsapi.Set) {
+		s.Noted = func(ctx context.Context, tx *sqlitestore.Tx, section string, changed []string) error {
+			// Its tx is that of the save: nobody else can see the new port yet.
+			port, _, err := sqlitestore.One(ctx, tx, func(r *sql.Rows) (p string, err error) { err = r.Scan(&p); return p, err }, "select json_extract(body, '$.port') from settings_sections where name = ?", section)
+			heard = append(heard, section+" "+strings.Join(changed, " ")+" "+port)
+			return errors.Join(err, full)
+		}
+	})
+	save := func(section, body string) answer {
+		t.Helper()
+		return a.call(t, http.MethodPut, section, view[mail](t, a.call(t, http.MethodGet, section, "", "")).Tag, body)
+	}
+	wants := func(what string, want ...string) {
+		t.Helper()
+		if !slices.Equal(heard, want) {
+			t.Errorf("%s: it has heard %q, want %q", what, heard, want)
+		}
+		heard = nil
+	}
+	body := `{"value":{"host":"mail.example.org","port":26,"user":"","headers":{}},"secrets":{"password":"made-up"}}`
+	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	if got := a.call(t, http.MethodPut, "mail", tag, body); got.status != http.StatusOK {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	wants("a save with a password", "mail host port secrets.password 26")
+	a.call(t, http.MethodPut, "mail", tag, body)
+	wants("the same save sent again")
+	save("mail", `{"value":{"host":"mail.example.org","port":26,"user":"","headers":{}}}`)
+	wants("a save that changes nothing")
+	save("mail", `{"value":{"host":"mail.example.org","port":0,"user":"","headers":{}}}`)
+	wants("a save that is refused")
+
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	other := strings.Replace(file, `"port": 26`, `"port": 27`, 1)
+	if got := a.call(t, http.MethodPost, "import", "", other); other == file || got.status != http.StatusOK {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	wants("a file, which brings no password to another port", "mail port secrets.password 27")
+	full = errors.New("the log is full")
+	if got := save("mail", `{"value":{"host":"mail.example.org","port":28,"user":"","headers":{}}}`); got.status != http.StatusInternalServerError {
+		t.Errorf("a save that nobody can write down: %d %s", got.status, got.body)
+	}
+	if got := a.call(t, http.MethodPost, "import", "", file); got.status != http.StatusInternalServerError {
+		t.Errorf("a file that nobody can write down: %d %s", got.status, got.body)
+	}
+	if now := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")); now.Value.Port != 27 {
+		t.Errorf("the port is %d after that, want 27", now.Value.Port)
 	}
 }
 
@@ -1454,6 +1512,109 @@ func TestASaveLooksAtTheServerBeforeItsTurn(t *testing.T) {
 	}
 }
 
+// A program reads the section, changes one field and sends it back. A null that somebody chose,
+// such as "for ever", stays one, also out of a file.
+func TestWhatASectionAnswersCanBeSentBack(t *testing.T) {
+	type hours struct {
+		Hours port `json:"hours"`
+	}
+	type agent struct {
+		Memory httpwire.Null[port]  `json:"memory"` // null is "by itself"
+		Days   httpwire.Null[port]  `json:"days"`   // null is "for ever"
+		Left   *httpwire.Null[port] `json:"left"`
+		Jobs   []*hours             `json:"jobs"`
+		ByName map[string]*hours    `json:"by_name"`
+	}
+	section := &settings.Section[agent]{Name: "agent", Default: func() agent { return agent{Days: httpwire.Null[port]{V: 30, Valid: true}} }}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[agent, settingsapi.NoSecrets]{Section: section}}
+	})
+	holds := func(value string) (tag string) {
+		t.Helper()
+		got := a.call(t, http.MethodGet, "agent", "", "")
+		if !strings.Contains(got.body, `"value":`+value) {
+			t.Fatalf("the section answers %s, want %s", got.body, value)
+		}
+		return view[agent](t, got).Tag
+	}
+	save := func(tag, value string) {
+		t.Helper()
+		if got := a.call(t, http.MethodPut, "agent", tag, `{"value":`+value+`}`); got.status != http.StatusOK {
+			t.Fatalf("%s is refused: %s", value, got.body)
+		}
+	}
+	first := `{"memory":null,"days":30,"left":null,"jobs":null,"by_name":null}`
+	forEver := `{"memory":512,"days":null,"left":7,"jobs":[null,{"hours":2}],"by_name":{"nas":null}}`
+	week := `{"memory":null,"days":7,"left":null,"jobs":[],"by_name":{}}`
+	save(holds(first), first)
+	save(holds(first), forEver)
+	save(holds(forEver), forEver)
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	save(holds(forEver), strings.Replace(week, `"left":null,`, "", 1))
+	holds(week)
+	got := a.call(t, http.MethodPost, "import", "", file)
+	if want := `"changed":{"agent":["by_name[nas]","days","jobs","left","memory"]}`; got.status != http.StatusOK || !strings.Contains(got.body, want) {
+		t.Errorf("the file: %d %s, want %s", got.status, got.body, want)
+	}
+	holds(forEver)
+}
+
+func TestAdapterRefusesAPointerInASection(t *testing.T) {
+	type hours struct {
+		Hours port `json:"hours"`
+	}
+	type limit struct {
+		Limit *port `json:"limit"`
+	}
+	type embedded struct {
+		*hours
+		Report bool `json:"report"`
+	}
+	type deep struct {
+		Jobs map[string][]*limit `json:"jobs"`
+	}
+	type inNull struct {
+		Rest *httpwire.Null[limit] `json:"rest"`
+	}
+	type unsent struct {
+		Kept *port `json:"-"`
+		Hour port  `json:"hour"`
+	}
+	refused(t, limit{}, "limit")
+	refused(t, embedded{}, "*settingsapi_test.hours")
+	refused(t, deep{}, "jobs.limit")
+	refused(t, inNull{}, "rest.limit")
+	refused(t, unsent{}, "")
+}
+
+// refused holds a section of v's type to being refused for the pointer at, "" for none. One that
+// the app reads and saves by calls of its own is never refused for it.
+func refused[T any](t *testing.T, _ T, at string) {
+	t.Helper()
+	section := &settings.Section[T]{Name: "jobs"}
+	all, err := settings.New("test", nil, func(any) (errcode.FieldErrors, error) { return nil, nil }, section)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, own := range []bool{false, true} {
+		var set settingsapi.Set
+		newApp(t, func(s *settingsapi.Set) { set = *s })
+		set.Settings, set.Tables, set.Rows = all, nil, []settingsapi.Row{&settingsapi.Section[T, settingsapi.NoSecrets]{Section: section, OwnCalls: own}}
+		_, err = settingsapi.Adapter(set)
+		if says := `the pointer "` + at + `" is answered as null`; at == "" || own {
+			if err != nil {
+				t.Errorf("calls of its own: %t; Adapter = %v, want no error", own, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("Adapter = %v, want the pointer %q", err, at)
+		}
+	}
+}
+
 func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
 	section := func(name string) *settings.Section[scan] {
 		return &settings.Section[scan]{Name: name, Default: func() scan { return scan{Hours: 24} }}
@@ -1486,6 +1647,14 @@ func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
 			s.Rows = append(s.Rows, &settingsapi.Section[scan, plain]{Section: section("more")})
 		},
 		"so the set needs May": func(s *settingsapi.Set) { s.May = nil },
+		"ask for two rights": func(s *settingsapi.Set) {
+			s.May, s.Tables = nil, nil
+			for _, r := range s.Rows {
+				if r, is := r.(*settingsapi.Section[mail, mailSecrets]); is {
+					r.SaveRight = ""
+				}
+			}
+		},
 		"everything lacks the section \"more\"": func(s *settingsapi.Set) {
 			s.Rows = append(s.Rows, &settingsapi.Section[scan, settingsapi.NoSecrets]{Section: section("more")})
 		},
@@ -1581,6 +1750,35 @@ func TestASecretIsNowhere(t *testing.T) {
 	}
 }
 
+// The app has started without a key. A password cannot be kept, and everything else can.
+func TestASecretWithoutAKeyIsRefusedByItsOwnCode(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		all := make([]settings.Definition, 0, len(s.Rows))
+		for _, r := range s.Rows {
+			switch r := r.(type) {
+			case *settingsapi.Section[mail, mailSecrets]:
+				all = append(all, r.Section)
+			case *settingsapi.Section[site, settingsapi.NoSecrets]:
+				all = append(all, r.Section)
+			case *settingsapi.Section[scan, settingsapi.NoSecrets]:
+				all = append(all, r.Section)
+			}
+		}
+		var err error
+		if s.Settings, err = settings.New("test", sealed.New([32]byte{}), httpwire.FieldsRefused, all...); err != nil {
+			t.Fatal(err)
+		}
+	})
+	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	value := `"value":{"host":"one","user":"","port":26,"headers":{}}`
+	if got := a.call(t, http.MethodPut, "mail", tag, `{`+value+`,"secrets":{"password":"made-up"}}`); got.status != http.StatusServiceUnavailable || got.code != settingsapi.CodeNoKey {
+		t.Errorf("with a password: %d %s, want %s", got.status, got.body, settingsapi.CodeNoKey)
+	}
+	if v := view[mail](t, a.call(t, http.MethodPut, "mail", tag, `{`+value+`}`)).Value; v.Host != "one" {
+		t.Errorf("without one: %+v", v)
+	}
+}
+
 // The kit serves each row and holds its answers to what the table declares.
 func TestTheCallsKeepTheirContract(t *testing.T) {
 	a := newApp(t)
@@ -1601,6 +1799,8 @@ func TestTheCallsKeepTheirContract(t *testing.T) {
 		{Row: "settings.export", Request: a.request(t, http.MethodGet, "export", "", "")},
 		{Row: "settings.import", Request: a.request(t, http.MethodPost, "import", "", file)},
 		{Row: "settings.import", Request: a.request(t, http.MethodPost, "import", "", "{}")},
+		{Row: "settings.import.check", Request: a.request(t, http.MethodPost, "import/check", "", strings.Replace(file, `"port": 26`, `"port": 25`, 1))},
+		{Row: "settings.import.check", Request: a.request(t, http.MethodPost, "import/check", "", "{}")},
 		{Row: "settings.all", Request: a.request(t, http.MethodGet, "all", "", "")},
 	})
 }
@@ -1769,7 +1969,7 @@ func TestSavingIsAskedInEveryWrite(t *testing.T) {
 	for i := range table.Endpoints {
 		ep := &table.Endpoints[i]
 		writes := strings.HasSuffix(ep.Name, ".save") || strings.HasSuffix(ep.Name, ".import") || strings.HasSuffix(ep.Name, ".confirm")
-		if ep.Checks == "" && ep.Name != "settings.scan.save" && slices.Contains(ep.Errors, "scan_no_mail") != writes {
+		if !strings.HasSuffix(ep.Name, ".check") && ep.Name != "settings.scan.save" && slices.Contains(ep.Errors, "scan_no_mail") != writes {
 			t.Errorf("%s publishes %v, want Saving's code where the call writes", ep.Name, ep.Errors)
 		}
 	}

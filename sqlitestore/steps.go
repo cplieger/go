@@ -27,6 +27,11 @@ type Part struct {
 	// NoBackup names tables whose rows a backup leaves out: what a scan gives
 	// again, and what a restore must not revive, such as sessions.
 	NoBackup []string
+	// NotBack names tables whose rows count for the data beside them on that day alone, such as
+	// a person's yes to a deletion. They are empty after [Back] and after [Confirm]. Unlike
+	// WentBack it needs nothing of the file of today, so it holds no way back up. Each
+	// stands in NoBackup too.
+	NotBack []string
 	// Secret names columns, "connections.token", that are NULL in a backup, and
 	// after a restore as well unless Restored fills them.
 	Secret []string
@@ -138,14 +143,14 @@ func (h have) judge(f File) (behind bool, err error) {
 		if slices.Contains(f.Gone, name) {
 			behind = true
 		} else if !slices.ContainsFunc(f.Parts, func(q Part) bool { return q.Name == name }) {
-			return false, fmt.Errorf("%w (%s)", ErrNewer, p.version)
+			return false, fmt.Errorf("%w (%s): this program does not name its part %q", ErrNewer, p.version, name)
 		}
 	}
 	for _, q := range f.Parts {
 		p, there := h[q.Name]
 		switch {
 		case p.step > len(q.Steps):
-			return false, fmt.Errorf("%w (%s)", ErrNewer, p.version)
+			return false, fmt.Errorf("%w (%s): it has %d steps of %q, and this program %d", ErrNewer, p.version, p.step, q.Name, len(q.Steps))
 		case p.sums != sums(q.Steps[:p.step]):
 			return false, fmt.Errorf("%w (%s)", ErrEdited, q.Name)
 		}
@@ -251,6 +256,9 @@ func (c *conn) inTx(ctx context.Context, do func() error) error {
 func (s *Set) steps(ctx context.Context, c *conn, f File, h have, isNew bool) error {
 	if isNew {
 		if err := errors.Join(c.do(ctx, ownSQL), c.do(ctx, "insert into sqlitestore_store values(?)", rand.Text())); err != nil {
+			return known(err)
+		}
+		if err := s.mark(ctx, c); err != nil {
 			return known(err)
 		}
 	}

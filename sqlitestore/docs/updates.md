@@ -43,7 +43,7 @@ An older version of your app refuses a file that has more steps than it knows, o
 
 A person or a key that was removed since would be there again. `Part.WentBack` runs before your app does and decides about them. A part gets the file of today when that has gone through the same steps of this part. Where it cannot, because an update has changed the part or the file is damaged, `Back` returns `ErrToday` and changes nothing: who or what was removed since would be there again without a word. Ask a person, and name the file in the last argument when they want to go on. The part gets nothing of today then, so end every sign-in.
 
-What a person has confirmed for the state of then holds for its data alone. If your `WentBack` takes data of today along, ask again there, such as with `settingsapi.AskAgain` of storewire.
+What a person has confirmed for the state of then holds for its data on that day alone. Name such a table in `Part.NotBack`: it is empty after `Back` and after `Confirm`, so your app asks again. It needs no file of today, so it never leads to `ErrToday`.
 
 `Back` keeps what it replaces, so a second `Back` undoes the first. The newer version calls that one.
 
@@ -51,9 +51,9 @@ What a person has confirmed for the state of then holds for its data alone. If y
 
 The files that a change replaces stay in the live folder, in `before-1`, `before-2` and so on. A name never changes and is never given twice while the state is there. `Earlier` lists them, the newest first, and `Back` returns to one by its name. `Past.Fits` is nil for those this version can go back to, so your page offers no other. With `ErrDamaged` a file in it was damaged already when it was replaced. `Back` still returns to it, for a person who wants to rescue that file, but your app cannot open it.
 
-- They stay for 30 days, or for `Config.KeepOld`, and go at the first start or change after that. So a person who took back the wrong backup, and then another one, still gets to where they began.
+- They stay for 30 days, or for `Config.KeepOld`, and go at the first start after that. While a file is missing or damaged they all stay, since one of them can have the last copy. So a person who took back the wrong backup, and then another one, still gets to where they began.
 - An update that damages something, and the one that repairs it the next day, leave you both states from before.
-- When an update or a restore needs room, copies of older updates go first, the oldest before the others. What a person has replaced never goes for that.
+- When an update or a restore needs room, copies of older updates go first, and what is older than its time, the oldest before the others. What has a copy of a file that is missing or damaged today stays. What a person has replaced within its time never goes for that.
 - A change that only brings files, such as a restore on an empty server, has replaced nothing.
 - An older state goes through the steps it lacks, as a backup does.
 - When the clock of the machine was behind while something was replaced, the 30 days begin once it is right.

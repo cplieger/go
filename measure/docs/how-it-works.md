@@ -42,7 +42,7 @@ A histogram instrument uses `DefaultBuckets` unless you pass the `WithBuckets` o
 
 `NewRegistry(prefix)` creates a registry that prefixes every metric it registers with `<prefix>_`. Process metrics keep their own names. Pass `""` for no prefix. Build a registry only with `NewRegistry`, because the zero `Registry` panics on its first registration. Histograms and the three labeled types also need their constructors, because their zero values panic on the first record.
 
-`Register(m)` accepts any of the eight metric types and a collector. It returns an error in each of these cases:
+`Register(m)` accepts any of the eight metric types, a collector and an `ErrorsLogged`, which alone registers in several registries. It returns an error in each of these cases:
 
 - The metric captured a construction error, described in [Construction errors](#construction-errors), including a declaration [Declarations](declarations.md#what-registration-refuses) refuses.
 - The metric is already registered.

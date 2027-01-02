@@ -88,7 +88,7 @@ export function wordOf(text: string, kinds: readonly string[]): At | undefined {
   return out;
 }
 
-/** Sends a passive GET that asks for `kinds`. */
+/** Sends a passive GET that asks for `kinds`, to the page's own server whatever `href` names. */
 export function request(
   href: string,
   kinds: readonly string[],
@@ -98,7 +98,7 @@ export function request(
   for (const kind of kinds) {
     url.searchParams.append("kind", kind);
   }
-  return fetch(url, {
+  return fetch(location.origin + url.pathname + url.search, {
     signal,
     cache: "no-store",
     mode: "same-origin",

@@ -2,7 +2,7 @@
 
 This page is for a Go developer whose app serves conditions. Conditions are the problems and warnings its API returns and its UI shows in the header status. The page covers the wire shape, the code list and the tests that hold derived conditions to it. It also covers the `<prefix>_condition{code, id}` metric family, the lines in the log and the API row that publishes the list.
 
-health gives the shared part only. Your app writes the one function that derives its conditions at read time from its own state, and stores none. `/healthz` stays independent of conditions: it must answer while a store will not open, so `CheckHandler` never reads them.
+health gives the shared part only. Your app writes the one function that derives its conditions at read time from its own state, and stores none. `/healthz` never asks for them: it must answer while a store will not open. It can go by what the last look has left in memory, as [What turns the container red](#what-turns-the-container-red) says.
 
 ## The wire shape
 
@@ -146,7 +146,20 @@ if err == nil && keys.Sealer().KeyIDs().Current == "" && sealedValues > 0 {
 Two ways lead out of both:
 
 - **The right file is put back,** with the app stopped. The condition stays until the next start, since the app holds no key before.
-- **It is lost for good,** and a person says so. Delete the sealed values from the store first, and then call `Create`. The person enters the passwords again. Do both under one lock, and look first whether the key is still missing: a second click would otherwise delete what was entered since the first.
+- **It is lost for good,** and a person says so. Call `Create`, and then tell your store that the new key counts from now on, as `Set.NewKey` of sqlitestore does. The person enters the passwords again. Leave the old sealed values where they are, since they open again when the old key file is found after all. Do both under one lock, and look first whether the key is still missing: a second click would otherwise begin anew.
+
+`health.KeyFileOlder()` is the code `key_file_older`, for a copy of the right key file that was made before the key was changed. `key_file_foreign` would say "of another installation", and the person looks in the wrong place. It is a `problem`, urgent, with the facts `path` and `later_key_at`, the day of the key that is needed. Its sentence has two ways out: put the newer file in its place, or go on with this one, by your app's command for a new key such as `app admin new-key`, and type in again what was saved since. [`sqlitestore`](../../sqlitestore/docs/key.md) knows it: `Newer` of `Set.CheckKey` is that day.
+
+`health.KeyFileUnusable()` is the code `key_file_unusable`, for a key file that lies at its path and that your app cannot read a key out of. Without it the app says nothing, or `key_file_missing`, and a person who has just put the file back is told to put it back. It is a `problem`, urgent, with the facts `path` and `reason`. Each reason asks for another step, so give each its own sentence:
+
+| `reason` | What is wrong | What helps |
+| --- | --- | --- |
+| `damaged` | The file holds no key, as an empty one | The right file from a backup |
+| `wrong_owner` | The file, its folder or the lock file beside it belongs to another user than your app's, as a copy that root has made | `chown` to the app's user, for the folder and all in it |
+| `no_access` | Your app may not read the file, or may not write in its folder | The permissions of both |
+| `other` | Anything else, such as another program that holds the file, or a disk that fails | The line in the log |
+
+Raise it for an error of `OpenKeyFile`. `UnusableReason(err)` of [`sealed`](../../core/sealed/docs/key-file.md) gives the word.
 
 `health.KeyFileGone()` is the code `key_file_gone`, for a key file that went away while the app runs: somebody deleted its folder, or a disk went. **It asks for the opposite of `key_file_missing`.** The key is still in memory, and a restart loses it for good. So its words begin with that: write the file again before the app stops. It is a `problem` with the fact `path`, and urgent, so it reaches every screen.
 
@@ -206,6 +219,47 @@ func (s *Status) Conditions(ctx context.Context) []health.Condition {
 - Every condition of such a code stays with the facts it had, also one of another source, until a call no longer names the code. One that begins is there at once.
 - Put a condition into your list that says what went away. Its text is what helps, and the others stand beside it. That is for a source that goes away while your app runs: an app whose data folder is missing at its start does not start.
 - What is kept is in memory. After a restart the codes that nobody can ask are not in the list.
+
+## What turns the container red
+
+Docker shows one thing of an app, healthy or not. Keep it for the machine the app runs on, where somebody has to look at disks and mounts:
+
+| What is wrong | `/healthz` |
+| --- | --- |
+| The app cannot write to a folder it needs: the disk is full, the folder went away, the right is missing | 503, and the app goes on |
+| Its own data or its key file does not open | 503, and the app says what helps |
+| A work loop has stopped | 503, by [`Loops`](status.md#several-work-loops) |
+| Another service is away or refuses a key, a setting is wrong | 200. The page of the app, its log and its alerts say it |
+
+Set `Unhealthy` in each condition of the first two rows where you make it. Then add the checks of your [`ConditionLog`](#the-log), here `said`, to those you have:
+
+```go
+// In the loop that looks at your conditions:
+if !folderIsThere() {
+	active = append(active, health.Condition{Code: "store_gone", Level: health.LevelProblem, Since: since, Unhealthy: true})
+}
+said.Record(active)
+
+// Where you wire /healthz:
+checks := []health.Check{
+	{Signal: st, Reason: "the app is starting or stopping"},
+}
+mux.Handle("GET /healthz", health.CheckHandler(append(checks, said.Checks()...)...))
+```
+
+There is one check for each code of your list. Its reason is the name of the code and the sentence that your `Detail` has for it, so whoever sees a red container reads what helps: `503 {"status":"unhealthy","reasons":["store_gone: The data folder is gone. Mount it again."]}`. Docker's health log has the name alone. `/healthz` answers everybody, so the sentence holds no path, host or name of this installation.
+
+- **The checks read memory alone,** what the last `Record` saw. Before the first one all of them pass, so let `st` count the app as starting until then, or a key file that is missing at the start shows green for a while. A condition that [nobody can judge now](#what-nobody-can-judge-now) keeps its mark. Give the loop that calls `Record` a place in [`Loops`](status.md#several-work-loops): when it hangs, these checks keep their last answer, and only the loop is late.
+- **The mark is on the condition and not on its code,** since one code can be both. A backup folder that is away at night is no fault while no backup is due. It is one when a backup could not be written.
+- **Four codes of the key file need no mark:** `key_file_missing`, `key_file_foreign`, `key_file_older` and `key_file_unusable`. With `key_file_gone` the app still has the key and reads all it has stored. A restart would lose the key, so this one stays 200.
+- **A library can set the mark** in the conditions it gives you.
+- **In an app without a port,** give the `Signal` of each check to `LoopsOptions.Also`.
+
+Three things to tell the people who run your app:
+
+- Traefik's Docker provider sends nobody to a container that is unhealthy. While the app is red, its page opens by its own port.
+- On Kubernetes, `/healthz` is no address for a liveness probe, since that one restarts the app, and a full disk is no reason for it. A `tcpSocket` probe on the port is enough there. `GET /readyz` is for the readiness probe.
+- A tool that restarts each red container ends an app which could have gone on. When the key file went away together with the folder, such a restart loses the key for good.
 
 ## The metric family
 
@@ -270,12 +324,12 @@ Call `Record` from the one loop that derives your conditions, since two calls at
 | `condition.state.began` | ERROR for a problem, WARN for a warning | The condition is there for the first time. After a restart each one that stands begins once more. |
 | `condition.state.changed` | the same | One of its facts changed. A fact with `Reading: true` moves by itself, so it never counts. |
 | `condition.state.ended` | INFO | The condition is gone. |
-| `condition.state.stands` | INFO | The condition still stands, every `Repeat`. Without a `Repeat` there is no such line. |
+| `condition.state.stands` | as for its begin | The condition still stands, every `Repeat`. Without a `Repeat` there is no such line. |
 
 Each line has the same fields:
 
 - `code` and `id`, the same two as the labels of the metric family, so an alert reads alike over both. A code with no subject has an empty `id`, and an id that is not a `ValidID` is written as `INVALID`.
-- `condition_level`, which is `problem` or `warning`. The line's own level says it only for a begin and a change.
+- `condition_level`, which is `problem` or `warning`. The line's own level says it for all but an end.
 - `standing`, which is 1, and 0 in the line of an end.
 - `stood_seconds`, counted from the condition's `since`. A condition with a zero `since` counts from the first call that had it, so after a restart from there.
 - `detail`, the sentence your `Detail` answers for the code: what it means for a person, or what helps.
@@ -311,18 +365,20 @@ That is for lines in JSON. For lines in text it is:
 ```logql
 last_over_time(
   {service_name="my-app"} |= `msg=condition.state.` |= `condition_level=problem`
-    | logfmt code, id, standing | unwrap standing [15m]
+    | logfmt | unwrap standing [15m]
 ) by (code, id) > 0
 ```
 
-The level is a filter on the line and stands before the parser, because Loki [misreads a label filter](https://github.com/grafana/loki/issues/11334) behind a `logfmt` that names its keys.
+Leave `logfmt` without names there. With `logfmt code, id, standing` Loki 3.7.11 stops at the first of the three, and the rule never fires. The level is a filter on the line, so Loki parses only the lines that count.
 
 `Repeat` and the range belong together, and `Record` repeats a line only when it is called, so call it more often than that. The range holds at least two repeats and some room, so a line that is lost ends no alert: 5 minutes go with a range of 15. When the app stops, the alert ends with the range, so a rule of its own has to notice that.
 
-The rule needs two things to be so:
+Two things to know about the rule:
 
-- The app logs at `info`. Above it the repeats and the ends are missing.
-- One copy of the app writes them. With several, add the label that tells them apart to `by`, or the end in one ends the alert of another.
+- It works at every level that lets the begin through: `error` for problems, `warn` for warnings too. Only above `info` is the line of an end missing, and the alert ends with its range then.
+- One copy of the app writes the lines. With several, add the label that tells them apart to `by`, or the end in one ends the alert of another.
+
+If your app also has an alert on everything it logs at ERROR, leave `condition.state.began`, `condition.state.changed` and `condition.state.stands` out of it. These have the alert above.
 
 ## Publishing the code list
 
