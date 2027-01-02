@@ -93,6 +93,15 @@ A program chooses its credential by your API's document. `httpwiretest.AccessDoc
 
 It asks your guard alone, so no handler of your app runs. `AccessMatrix`, `AccessEnded` and the `Refused` cases of `Contract` prove what the API answers. The rows of an adapter that admits them itself are left out.
 
+## AccessReads
+
+A write with `If-Match` sends the tag that the read at its path answered. `httpwiretest.AccessReads(t, api)` proves that an API key with the one right for the write may make that read too. It fails the test, naming both rows:
+
+- where the write's `Scope` alone does not open the read. Name it in `Or` of the read's `Access`;
+- where the write takes API keys and the read takes none.
+
+It reads your table alone, and looks at no write that is for persons. A write whose tag comes from another path, such as from a list, needs a case of your own: a key with this one right reads, takes the tag and saves.
+
 ## Sentinels
 
 `httpwiretest.Sentinels(t, owner)` runs in the owner package's own test. It fails unless the exported `Err*` variables and error types the package declares ([`Sentinels`](https://pkg.go.dev/github.com/cplieger/go/httpwire/httpwiretest#Sentinels) says which types count), in its non-test files for this build, are exactly the keys of `owner.Sentinels` and `owner.Types`, and unless the owner passes every owner check `Derive` makes but the catalog's. So a new sentinel or error type with no code, or one named in `Outside` or `Through` without a reason, fails where it is added.

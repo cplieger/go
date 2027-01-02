@@ -80,7 +80,7 @@ func matrixExpect(row *httpwire.Endpoint, c httpwiretest.Credential) errcode.Cod
 			return codePersonRequired
 		case a.Class == httpwire.Session:
 			return codeSessionRequired
-		case a.Scope != "" && !slices.Contains(c.Scopes, a.Scope):
+		case !holdsOne(c.Scopes, a):
 			return codeScopeRequired
 		}
 	case httpwiretest.Session, httpwiretest.SessionStepUp, httpwiretest.SessionRecent:
@@ -95,13 +95,17 @@ func matrixSessionExpect(a httpwire.Access, c httpwiretest.Credential) errcode.C
 	switch {
 	case a.Class == httpwire.Key:
 		return codeKeyRequired
-	case a.Scope != "" && !slices.Contains(c.Scopes, a.Scope):
+	case !holdsOne(c.Scopes, a):
 		return codeForbidden
 	case a.RecentAuth == httpwire.RecentStepUp && c.Kind == httpwiretest.Session,
 		a.RecentAuth == httpwire.RecentFullSignIn && c.Kind != httpwiretest.SessionRecent:
 		return codeRecentRequired
 	}
 	return ""
+}
+
+func holdsOne(held []string, a httpwire.Access) bool {
+	return a.Scope == "" || slices.ContainsFunc(a.Scopes(), func(s string) bool { return slices.Contains(held, s) })
 }
 
 // matrixWant is each row's answer to each credential of matrixCredentials,
@@ -119,6 +123,7 @@ var matrixWant = func() map[string][]errcode.Code {
 		"roles.get":     {ar, "", "", pr, pr, pr, pr, ki, fb, ""},
 		"feed.get":      {ar, kr, kr, "", "", "", "", ki, kr, kr},
 		"exports.get":   {ar, kr, kr, sc, "", "", sc, ki, kr, kr},
+		"audit.get":     {ar, "", "", sc, "", "", sc, ki, fb, ""},
 		"items.get":     scopedRead,
 		"item.get":      scopedRead,
 		"items.delete":  {ar, "", "", sc, sc, "", sc, ki, fb, ""},
@@ -170,6 +175,7 @@ func matrixTable(t testing.TB) *httpwire.Table {
 		row("roles.get", http.MethodGet, "/roles", "Read the roles", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, Scope: "admin"}),
 		feed,
 		row("exports.get", http.MethodGet, "/exports", "Read the exports", httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, Scope: "operate"}),
+		row("audit.get", http.MethodGet, "/audit", "Read the audit", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin", Or: []string{"operate", "export"}}),
 		row("items.get", http.MethodGet, "/items", "List the items", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}),
 		get,
 		row("items.delete", http.MethodDelete, "/items", "Drop the items", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin"}),
@@ -612,7 +618,7 @@ func TestAccessMatrixSendsAReadsBlankAccountExpect(t *testing.T) {
 		}
 	}
 	slices.Sort(rows)
-	if want := []string{"item.get", "items.get", "live.stream", "me.get", "roles.get", "security.get"}; !slices.Equal(rows, want) {
+	if want := []string{"audit.get", "item.get", "items.get", "live.stream", "me.get", "roles.get", "security.get"}; !slices.Equal(rows, want) {
 		t.Errorf("AccessMatrix failed a blank Account-Expect on the rows %q, want every read the session makes, %q", rows, want)
 	}
 }
@@ -929,6 +935,9 @@ func TestAccessMatrixHandsExpectACopy(t *testing.T) {
 		if len(row.Access.Schemes) > 0 {
 			row.Access.Schemes[0] = "nope"
 		}
+		if len(row.Access.Or) > 0 {
+			row.Access.Or[0] = "nope"
+		}
 		return code
 	}
 	var seen atomic.Bool
@@ -944,7 +953,7 @@ func TestAccessMatrixHandsExpectACopy(t *testing.T) {
 	}
 }
 
-// schemeWatchGuard is matrixGuard noting any Access whose schemes an Expect
+// schemeWatchGuard is matrixGuard noting any Access whose lists an Expect
 // rewrote before the guard saw it.
 type schemeWatchGuard struct {
 	matrixGuard
@@ -952,7 +961,7 @@ type schemeWatchGuard struct {
 }
 
 func (g schemeWatchGuard) Admit(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission {
-	if slices.Contains(a.Schemes, "nope") {
+	if slices.Contains(a.Schemes, "nope") || slices.Contains(a.Or, "nope") {
 		g.seen.Store(true)
 	}
 	return g.matrixGuard.Admit(r, row, a, holds)

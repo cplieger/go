@@ -74,6 +74,8 @@ func TestAccessDocumentFindsWhereDocumentAndGuardDiffer(t *testing.T) {
 		"a guard that admits a revoked key":      {guard: with("items.get", "a revoked key", ""), want: []string{`"items.get": an expired session`, "the guard admits it", "asks for a sign-in"}},
 		"a guard that refuses a right key":       {guard: with("items.get", "a read key", codeScopeRequired), want: []string{`"items.get": a read key`, "the guard refuses it", "lets it in"}, only: true},
 		"a document with a smaller scope":        {edit: access("items.delete", "scope", "read"), want: []string{`"items.delete": a read key`, "the guard refuses it", "lets it in"}},
+		"a guard that knows one scope alone":     {guard: with("audit.get", "an operate key", codeScopeRequired), want: []string{`"audit.get": an operate key`, "the guard refuses it", "lets it in"}, only: true},
+		"a document that names one scope alone":  {edit: access("audit.get", "or", []string{"export"}), want: []string{`"audit.get": an operate key`, "the guard admits it", "it asks for the scope admin or export"}, only: true},
 		"a document of another class":            {edit: access("feed.get", "class", "scoped"), want: []string{`"feed.get": the session`, "the guard refuses it"}},
 		"a document with no recent sign-in":      {edit: access("me.edit", "recent_auth", ""), want: []string{`"me.edit": the session`, "the guard refuses it"}},
 		"a document of another recency":          {edit: access("security.edit", "recent_auth", "step_up"), want: []string{`"security.edit": a code-confirmed session`, "the guard refuses it"}, only: true},

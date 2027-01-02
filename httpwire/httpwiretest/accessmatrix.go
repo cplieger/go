@@ -256,8 +256,9 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	m.api.ServeHTTP(rec, r)
 	at := fmt.Sprintf("httpwiretest: row %q: %s", ep.Name, c.Name)
 	// A copy, so an Expect cannot rewrite the row later cells serve: the
-	// Access, its Schemes included, reaches the guard again.
+	// Access, its lists included, reaches the guard again.
 	row := *ep
+	row.Access.Or = slices.Clone(ep.Access.Or)
 	row.Access.Schemes = slices.Clone(ep.Access.Schemes)
 	row.PersonActions = slices.Clone(ep.PersonActions)
 	want := m.want(&row, c)

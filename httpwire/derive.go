@@ -290,6 +290,7 @@ func cloneUses(in []AdapterUse, owners map[*Owner]*Owner) []AdapterUse {
 }
 
 func cloneAccess(a Access) Access {
+	a.Or = slices.Clone(a.Or)
 	a.Schemes = slices.Clone(a.Schemes)
 	return a
 }
@@ -301,7 +302,7 @@ func cloneRows(rows []Endpoint, owners map[*Owner]*Owner) []Endpoint {
 		ep.Successes = slices.Clone(ep.Successes)
 		ep.ContentTypes = slices.Clone(ep.ContentTypes)
 		ep.RequestTypes = slices.Clone(ep.RequestTypes)
-		ep.Access.Schemes = slices.Clone(ep.Access.Schemes)
+		ep.Access = cloneAccess(ep.Access)
 		ep.Codes = slices.Clone(ep.Codes)
 		ep.Warns = slices.Clone(ep.Warns)
 		ep.Owners = cloneOwners(ep.Owners, owners)
@@ -444,6 +445,9 @@ func (c *tableChecker) row(ep *Endpoint) {
 	c.admitted(ep, at)
 	for _, p := range accessProblems(ep.Access) {
 		c.fail("%s: %s", at, p)
+	}
+	if len(ep.Access.Or) > 0 && (isWrite(ep.Method) || ep.Kind == Socket) {
+		c.fail("%s: Access.Or is set only on a read, since a row that can change something names its one right in Scope", at)
 	}
 	c.rowSchemes(ep.Access, at)
 	c.keyed(ep, at)
@@ -1047,6 +1051,7 @@ func accessProblems(a Access) []string {
 	if s := scopeProblem(a); s != "" {
 		p = append(p, s)
 	}
+	p = append(p, orProblems(a)...)
 	if a.RecentAuth > RecentFullSignIn {
 		p = append(p, fmt.Sprintf("RecentAuth %d is not RecentStepUp or RecentFullSignIn", a.RecentAuth))
 	}
@@ -1076,6 +1081,22 @@ func scopeProblem(a Access) string {
 		return "a Scope is refused on a Public row"
 	}
 	return ""
+}
+
+func orProblems(a Access) []string {
+	if len(a.Or) > 0 && a.Scope == "" {
+		return []string{"Or is set only beside a Scope"}
+	}
+	var p []string
+	for i, s := range a.Or {
+		switch {
+		case !isCode(s):
+			p = append(p, fmt.Sprintf("Or's %q is not in the code grammar", s))
+		case s == a.Scope || slices.Contains(a.Or[:i], s):
+			p = append(p, fmt.Sprintf("Or names %q, which opens the row already", s))
+		}
+	}
+	return p
 }
 
 func (c *tableChecker) keyed(ep *Endpoint, at string) {

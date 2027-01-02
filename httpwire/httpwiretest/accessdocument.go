@@ -54,10 +54,11 @@ func AccessDocument(t testing.TB, api *httpwire.API, creds []Credential) {
 // operation is what a document states of a row's sign-in.
 type operation struct {
 	Access struct {
-		Class      string `json:"class"`
-		Scope      string `json:"scope"`
-		Recent     string `json:"recent_auth"`
-		PersonOnly bool   `json:"person_only"`
+		Class      string   `json:"class"`
+		Scope      string   `json:"scope"`
+		Recent     string   `json:"recent_auth"`
+		Or         []string `json:"or"`
+		PersonOnly bool     `json:"person_only"`
 	} `json:"x-access"`
 	Security []map[string][]string `json:"security"`
 }
@@ -66,6 +67,7 @@ type operation struct {
 func (o *operation) refuses(cr Credential) string {
 	a := &o.Access
 	key := cr.Kind == Key
+	scopes := httpwire.Access{Scope: a.Scope, Or: a.Or}.Scopes()
 	switch {
 	case a.Class == "public":
 		return ""
@@ -75,8 +77,8 @@ func (o *operation) refuses(cr Credential) string {
 		return "it takes no key"
 	case !key && a.Class == "key":
 		return "it takes keys alone"
-	case a.Scope != "" && !slices.Contains(cr.Scopes, a.Scope):
-		return "it asks for the scope " + a.Scope
+	case len(scopes) > 0 && !slices.ContainsFunc(scopes, func(s string) bool { return slices.Contains(cr.Scopes, s) }):
+		return "it asks for the scope " + strings.Join(scopes, " or ")
 	case a.Recent == "step_up" && cr.Kind == Session, a.Recent == "full_sign_in" && !key && cr.Kind != SessionRecent:
 		return "it asks for a recent sign-in, " + a.Recent
 	}

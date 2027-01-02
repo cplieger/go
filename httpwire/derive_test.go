@@ -259,6 +259,7 @@ func TestDeriveKeepsAnExplicitMaxBody(t *testing.T) {
 
 func TestDeriveLeavesItsInputAlone(t *testing.T) {
 	tb := fixtureTable(t)
+	row(tb, "jobs.list").Access.Scope, row(tb, "jobs.list").Access.Or = "read", []string{"edit"}
 	got, err := httpwire.Derive(described(tb), guardCodes)
 	if err != nil {
 		t.Fatal(err)
@@ -274,6 +275,7 @@ func TestDeriveLeavesItsInputAlone(t *testing.T) {
 	row(got, "jobs.start").Codes[0] = "changed"
 	row(got, "jobs.start").Reasons["job_running"].Listed[0] = "changed"
 	row(got, "job.get").Changes[0] = "changed"
+	row(got, "jobs.list").Access.Or[0] = "changed"
 	if c := row(tb, "jobs.start").Codes[0]; c != "job_running" {
 		t.Errorf("an edit of the derived Codes reached the input: %q", c)
 	}
@@ -282,6 +284,9 @@ func TestDeriveLeavesItsInputAlone(t *testing.T) {
 	}
 	if c := row(tb, "job.get").Changes[0]; c != "jobs" {
 		t.Errorf("an edit of the derived Changes reached the input: %q", c)
+	}
+	if s := row(tb, "jobs.list").Access.Or[0]; s != "edit" {
+		t.Errorf("an edit of the derived Access reached the input: %q", s)
 	}
 }
 
@@ -860,6 +865,11 @@ func TestDeriveRefusesAccess(t *testing.T) {
 		"recent auth past full":    {with("jobs.list", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, RecentAuth: httpwire.RecentFullSignIn + 1}), []string{`row "jobs.list"`, "RecentAuth 3"}},
 		"person only on key":       {with("jobs.start", httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, PersonOnly: true}), []string{`row "jobs.start"`, "PersonOnly"}},
 		"person only on public":    {with("auth.sso", httpwire.Access{Class: httpwire.Public, PersonOnly: true}), []string{`row "auth.sso"`, "PersonOnly"}},
+		"another scope on a write": {with("jobs.start", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read", Or: []string{"operate"}}), []string{`row "jobs.start"`, "Access.Or is set only on a read"}},
+		"another scope alone":      {with("jobs.list", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Or: []string{"read"}}), []string{`row "jobs.list"`, "Or is set only beside a Scope"}},
+		"another scope malformed":  {with("jobs.list", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "read", Or: []string{"Read All"}}), []string{`row "jobs.list"`, `Or's "Read All" is not in the code grammar`}},
+		"the scope itself again":   {with("jobs.list", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "read", Or: []string{"read"}}), []string{`row "jobs.list"`, `Or names "read"`}},
+		"another scope twice":      {with("jobs.list", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "read", Or: []string{"edit", "edit"}}), []string{`row "jobs.list"`, `Or names "edit"`}},
 		"event readers malformed":  {edit("live.stream", func(e *httpwire.Endpoint) { e.Events[0].Readers = httpwire.Access{Class: httpwire.Public, Scope: "x"} }), []string{`row "live.stream"`, `event "changed"`, "Scope"}},
 		"event readers class zero": {edit("live.stream", func(e *httpwire.Endpoint) { e.Events[0].Readers = httpwire.Access{Passive: true} }), []string{`row "live.stream"`, `event "changed"`}},
 	})
@@ -870,14 +880,31 @@ func TestDeriveAcceptsAccessForms(t *testing.T) {
 	tb.Schemes = append(tb.Schemes, keyScheme)
 	addRow(httpwire.Endpoint{Name: "key.any", Method: http.MethodGet, Path: "/k1/any", Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}}})(tb)
 	addRow(httpwire.Endpoint{Name: "key.scope", Method: http.MethodGet, Path: "/k2/scope", Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, Scope: "read"}})(tb)
+	addRow(httpwire.Endpoint{Name: "key.scopes", Method: http.MethodGet, Path: "/k3/scopes", Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, Scope: "read", Or: []string{"edit", "admin"}}})(tb)
 	addRow(httpwire.Endpoint{Name: "session.scope", Method: http.MethodGet, Path: "/s/scope", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "read"}})(tb)
 	addRow(httpwire.Endpoint{Name: "person.scope", Method: http.MethodGet, Path: "/p/scope", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, Scope: "admin"}})(tb)
 	addRow(httpwire.Endpoint{Name: "scoped.step", Method: http.MethodPost, Path: "/s/step", Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin", RecentAuth: httpwire.RecentStepUp}})(tb)
 	addRow(httpwire.Endpoint{Name: "keys.rotate", Method: http.MethodPost, Path: "/kr/rotate", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}})(tb)
 	addRow(httpwire.Endpoint{Name: "session.passive", Method: http.MethodGet, Path: "/r/passive", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Passive: true}})(tb)
-	row(tb, "live.stream").Events[0].Readers = httpwire.Access{Class: httpwire.Scoped, Scope: "read"}
+	row(tb, "live.stream").Events[0].Readers = httpwire.Access{Class: httpwire.Scoped, Scope: "read", Or: []string{"edit"}}
 	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 		t.Errorf("Derive = %v, want nil", err)
+	}
+}
+
+func TestAccessScopes(t *testing.T) {
+	or := make([]string, 1, 4)
+	or[0] = "edit"
+	a := httpwire.Access{Scope: "read", Or: or}
+	if got, want := a.Scopes(), []string{"read", "edit"}; !slices.Equal(got, want) {
+		t.Errorf("Scopes = %q, want %q", got, want)
+	}
+	a.Scopes()[1] = "changed"
+	if a.Or[0] != "edit" {
+		t.Error("an edit of Scopes reached Or")
+	}
+	if got := (httpwire.Access{}).Scopes(); len(got) != 0 {
+		t.Errorf("Scopes of a row that asks for none = %q", got)
 	}
 }
 

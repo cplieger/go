@@ -2,6 +2,21 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## Whoever may change something can also read it
+
+A row's `Access` has a new field, `Or`. It names more of your app's permissions, each of which opens the row in place of its `Scope`. Somebody can give an API key one right alone, such as the right to change your settings. Such a key needs the tag of the settings before it can save them. With a read that asks for the right `view` it got no tag, so it could save nothing.
+
+```go
+Access: httpwire.Access{Class: httpwire.Scoped, Schemes: both, Scope: "view", Or: []string{"settings"}},
+```
+
+Nothing changes for a table without `Or`. To use it:
+
+1. Let your guard ask for any one of `a.Scopes()` where it asked for `a.Scope`, in `Admit` and in `MayRead`, and name them all in its refusal. A guard that does not know the field goes on asking for `Scope` alone.
+2. On each read, name the rights that change what this read shows, and no others. `Derive` refuses `Or` on a write and on a `Socket`.
+3. Generate again. The document says all rights of a row in `x-access` and in `security`, so raise the second number of your table's `Version`.
+4. Call `httpwiretest.AccessReads(t, api)` in a test. It finds each write with `If-Match` where an API key with its one right cannot make the read at the same path.
+
 ## A store that cannot write has a code of its own
 
 `store_saves_failing` (503) is httpwire's own code now, beside `store_full` and `store_damaged`. It says that the store cannot write, because the disk is failing, gone or read-only, or the folder is closed to the app, and that the handler's first save did not happen. Before, such a save ended as `internal_error`, and under a key as `outcome_unknown`, which a client sends again by itself. The new code ends the write at once.

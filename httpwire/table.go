@@ -179,6 +179,11 @@ type Access struct {
 	// holds the caller to: required on Scoped, optional on Session and Key,
 	// refused on Public.
 	Scope string
+	// Or are more of the app's permissions, each of which opens the row in
+	// Scope's place. Give a read those that may change what it shows: a caller
+	// with one of them alone then gets the tag that its save has to send.
+	// Derive refuses Or on a write and on a Socket.
+	Or []string
 	// Schemes are the Table's Schemes this row accepts, any one admitting a
 	// request: none on a Public row, at least one on any other.
 	Schemes []string
@@ -196,6 +201,15 @@ type Access struct {
 	// in a plain string. An adapter that admits its callers itself has to look at it itself.
 	TakesSecret bool
 	Passive     bool // not session activity
+}
+
+// Scopes are the permissions of which any one opens the row: Scope, then Or.
+// A row without a Scope has none.
+func (a Access) Scopes() []string {
+	if a.Scope == "" {
+		return nil
+	}
+	return append([]string{a.Scope}, a.Or...)
 }
 
 // Recency is how recently a row asks a session to have authenticated.

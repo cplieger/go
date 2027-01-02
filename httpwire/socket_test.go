@@ -476,6 +476,14 @@ func TestShutdownEndsTheSockets(t *testing.T) {
 	close(stuck)
 }
 
+func TestDeriveRefusesAnotherScopeOnASocket(t *testing.T) {
+	tb := screenTable(t)
+	tb.Endpoints[0].Access.Scope, tb.Endpoints[0].Access.Or = "type", []string{"read"}
+	if _, err := httpwire.Derive(described(tb), nil); err == nil || !strings.Contains(err.Error(), `row "screens.open": Access.Or is set only on a read`) {
+		t.Errorf("Derive = %v", err)
+	}
+}
+
 func TestDeriveMakesTheCheckOfASocket(t *testing.T) {
 	d, err := httpwire.Derive(described(screenTable(t)), screenCodes)
 	if err != nil {

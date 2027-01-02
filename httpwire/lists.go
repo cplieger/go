@@ -38,7 +38,7 @@ const (
 // Changes is not Public.
 type ListGuard interface {
 	// MayRead says, for each of reads, whether p could make it at this moment:
-	// its class, scope, recent sign-in and PersonOnly. p is who opened the
+	// its class, scopes, recent sign-in and PersonOnly. p is who opened the
 	// line. It is asked again every 15 seconds while the line is open, so it
 	// counts, holds, renews and records nothing. An error means that it cannot
 	// say, and until it can the page is told nothing. ctx ends after 5 seconds.

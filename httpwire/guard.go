@@ -17,8 +17,8 @@ type Guard interface {
 	// context that ends with the credential. There Admit may also refuse with
 	// held_limit, which Codes does not name. A Socket's check asks under the
 	// Socket's own name, and counts as held while it runs. A row that names a
-	// Scope, of whatever Class, admits only who holds it: that is Admit's to
-	// refuse.
+	// Scope, of whatever Class, admits only who holds one of [Access.Scopes]:
+	// that is Admit's to refuse.
 	Admit(r *http.Request, row string, a Access, holds bool) Admission
 	// Codes are the refusal codes Admit may answer for a row with this
 	// Access; on a row listing PersonActions it is also asked for a Session

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -225,9 +226,12 @@ func statedDoc(t testing.TB, tb *httpwire.Table, edit func(row string, op map[st
 	for _, ep := range tb.Endpoints {
 		a := ep.Access
 		access := map[string]any{"class": class[a.Class]}
-		scopes, security := []string{}, []any{}
+		roles, security := [][]string{{}}, []any{}
 		if a.Scope != "" {
-			access["scope"], scopes = a.Scope, []string{a.Scope}
+			access["scope"], roles = a.Scope, slices.Collect(slices.Chunk(a.Scopes(), 1))
+		}
+		if len(a.Or) > 0 {
+			access["or"] = a.Or
 		}
 		if a.RecentAuth != 0 {
 			access["recent_auth"] = recent[a.RecentAuth]
@@ -236,7 +240,9 @@ func statedDoc(t testing.TB, tb *httpwire.Table, edit func(row string, op map[st
 			access["person_only"] = true
 		}
 		for _, s := range a.Schemes {
-			security = append(security, map[string]any{s: scopes})
+			for _, r := range roles {
+				security = append(security, map[string]any{s: r})
+			}
 		}
 		op := map[string]any{"operationId": ep.Name, "x-access": access, "security": security}
 		if edit != nil {
