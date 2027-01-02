@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/cplieger/go/chartdata/v2 v2.0.0-dev.21
-	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.104
+	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.113
 	golang.org/x/mod v0.44.0
 )
 
