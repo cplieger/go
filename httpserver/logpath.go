@@ -7,8 +7,7 @@ import (
 	"strings"
 )
 
-// maxPathValue is the longest value of a path that is asked about. A known one is a short
-// name or an id.
+// maxPathValue is the longest value of a path that is asked about, also for all the rest of one.
 const maxPathValue = 128
 
 // WithPathValue lets a part of a route stand in the log. The path of a request that a route
@@ -16,8 +15,8 @@ const maxPathValue = 128
 // `/hooks/{key}` stays as it is written there. For a part that is named here known alone
 // decides, as in WithPathValue("beat", beats.Known) for `/api/beats/{beat}/ping`. In any other
 // part a number of up to 19 digits stands in the log. known gets the decoded
-// value of a part called name in any route, one of at most 128 bytes, once for each line. It
-// runs while the line is written, so it asks memory and no disk. The last call for a name
+// value of a part called name in any route, all the rest for a {name...}, once for each line. A
+// value of more than 128 bytes is not asked about and reads as the part. known runs while the line is written, so it asks memory and no disk. The last call for a name
 // wins, and a nil known is ignored.
 //
 // A route that ends in a slash or in {name...} takes all the rest. Where no option names it, that

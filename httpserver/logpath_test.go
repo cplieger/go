@@ -49,7 +49,9 @@ func TestLogging_routesInThePath(t *testing.T) {
 	} {
 		mux.HandleFunc(p, func(http.ResponseWriter, *http.Request) {})
 	}
-	known := httpserver.WithPathValue("beat", func(v string) bool { return v == "cronbackup" || v == "a b" || v == "a/b" })
+	known := httpserver.WithPathValue("beat", func(v string) bool {
+		return v == "cronbackup" || v == "a b" || v == "a/b" || strings.Trim(v, "a") == ""
+	})
 	long := strings.Repeat("9", 20)
 	for sent, want := range map[string]string{
 		"/":                                       "/",
@@ -80,6 +82,8 @@ func TestLogging_routesInThePath(t *testing.T) {
 		"/tail/a/b":                               "/tail/a/b",
 		"/tail/4831920574639201":                  "/tail/{beat...}",
 		"/tail/" + hookKey + "/x":                 "/tail/{beat...}",
+		"/tail/" + strings.Repeat("a", 128):       "/tail/" + strings.Repeat("a", 128),
+		"/tail/" + strings.Repeat("a", 129):       "/tail/{beat...}",
 		"/tail/":                                  "/tail/",
 		"/assets/app.js":                          "/assets/app.js",
 		"/assets//a/../b":                         "/assets//a/../b",

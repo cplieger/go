@@ -6,7 +6,7 @@ This page lists, newest first, what each breaking change of httpserver changed a
 
 `path` in `httpserver.request.answered` was the address as it was sent, and a key in it stood in the log. Where a route answers, it is that route now: a number stands in it, and any other value reads as the part's name, such as `/hooks/{key}`. An address that no route answers is as before.
 
-1. Go through the routes of your app that have a part such as `{name}`. For each value that somebody looks for in the log, and that is no key, add `WithPathValue("name", known)` to the options of `Logging`, or to `Site.Log`. `known` says whether your app has such a value, from memory. In a part that you name it decides about numbers too.
+1. Go through the routes of your app that have a part such as `{name}`. For each value that somebody looks for in the log, and that is no key, add `WithPathValue("name", known)` to the options of `Logging`, or to `Site.Log`. `known` says whether your app has such a value, from memory. In a part that you name it decides about numbers too, and in a `{name...}` about all the rest of the address.
 2. If a test or a log query looks for a value that you do not name, let it look for the route.
 3. A `WithPathFunc` that hid keys can go where every request reaches the mux with its route. [The route in the path](access-logging.md#the-route-in-the-path) lists when a path is still recorded as it was sent. Where that must not happen, use `WithTemplatePathsUnder`.
 
