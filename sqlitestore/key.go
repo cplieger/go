@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -31,6 +32,36 @@ type Key struct {
 	Newer time.Time
 }
 
+// ErrWrongKey says that a secret would be sealed with a key that is not the last one of the store.
+// It is [sealed.ErrNoKey] too, for the app answers both in the same way.
+var ErrWrongKey = fmt.Errorf("sqlitestore: this key is not the last one of the store: %w", sealed.ErrNoKey)
+
+// MaySeal is [ErrWrongKey] when the last [Set.CheckKey] with the key that k seals with has found it
+// foreign, or older than another one. What it seals would not open with the right key file. It is
+// nil for a key that nobody has checked. A save asks it before it seals something for a table of the
+// app's own. The sections of package settings ask it themselves.
+func (tx *Tx) MaySeal(k interface{ KeyIDs() sealed.KeyIDs }) error {
+	names := keyNames(k)
+	if tx.set == nil || len(names) == 0 { // in a step nobody has checked a key yet
+		return nil
+	}
+	if _, is := tx.set.wrong.Load(names[0]); is {
+		return ErrWrongKey
+	}
+	return nil
+}
+
+// remember keeps for [Tx.MaySeal] what a look at the key that seals has found.
+func (s *Set) remember(names []string, wrong bool) {
+	switch {
+	case len(names) == 0:
+	case wrong:
+		s.wrong.Store(names[0], nil)
+	default:
+		s.wrong.Delete(names[0])
+	}
+}
+
 // CheckKey looks at the start of the app whether its key is one that the store was sealed
 // with, and keeps its name for the next start, which is no secret. It looks at all files and
 // parts, and opens nothing. A sealer without a key is never foreign: the app knows from its key
@@ -54,13 +85,17 @@ func (s *Set) CheckKey(ctx context.Context, k interface{ KeyIDs() sealed.KeyIDs 
 		return all, damaged
 	case n > 0 && len(had) > 0 && !fits:
 		all.Foreign = true
+		s.remember(names, true)
 		return all, damaged
 	case n > 0 && ours < last && announced < last: // an announcement from before the last key has no say
 		all.Newer = time.UnixMilli(last)
+		s.remember(names, true)
 		return all, damaged
 	case damaged == nil && n == 0: // the keys from before no longer matter
+		s.remember(names, false)
 		return all, s.noteKeys(ctx, names, noteAlone)
 	case damaged == nil, fits: // while the key is changed the store has to know the new one too
+		s.remember(names, false)
 		return all, cmp.Or(s.noteKeys(ctx, names, noteBeside), damaged)
 	}
 	return all, damaged
@@ -125,7 +160,19 @@ const (
 	noteNew                  // as announced, also when they are there
 )
 
-// noteKeys keeps these names in each file. The first is the key that seals, so it is the later one.
+// times are those of the names. The first is the key that seals, so it is the later one.
+func (how noting) times(names []string, at int64) map[string]int64 {
+	all := map[string]int64{}
+	for i, id := range names {
+		all[id] = at - int64(i)
+		if how == noteNew {
+			all[id] = -all[id]
+		}
+	}
+	return all
+}
+
+// noteKeys keeps these names in each file.
 func (s *Set) noteKeys(ctx context.Context, names []string, how noting) (all error) {
 	at := time.Now().UnixMilli()
 	var due []*DB
@@ -144,15 +191,13 @@ func (s *Set) noteKeys(ctx context.Context, names []string, how noting) (all err
 		}
 		all = errors.Join(all, err)
 	}
-	times := map[string]int64{}
-	for i, id := range names {
-		times[id] = at - int64(i)
-		if how == noteNew {
-			times[id] = -times[id]
-		}
-	}
+	times, kept := how.times(names, at), false
 	for _, d := range due {
-		all = errors.Join(all, d.saveOwn(ctx, func(c *conn) error { return noteKeys(ctx, c, times, how == noteAlone) }))
+		err := d.saveOwn(ctx, func(c *conn) error { return noteKeys(ctx, c, times, how == noteAlone) })
+		all, kept = errors.Join(all, err), kept || err == nil
+	}
+	if kept && how == noteLast { // a person wants it so, and one file that knows is enough
+		s.remember(names, false)
 	}
 	return all
 }

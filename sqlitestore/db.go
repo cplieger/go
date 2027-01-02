@@ -381,7 +381,7 @@ func (d *DB) written() (rows int64) {
 }
 
 func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) error {
-	tx, committing, hooks := &Tx{c: d.w, epoch: d.epoch, saves: true}, false, testhook.For(d)
+	tx, committing, hooks := &Tx{c: d.w, set: d.set, epoch: d.epoch, saves: true}, false, testhook.For(d)
 	// Runs after a panic or runtime.Goexit in fn too, and the panic goes on.
 	defer func() {
 		if !committing {
@@ -485,7 +485,7 @@ func (d *DB) Read(ctx context.Context, fn func(context.Context, *Tx) error) erro
 	if err != nil {
 		return err
 	}
-	tx := &Tx{c: r, epoch: d.epoch}
+	tx := &Tx{c: r, set: d.set, epoch: d.epoch}
 	defer func() {
 		_ = tx.end()
 		r.app.Store(false)
