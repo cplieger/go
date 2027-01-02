@@ -20,6 +20,7 @@ backups, err := backup.New(backup.Config{
 	Open:    func() *sqlitestore.Set { return app.store() },
 	Changed: func() { calls.Changed() },              // tells the open pages
 	KeepAll: app.nobodyCanSignIn,                     // then none is removed
+	KeyGone: app.keyFileGone,                         // then none comes back, and none is removed
 	// The command "store restore" ends with the settings that count then.
 	Settings: map[string]*settings.Settings{"app": sections},
 })
@@ -89,15 +90,16 @@ When this version of your app cannot read a saved number any more, such as after
 
 No backup is removed either before somebody has [confirmed the settings](settings.md#settings-that-nobody-has-looked-at). Somebody keeps 30 backups, the store is damaged, and they bring the newest backup back. The number belongs to the installation, so it is only offered then, and the start value 7 would remove the other 23 at the next run. After the yes they stay for one more day.
 
-And none goes by the numbers while nobody can sign in, if your app says so with `KeepAll` of its `backup.Config`. Say true while the accounts are lost or cannot be read, and while your app runs without its key, since a second factor does not work then. A script with an API key can still make backups on such a day, and would push the older ones out. `KeepAll` says only what is so now: the store writes it down and keeps every backup for 24 hours after it says false again, over a restart of your app too. It asks only while `Nights` runs, so let the nights go on meanwhile, and begin them also when the accounts did not open at the start. Say true then too.
+And none goes by the numbers while nobody can sign in, if your app says so with `KeepAll` of its `backup.Config`. Say true while the accounts are lost or cannot be read, and while your app runs without its key, since a second factor does not work then. A script with an API key can still make backups on such a day, and would push the older ones out. `KeepAll` says only what is so now: the store writes it down and keeps every backup for 24 hours after it says false again, over a restart of your app too. Only `Nights` and `Next` write it down. So let the nights go on meanwhile, and begin them also when the accounts did not open at the start, or call `Next` once there. Say true then too.
 
 Give `Settings` to everybody who has `Restore`, or somebody who brings a backup back cannot choose the folder it lies in.
 
-**Whoever may look at your app may also see when backups are made and how many stay.** If your settings ask for a right of their own to be read, name the right to look for this section. Your set then needs `May`:
+**Whoever may look at your app may also see when backups are made and how many stay.** If your settings ask for a right of their own to be read, name the right to look for this section. Put this `row` among the `Rows` of your set in place of `calls.Row()`, which makes a new one each time. The set then needs `May`:
 
 ```go
 row := calls.Row().(*settingsapi.Section[backupapi.Settings, settingsapi.NoSecrets])
 row.ReadRight = "view"
+set := settingsapi.Set{Rows: []settingsapi.Row{row, mailRow}, May: app.may, Landed: calls.Apply, /* ... */}
 ```
 
 `Restore` brings a backup back and deletes one. It replaces everything people have made, so `New` refuses an access that names no right of its own, or that does not ask for a full sign-in of a moment ago (`RecentFullSignIn`). That sign-in is asked of a person alone. An API key that somebody has given the right does the same as they could, without it:
@@ -168,7 +170,7 @@ While a backup is made or a wish waits, a second one, a backup and a deletion ar
 
 `RestartNote` is your own sentence for the page before the button, such as how many jobs a restart ends.
 
-**Say when your app has its key in memory alone.** Somebody deletes the folder with the key file while the app runs, and brings a backup back to repair it. The app starts again for that, finds no key, and no stored password opens any more. So give `KeyGone` in the `backup.Config`, by what your condition `key_file_gone` rests on. While it says true, a restore and a way back are refused with `backup_key_file_gone`, in the first setup too, and no backup is removed. The settings of a backup alone still come back, since nothing starts again for them.
+**Say when your app has its key in memory alone.** Somebody deletes the folder with the key file while the app runs, and brings a backup back to repair it. The app starts again for that, finds no key, and no stored password opens any more. So give `KeyGone` in the `backup.Config`, by what your condition `key_file_gone` rests on. While it says true, a restore and a way back are refused with `backup_key_file_gone`, in the first setup too, and no run removes a backup. The settings of a backup alone still come back, since nothing starts again for them.
 
 ## Bringing the settings back alone
 
@@ -225,7 +227,7 @@ The folder is not among the settings, because the store remembers it itself, bes
 
 When the share is gone or does not answer, the app starts all the same. `backups.folders` says `gone`, the list and each backup are refused with `backup_folder_gone`, and the state has that word after the next try. The store knows its share by a small file in it, so an empty folder in its place is not taken for it. After you have replaced a share by a new one, choose the folder once more.
 
-**Two servers can use one folder.** Each counts and removes only its own backups, and the list shows both. One of the other server, or of a store that is gone, has `other_store` in `asks`: say so beside it, before somebody deletes it or brings it back.
+**Two servers can use one folder.** Each counts and removes only its own backups, and the list shows both. One of the other server, or of a store that is gone, has `other_store` in `asks`: say so beside it, before somebody deletes it or brings it back. A backup that your app may not read has `backup_no_access` and no `other_store`, since nobody can tell whose it is. It can be one of the other server, when the two apps run as different users. So say that before somebody gives it to another user or deletes it.
 
 ## The codes
 

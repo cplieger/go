@@ -2,12 +2,13 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
-## The store remembers that nobody could sign in
+## The store keeps the backups on a day without a sign-in or without the key file
 
 The page on backups told you to write down for `KeepAll` that nobody can sign in, and to go on saying true for 24 hours. The store does both now ([Who may do what](backups.md#who-may-do-what)).
 
-1. Let `KeepAll` say only whether nobody can sign in now. The store asks it while `Nights` runs, so do not stop the nights for it, and begin them also when the accounts did not open at the start.
+1. Let `KeepAll` say only whether nobody can sign in now. The store asks it while `Nights` runs, so do not stop the nights for it, and begin them also when the accounts did not open at the start, or call `Backups.Next` once there.
 2. Take out the 24 hours and the note that you keep for it. If you leave them in, the backups stay one day longer.
+3. If your app has a key file, give `KeyGone` in the `backup.Config`, by what your condition `key_file_gone` rests on. `KeepAll` does not speak for a key file that goes while your app runs, since people can still sign in then. Without `KeyGone` a restore at that time starts your app again, and the key is lost for good ([Bringing one back](backups.md#bringing-one-back)). Take out a check of your own for it in `Before`.
 
 ## An API key can have the right for the backups and for the way in
 
