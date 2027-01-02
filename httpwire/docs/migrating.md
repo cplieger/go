@@ -2,6 +2,21 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A code that only stands at a field or warns has a place of its own
+
+A rule refuses a field with a code of your app, such as `profile_unknown`. The document listed that code among the answers of the call, under a status that no answer ever had, and a program that reads it waited for that answer. It did not say either what the code of a warning means. Mark such a code in your catalog now:
+
+```go
+"profile_unknown": {Finding: true, Remediation: "Choose a profile that the list has."},
+```
+
+1. Look at each code that a rule gives to `Refuse` or `Close`, and at each that a type answers from `Refusal`. Where no handler answers with it alone, write its `Spec` with `Finding` and its `Remediation`, and without `Status`, `NoEffect` and `Detail`. It stays in the `Codes` of the row.
+2. Give each code in the `Warns` of a row a line in the catalog, with `Finding` if it is no answer too. `Derive` refuses a warning without one.
+3. A handler that answers with a finding alone now fails with `internal_error`. Answer an `invalid_body` that names the field, or keep the `Status`.
+4. Generate again. The document lists the codes under `x-finding-codes`, at the 400 of the call and at the 200 of its check, and says under `x-findings` at its root what each means. The client has `FINDING_CODES` beside `ERROR_CODES`, so take the words of such a code from there. Raise the number of your table's `Version` that `apiversion` asks for.
+
+`Catalog.Lookup` finds no finding, since none is an answer. `Catalog.Finding` does.
+
 ## Whoever may change something can also read it
 
 A row's `Access` has a new field, `Or`. It names more of your app's permissions, each of which opens the row in place of its `Scope`. Somebody can give an API key one right alone, such as the right to change your settings. Such a key needs the tag of the settings before it can save them. With a read that asks for the right `view` it got no tag, so it could save nothing.

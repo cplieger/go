@@ -134,7 +134,7 @@ func (e *sameTextError) Error() string   { return e.errs[0].Error() }
 func (e *sameTextError) Unwrap() []error { return e.errs }
 
 // Union is a row's error union, deduplicated in a fixed order: the row's own
-// codes and its owners', the codes its features bring, the guard's codes for
+// codes but its findings and its owners', the codes its features bring, the guard's codes for
 // its Access and, on a row listing PersonActions, for both RecentAuth forms,
 // and the codes every row may answer. Derive fills Errors with it, so the
 // binder and the client generator read one derivation.
@@ -187,7 +187,11 @@ func ownerCodes(ep *Endpoint) []errcode.Code {
 
 func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []errcode.Code {
 	u := &codeSet{seen: map[errcode.Code]bool{}}
-	u.add(ownCodes(ep)...)
+	for _, code := range ownCodes(ep) {
+		if _, finding := t.Catalog.Finding(code); !finding {
+			u.add(code)
+		}
+	}
 	write := isWrite(ep.Method)
 	if t.AdmittedBy(ep) != "" {
 		// The handler answers the rest, and Codes lists all of it.
@@ -319,6 +323,7 @@ func cloneRows(rows []Endpoint, owners map[*Owner]*Owner) []Endpoint {
 		ep.Events = cloneEvents(ep.Events)
 		ep.PersonActions = slices.Clone(ep.PersonActions)
 		ep.Errors = slices.Clone(ep.Errors)
+		ep.Findings = slices.Clone(ep.Findings)
 		if ep.Reasons != nil {
 			r := make(map[errcode.Code]ReasonSet, len(ep.Reasons))
 			for code, set := range ep.Reasons {
@@ -471,6 +476,7 @@ func (c *tableChecker) row(ep *Endpoint) {
 	}
 	c.rowOwners(ep, at)
 	ep.Errors = unionOf(c.t, ep, c.guard)
+	c.findings(ep, at)
 	c.verb(ep, at, scanned)
 	c.refusalCodes(ep, at)
 	c.codes(ep, at)
@@ -652,7 +658,7 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 }
 
 // refusalCodes refuses a type whose Refusal code the writer would not
-// write on ep, neither one of FieldCodes nor in ep's union: the type of a
+// write on ep, neither one of FieldCodes nor in ep's union or its Findings: the type of a
 // Params or Query field, or of a list field's items, and a type ep's
 // Request reaches. A Headers refusal carries no field.
 func (c *tableChecker) refusalCodes(ep *Endpoint, at string) {
@@ -663,7 +669,7 @@ func (c *tableChecker) refusalCodes(ep *Endpoint, at string) {
 		}
 		code := errcode.Code(r.Refusal())
 		// refusalProblem refuses a code outside the grammar.
-		if _, fixed := fixedMessage(code); fixed || !isCode(string(code)) || slices.Contains(ep.Errors, code) {
+		if _, fixed := fixedMessage(code); fixed || !isCode(string(code)) || slices.Contains(ep.Errors, code) || slices.Contains(ep.Findings, code) {
 			return nil
 		}
 		return []string{fmt.Sprintf("type %s answers Refusal %q, which is neither a field code nor in the row's union", t, code)}
@@ -1430,12 +1436,41 @@ func (c *tableChecker) ownerCode(at, what string, code errcode.Code) {
 	if c.t.Catalog == nil {
 		return
 	}
-	switch spec, ok := c.t.Catalog.Lookup(code); {
+	spec, ok := c.t.Catalog.Lookup(code)
+	_, finding := c.t.Catalog.Finding(code)
+	switch {
+	case finding:
+		c.fail("%s: %s maps to %q, which the catalog marks as a Finding, so it is never an answer", at, what, code)
 	case !ok:
 		c.fail("%s: code %q of %s is not in the catalog", at, code, what)
 	case spec.Status == http.StatusUnauthorized:
 		// RFC 9110 section 15.5.2: a 401 carries the guard's challenge.
 		c.fail("%s: %s maps to %q, a 401, which only the guard answers, with its challenge", at, what, code)
+	}
+}
+
+// findings fills ep's Findings, and refuses one where no refusal has fields and a
+// warning that nothing says the meaning of.
+func (c *tableChecker) findings(ep *Endpoint, at string) {
+	ep.Findings = nil
+	if c.t.Catalog == nil {
+		return
+	}
+	for _, code := range slices.Compact(slices.Sorted(slices.Values(ep.Codes))) {
+		if _, ok := c.t.Catalog.Finding(code); ok {
+			ep.Findings = append(ep.Findings, code)
+		}
+	}
+	if len(ep.Findings) > 0 && !slices.Contains(ep.Errors, CodeInvalidBody) {
+		c.fail("%s: %q stands at a field of an invalid_body alone, which the row never answers", at, ep.Findings[0])
+	}
+	if ep.Checks != "" {
+		return // as the row it is of
+	}
+	for _, code := range ep.Warns {
+		if _, ok := c.t.Catalog.specs[code]; !ok && !slices.Contains(FieldCodes(), code) {
+			c.fail("%s: it warns with %q, which is not in the catalog: give it a Spec with Finding", at, code)
+		}
 	}
 }
 

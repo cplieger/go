@@ -189,9 +189,10 @@ func machines(t *testing.T, stored *machine, log *[]string) *httpwire.API {
 func machinesUnder(t *testing.T, rule func(*httpwire.Findings, machine), stored *machine, log *[]string) *httpwire.API {
 	t.Helper()
 	specs := map[errcode.Code]httpwire.Spec{}
-	for _, c := range []errcode.Code{"over_host", "in_the_open", "needs_a_list"} {
-		specs[c] = httpwire.Spec{Status: http.StatusUnprocessableEntity, Remediation: "Choose another one.", NoEffect: true}
+	for _, c := range []errcode.Code{"over_host", "needs_a_list", "reaches_outside"} {
+		specs[c] = httpwire.Spec{Finding: true, Remediation: "Choose another one."}
 	}
+	specs["in_the_open"] = httpwire.Spec{Status: http.StatusUnprocessableEntity, Remediation: "Choose another one.", NoEffect: true}
 	specs["machine_missing"] = httpwire.Spec{Status: http.StatusNotFound, Remediation: "Read the machines.", NoEffect: true}
 	tb := &httpwire.Table{
 		Prefix: "/api", Catalog: newCatalog(t, specs),
@@ -315,6 +316,7 @@ func TestACheckSaysWhatTheSaveSays(t *testing.T) {
 
 func TestDeriveMakesTheCheck(t *testing.T) {
 	tb := fixtureTable(t)
+	tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"reaches_outside": {Finding: true, Remediation: "Trust a smaller network."}})
 	for i := range tb.Endpoints {
 		if tb.Endpoints[i].Name == "settings.save" {
 			tb.Endpoints[i].Check, tb.Endpoints[i].Warns = true, []errcode.Code{"reaches_outside"}

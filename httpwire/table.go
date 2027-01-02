@@ -68,6 +68,8 @@ type Endpoint struct {
 	// Keyed row declares no PreLookup code, and no row a 401. A row may list
 	// invalid_body, with field errors, for a body rule its types cannot
 	// state; it is NoEffect, so the handler answers it only before it acts.
+	// A code that the catalog marks as a [Spec.Finding] stands here too: the
+	// row's rule refuses a field with it, and the row never answers it.
 	Codes []errcode.Code
 	// Owners are the owner code sets a JSON handler's error, returned or
 	// given to KeepAnswer, is matched against, in order and before the
@@ -93,6 +95,9 @@ type Endpoint struct {
 	// Errors is the row's error union, filled by Derive; a value set by hand
 	// is replaced.
 	Errors []errcode.Code
+	// Findings are those of Codes that only stand at a field, filled by Derive
+	// as Errors is.
+	Findings []errcode.Code
 
 	Access Access
 	// Status is the primary success status. Zero is 200, 204 for a JSON row
@@ -124,7 +129,8 @@ type Endpoint struct {
 	// Checks is, on a row that Derive made for a Check or a Socket row, the row
 	// it is of.
 	Checks string
-	// Warns are the codes the rule warns with on a row with a Check.
+	// Warns are the codes the rule warns with on a row with a Check, each with
+	// a line in the catalog, such as a [Spec.Finding].
 	Warns []errcode.Code
 	// Conditional marks a Raw GET row whose 200 carries an ETag and whose
 	// handler answers 304 with no body to a matching If-None-Match.

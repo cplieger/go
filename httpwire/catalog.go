@@ -253,6 +253,10 @@ var serverPreLookup = map[errcode.Code]bool{
 // its own, a PreLookup code's too. Detail, when set, is the struct type an
 // Error answering the code may carry as its Detail. RetryAfter is the
 // code's default wait (docs/binder.md "Answers and errors").
+//
+// Finding marks a code that is never an answer itself: it stands at a field of
+// a refused save, or among the warnings of its check. Such a Spec has a
+// Remediation and nothing else.
 type Spec struct {
 	Detail      reflect.Type
 	Remediation string
@@ -260,6 +264,7 @@ type Spec struct {
 	Status      int
 	NoEffect    bool
 	PreLookup   bool
+	Finding     bool
 }
 
 // Catalog is the one code table of an app's listeners: every code any layer
@@ -279,8 +284,9 @@ type Catalog struct {
 // give, a code outside the grammar, a status outside 400 to 599, a
 // remediation empty, over 4 KiB or not one line of valid UTF-8, a Detail
 // that is no struct or sits on internal_error, a RetryAfter under a second
-// or off a 429 and a NoEffect 503, a 429 of the sets' own with none, and a
-// built-in code given other flags, status, delay or detail type.
+// or off a 429 and a NoEffect 503, a 429 of the sets' own with none, a Finding
+// with anything but a remediation, and a built-in code given other flags,
+// status, delay or detail type.
 func NewCatalog(sets ...map[errcode.Code]Spec) (*Catalog, error) {
 	c := &Catalog{specs: builtinSpecs(), given: map[errcode.Code]bool{}}
 	var errs []error
@@ -383,10 +389,19 @@ func (c *Catalog) Detail(code errcode.Code) (reflect.Type, bool) {
 	return t, t != nil
 }
 
-// Lookup returns code's status and remediation.
-func (c *Catalog) Lookup(code errcode.Code) (errcode.Spec, bool) {
+// Lookup returns code's status and remediation. ok is false for a code that is
+// no answer, a [Spec.Finding] included.
+func (c *Catalog) Lookup(code errcode.Code) (spec errcode.Spec, ok bool) {
 	s, ok := c.specs[code]
-	return errcode.Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect}, ok
+	return errcode.Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect}, ok && !s.Finding
+}
+
+// Finding returns the remediation of a code that is a [Spec.Finding].
+func (c *Catalog) Finding(code errcode.Code) (remediation string, ok bool) {
+	if c == nil || !c.specs[code].Finding {
+		return "", false
+	}
+	return c.specs[code].Remediation, true
 }
 
 func checkSpec(code errcode.Code, s Spec) error {
@@ -396,6 +411,9 @@ func checkSpec(code errcode.Code, s Spec) error {
 	switch {
 	case code == httpserver.InvalidErrorCode:
 		return fmt.Errorf("httpwire: %q is httpserver's substitute for a malformed code", code)
+	case s.Finding && s != (Spec{Finding: true, Remediation: s.Remediation}):
+		return fmt.Errorf("httpwire: code %q: a Finding is never an answer, so it has a Remediation and nothing else", code)
+	case s.Finding:
 	case s.Status < 400 || s.Status > 599:
 		return fmt.Errorf("httpwire: code %q: status %d is not an error status", code, s.Status)
 	case s.Detail != nil && s.Detail.Kind() != reflect.Struct:
@@ -406,15 +424,20 @@ func checkSpec(code errcode.Code, s Spec) error {
 	if err := checkLine("remediation", s.Remediation); err != nil {
 		return fmt.Errorf("httpwire: code %q: %w", code, err)
 	}
-	if s.Detail != nil {
-		if ps := answerProblems(s.Detail, newVisits()); len(ps) > 0 {
-			return fmt.Errorf("httpwire: code %q: detail: %s", code, ps[0])
-		}
-		if holdsOffers(s.Detail) {
-			return fmt.Errorf("httpwire: code %q: detail type %s holds an httpwire.Offers, which only a success carries", code, s.Detail)
-		}
+	return cmp.Or(checkDetail(code, s.Detail), checkDelay(code, s))
+}
+
+func checkDetail(code errcode.Code, t reflect.Type) error {
+	if t == nil {
+		return nil
 	}
-	return checkDelay(code, s)
+	if ps := answerProblems(t, newVisits()); len(ps) > 0 {
+		return fmt.Errorf("httpwire: code %q: detail: %s", code, ps[0])
+	}
+	if holdsOffers(t) {
+		return fmt.Errorf("httpwire: code %q: detail type %s holds an httpwire.Offers, which only a success carries", code, t)
+	}
+	return nil
 }
 
 func checkDelay(code errcode.Code, s Spec) error {
@@ -556,7 +579,7 @@ func logCode(r *http.Request, code errcode.Code) {
 // its length: a code no catalog row names came from a value, which can
 // hold a secret.
 func (c *Catalog) codeAttr(code errcode.Code) []any {
-	if _, ok := c.Lookup(code); ok {
+	if _, ok := c.specs[code]; ok {
 		return []any{attrCode, code}
 	}
 	return []any{"code_bytes", len(code)}
@@ -593,7 +616,7 @@ func (c *Catalog) envelope(r *http.Request, ep *Endpoint, e *Error, id string) E
 	}
 	spec, ok := c.Lookup(e.Code)
 	if !ok {
-		logError(r, "httpwire.refusal.code_unknown", append([]any{attrDetail, "A refusal has a code that the catalog does not hold, so it was not sent: refuse with a code that you gave to NewCatalog or that httpwire brings."}, c.codeAttr(e.Code)...)...)
+		logError(r, "httpwire.refusal.code_unknown", append([]any{attrDetail, "A refusal has a code that the catalog does not hold or that is a Finding, so it was not sent: refuse with a code that you gave to NewCatalog with a Status or that httpwire brings."}, c.codeAttr(e.Code)...)...)
 		return c.failure(CodeInternalError, id)
 	}
 	detail, problem := c.encodeDetail(e)
@@ -659,7 +682,8 @@ func reasonOf(r *http.Request, e *Error) string {
 
 // fieldsOf words e's first maxFields fields, or answers false after logging
 // the first field errcode refuses, whose path is over the envelope's string
-// bound, or whose code is neither one of FieldCodes nor in ep's union. A log
+// bound, or whose code is neither one of FieldCodes nor in ep's union or its
+// Findings. A log
 // line never holds the path, which can carry a key the client chose.
 func (c *Catalog) fieldsOf(r *http.Request, ep *Endpoint, e *Error) ([]EnvelopeField, bool) {
 	var out []EnvelopeField
@@ -676,13 +700,10 @@ func (c *Catalog) fieldsOf(r *http.Request, ep *Endpoint, e *Error) ([]EnvelopeF
 			logError(r, "httpwire.refusal.field_path_too_long", append(args, "detail", "The path of a field in a refusal is over 4096 bytes, so the refusal was not sent: field says which one, counted from 0.", "problem", "path over 4096 bytes")...)
 			return nil, false
 		}
-		message, ok := fixedMessage(f.Code)
-		if spec, listed := c.Lookup(f.Code); !ok && listed && ep != nil && slices.Contains(ep.Errors, f.Code) {
-			message, ok = spec.Remediation, true
-		}
+		message, ok := c.fieldMessage(ep, f.Code)
 		if !ok {
 			fieldCode := []any{"field_code_bytes", len(f.Code)}
-			if _, listed := c.Lookup(f.Code); listed {
+			if _, listed := c.specs[f.Code]; listed {
 				fieldCode = []any{"field_code", f.Code}
 			}
 			logError(r, "httpwire.refusal.field_code_undeclared", append(append(args, "detail", "A field of a refusal has a code that may not stand there, so the refusal was not sent: use a field code of errcode, or a code that the catalog holds and the row lists."), fieldCode...)...)
@@ -693,6 +714,19 @@ func (c *Catalog) fieldsOf(r *http.Request, ep *Endpoint, e *Error) ([]EnvelopeF
 		}
 	}
 	return out, true
+}
+
+// fieldMessage is what a field with code says on row ep. ok is false for a code
+// that may not stand there.
+func (c *Catalog) fieldMessage(ep *Endpoint, code errcode.Code) (message string, ok bool) {
+	if message, ok = fixedMessage(code); ok {
+		return message, true
+	}
+	if ep == nil || !slices.Contains(ep.Errors, code) && !slices.Contains(ep.Findings, code) {
+		return "", false
+	}
+	s, ok := c.specs[code]
+	return s.Remediation, ok
 }
 
 func envelopeRange(r *errcode.Range) *EnvelopeRange {
