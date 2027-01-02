@@ -135,6 +135,32 @@ func TestCarryOut_whatWasAskedFor(t *testing.T) {
 	}
 }
 
+// Somebody has deleted the folder with the key, and brings a backup back to repair it. The app still
+// has the key, and would lose it with the start that carries this out.
+func TestAsk_whileTheKeyIsInMemoryAlone(t *testing.T) {
+	gone := true
+	a := newApp(t, func(c *backup.Config) {
+		c.Keep = map[string]backup.Keep{"notes": {ByHand: 1}, "accounts": {ByHand: backup.None}}
+		c.KeyGone = func() bool { return gone }
+	})
+	a.run(t, backup.ByHand)
+	made := a.run(t, backup.ByHand)
+	if got := len(a.list(t)); got != 2 {
+		t.Errorf("there are %d backups, want both while nobody can sign in", got)
+	}
+	c := backup.Choice{Names: []string{made[0].Name}}
+	if err := a.b.Ask(t.Context(), c); !errors.Is(err, backup.ErrKeyGone) {
+		t.Errorf("Ask() error = %v, want %v", err, backup.ErrKeyGone)
+	}
+	if _, ok, err := a.b.Last(t.Context()); ok || err != nil {
+		t.Errorf("the next start finds a wish: %v, %v", ok, err)
+	}
+	gone = false
+	if err := a.b.Ask(t.Context(), c); err != nil {
+		t.Errorf("Ask() with the file back error = %v", err)
+	}
+}
+
 func TestAsk_refusesWhatCanBeSeen(t *testing.T) {
 	a := newApp(t, nil)
 	made := a.run(t, backup.ByHand)

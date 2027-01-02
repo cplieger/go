@@ -283,7 +283,7 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 
 // storeCodes say that the store did not take the handler's first save. They
 // are never kept, so a resend under the key runs once the store is well.
-var storeCodes = []errcode.Code{CodeStoreUnavailable, CodeStoreFull, CodeStoreDamaged}
+var storeCodes = []errcode.Code{CodeStoreUnavailable, CodeStoreFull, CodeStoreDamaged, CodeStoreSavesFailing}
 
 // keepsNothing reports whether a handler's refusal ans did nothing and may be
 // another one the next time: the store did not take the save, or the refusal

@@ -316,6 +316,10 @@ A throttled client gets 429 with the code `too_many_auth_failures` and a `Retry-
 
 A request that presents no credential passes to your handler and is never counted, so a health check or a browser's first request from the same address holds nobody up. Answer `presented` false as well for a route that never checks the credential. A route that checks it and answers false lets a guesser go on there. All clients share a `RateLimiter`'s bucket, so cap requests without a credential with one only where every real client always sends a key.
 
-Mount it outside `Logging` to keep a throttled client out of the access log. It does not call `MarkGood`, so with a global window your handler calls that itself.
+Mount it behind your `Host` check and outside `Logging`, so the order is `HostPolicy.Middleware`, this limiter, `Logging`. A page that points a name of its own at your server can send wrong keys from the browser of whoever opened it. Behind the `Host` check none of them counts, and the check writes a line of its own for each request it refuses. On a route below the gates of `OpenPorts` the order is right already.
+
+In front of `Logging` the `Host` check has no request id yet. Its line `httpserver.host.refused` then names the host and the client, and the 403 carries an id that stands in no line. Where you have to find a refused request by its id, put `Logging` first, then the `Host` check, then the limiter. A throttled client then has a line in the access log for each request.
+
+With the limiter outside `Logging` a throttled client stays out of the access log. The middleware does not call `MarkGood`, so with a global window your handler calls that itself.
 
 The limiter keeps its state in memory, so it resets at a restart and replicas do not share it. It logs nothing and returns no error after construction, so a group name never leaves it.
