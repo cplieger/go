@@ -260,22 +260,6 @@ func (p *Ports) server(ctx context.Context, s *Site, gate Middleware) *http.Serv
 	return srv
 }
 
-type visitorKey struct{}
-
-// keepVisitor keeps who a request comes from for its line in the log, which is written when
-// the answer is out. The proxies that are trusted can be others by then.
-func (p *Ports) keepVisitor(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := ClientIP(r, p.trusted.live.Load().live...)
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), visitorKey{}, ip)))
-	})
-}
-
-func visitorOf(r *http.Request) string {
-	ip, _ := r.Context().Value(visitorKey{}).(string) // keepVisitor stands before every reader
-	return ip
-}
-
 // handlers are those that run now, also when their connection is gone.
 type handlers struct {
 	running sync.WaitGroup
