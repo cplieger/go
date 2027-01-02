@@ -13,7 +13,7 @@ require (
 require (
 	github.com/cplieger/go/measure/v3 v3.0.0-dev.9 // indirect
 	github.com/cplieger/go/proxyrule v1.0.0-dev.5 // indirect
-	github.com/cplieger/go/sse/v3 v3.0.0-dev.55 // indirect
+	github.com/cplieger/go/sse/v3 v3.0.0-dev.57 // indirect
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.31 // indirect
 	github.com/cplieger/go/textfold v1.0.0-dev.2 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
